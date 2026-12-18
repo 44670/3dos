@@ -1,0 +1,612 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Browse the console SD and launch native images or subsystem clients. */
+#include "subsystems.h"
+#include <string.h>
+
+#define BG D3_RGB(19, 23, 38)
+#define CARD D3_RGB(35, 44, 65)
+#define TEXT D3_RGB(251, 247, 228)
+#define GRAY D3_RGB(168, 185, 208)
+#define MINT D3_RGB(74, 232, 191)
+#define GOLD D3_RGB(255, 208, 99)
+#define RED D3_RGB(255, 132, 108)
+#define BLUE D3_RGB(131, 193, 255)
+
+#define HOME "/3dos"
+
+enum { BRIGHTNESS, USB, INPUTS, OPTION_COUNT };
+enum { CAPACITY = 4096, ROWS = 5, PATH_BYTES = 256 };
+static const char *message;
+static int option, brightness;
+static bool settings, dragging, scanned, truncated;
+static char current_dir[PATH_BYTES] = HOME;
+static const Subsystem *choices[MAX_SYSTEMS], *preferred[ROWS];
+static int choice_count, choice;
+static bool systems_loaded;
+static d3_dir_entry entries[CAPACITY];
+static int count, selected;
+static d3_icon icons[ROWS];
+static bool has_icon[ROWS];
+/* Private tag for a same-name 3DOX in an application directory. */
+enum { BUNDLE = 0x80 };
+
+static bool same(const char *a, const char *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static void report(int result) {
+    switch (result) {
+        case D3_EXEC_PATH: message = "Invalid SD path"; break;
+        case D3_EXEC_ARGS: message = "Invalid arguments"; break;
+        case D3_EXEC_SD: message = "Cannot mount SD"; break;
+        case D3_EXEC_TARGET: message = "Expected an application image"; break;
+        case D3_EXEC_NOT_FOUND: message = "Application not found"; break;
+        case D3_EXEC_BAD_IMAGE: message = "Invalid 3DOX or CRC"; break;
+        case D3_EXEC_CLOSE: message = "File or directory close failed"; break;
+        case D3_EXEC_UNMOUNT: message = "SD unmount failed"; break;
+        case D3_EXEC_BUSY: message = "Busy, please retry"; break;
+        case D3_EXEC_DEBUG_REQUIRED: message = "Target needs D3_DEBUG=1"; break;
+        default: message = "SD read failed"; break;
+    }
+    d3_debug_log(message);
+    d3_debug_log("\n");
+}
+
+static void keys(bool monitor) {
+    const char *args[] = {monitor ? "inputs" : "keys"};
+    report(d3_exec("/3dos/hello.3dox", 1, args));
+}
+
+static void list_apps(void) {
+    d3_app apps[64];
+    int found = d3_list_apps(apps, 64);
+    if (found < 0) { report(found); return; }
+    d3_debug_log(found ? "SD applications\n" : "No SD applications\n");
+    for (int i = 0; i < found && i < 64; i++) {
+        d3_debug_log(apps[i].path);
+        d3_debug_log("\n");
+    }
+    if (found > 64) d3_debug_log("Showing first 64 files\n");
+}
+
+static void command(char *line) {
+    if (same(line, "keys")) keys(false);
+    else if (same(line, "inputs")) keys(true);
+    else if (same(line, "wemu")) report(d3_exec(WEMU, 0, NULL));
+    else if (same(line, "list")) list_apps();
+    else if (same(line, "help")) d3_debug_log("keys | wemu | inputs | list | run /path.3dox [args...]\n");
+    else if (line[0] == 'r' && line[1] == 'u' && line[2] == 'n' && line[3] == ' ') {
+        const char *argv[32];
+        int argc = 0;
+        for (char *p = line + 4; *p;) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+            if (argc == 32) { report(D3_EXEC_ARGS); return; }
+            bool quoted = *p == '"';
+            if (quoted) p++;
+            argv[argc++] = p;
+            while (*p && *p != (quoted ? '"' : ' ')) p++;
+            if (quoted && (!*p || (p[1] && p[1] != ' '))) {
+                report(D3_EXEC_ARGS);
+                return;
+            }
+            if (*p) *p++ = 0;
+        }
+        if (argc) report(d3_exec(argv[0], argc - 1, argv + 1));
+        else report(D3_EXEC_PATH);
+    } else d3_debug_log("Unknown command. Try help.\n");
+}
+
+static bool folder(const d3_dir_entry *entry) {
+    return entry->attributes & D3_ATTR_DIR;
+}
+
+static bool extension(const char *name, const char *suffix) {
+    size_t n = strlen(name), size = strlen(suffix);
+    return n >= size && !compare(name + n - size, suffix);
+}
+
+static bool before(const d3_dir_entry *x, const d3_dir_entry *y) {
+    if (folder(x) != folder(y)) return folder(x);
+    return compare(x->name, y->name) < 0;
+}
+
+/* Shell sort keeps the launcher freestanding with constant stack space. */
+static void sort_entries(void) {
+    for (int gap = count / 2; gap; gap /= 2) {
+        for (int i = gap; i < count; i++) {
+            d3_dir_entry item = entries[i];
+            int j = i;
+            while (j >= gap && before(&item, &entries[j - gap])) {
+                entries[j] = entries[j - gap];
+                j -= gap;
+            }
+            entries[j] = item;
+        }
+    }
+}
+
+static bool path_for(const d3_dir_entry *entry, char *path) {
+    size_t length = strlen(current_dir), name = strlen(entry->name);
+    size_t extra = (entry->attributes & BUNDLE) ? name + 6 : 0;
+    if (length + (length > 1) + name + extra >= PATH_BYTES) return false;
+    memcpy(path, current_dir, length);
+    if (length > 1) path[length++] = '/';
+    memcpy(path + length, entry->name, name + 1);
+    if (extra) {
+        path[length + name] = '/';
+        memcpy(path + length + name + 1, entry->name, name);
+        memcpy(path + length + name * 2 + 1, ".3dox", 6);
+    }
+    return true;
+}
+
+static bool guest(const d3_dir_entry *entry) {
+    return !(entry->attributes & (BUNDLE | D3_ATTR_DIR)) && !extension(entry->name, ".3dox");
+}
+
+/* Read a subsystem icon only once per page, even for several guest files. */
+static int32_t load_icons(void *unused) {
+    (void)unused;
+    int first = selected / ROWS * ROWS;
+    for (int row = 0; row < ROWS && first + row < count; row++) {
+        const d3_dir_entry *entry = &entries[first + row];
+        char path[PATH_BYTES];
+        preferred[row] = NULL;
+        if (guest(entry)) {
+            const Subsystem *matches[MAX_SYSTEMS];
+            match_subsystems(current_dir, entry->name, matches);
+            preferred[row] = matches[0];
+            int other = 0;
+            while (other < row && preferred[other] != preferred[row]) other++;
+            if (other == row) {
+                has_icon[row] = d3_read_icon(preferred[row]->image, &icons[row]) == 1;
+            } else {
+                has_icon[row] = has_icon[other];
+                if (has_icon[row]) icons[row] = icons[other];
+            }
+        } else {
+            has_icon[row] = !folder(entry) && path_for(entry, path)
+                    && d3_read_icon(path, &icons[row]) == 1;
+        }
+    }
+    return 0;
+}
+
+static void check_bundle(d3_dir_entry *entry) {
+    if (strlen(entry->name) + 5 > 32) return;
+    d3_dir_entry target;
+    char path[PATH_BYTES];
+    d3_dir_entry candidate = *entry;
+    candidate.attributes = BUNDLE;
+    if (path_for(&candidate, path) && d3_metadata(path, &target) == 0
+            && !(target.attributes & (D3_ATTR_HIDDEN | D3_ATTR_SYSTEM | D3_ATTR_DIR))) {
+        entry->attributes = BUNDLE;
+        entry->size = target.size;
+    }
+}
+
+struct scan_request { const char *path, *focus; };
+
+static int32_t read_folder(void *context) {
+    const struct scan_request *request = context;
+    const char *path = request->path;
+    if (!systems_loaded) {
+        int skipped = load_subsystems(entries, CAPACITY);
+        if (skipped < 0) return skipped;
+        if (skipped) message = "Skipped invalid or excess subsystem configurations";
+        systems_loaded = true;
+    }
+    reset_overrides();
+    int total = d3_read_dir(path, entries, CAPACITY);
+    if (total < 0) return total;
+    if (path != current_dir) memcpy(current_dir, path, strlen(path) + 1);
+    bool home = !compare(path, HOME);
+    truncated = total > CAPACITY;
+    for (int i = 0; i < total && i < CAPACITY; i++) {
+        d3_dir_entry *entry = &entries[i];
+        entry->attributes &= ~BUNDLE;
+        const char *name = entry->name;
+        if (entry->attributes & (D3_ATTR_HIDDEN | D3_ATTR_SYSTEM)) continue;
+        if (!*name || same(name, ".") || same(name, "..") || strchr(name, '?')) continue;
+        if (folder(entry)) {
+            if (home) check_bundle(entry);
+        } else if (extension(name, ".3dox")) {
+            if (home && !compare(name, "menu.3dox")) continue;
+            char local[PATH_BYTES];
+            if (compare(current_dir, SUBSYSTEMS) && path_for(entry, local))
+                override_subsystem(name, local);
+        } else {
+            const Subsystem *matches[MAX_SYSTEMS];
+            if (!match_subsystems(current_dir, name, matches)) continue;
+        }
+        entries[count++] = *entry;
+    }
+    sort_entries();
+    if (request->focus) {
+        for (int i = 0; i < count; i++)
+            if (!compare(entries[i].name, request->focus)) selected = i;
+    }
+    return load_icons(NULL);
+}
+
+/* Scan, check application folders and read icons under a single SD mount. */
+static bool scan(const char *path, const char *focus) {
+    struct scan_request request = {path, focus};
+    message = NULL;
+    choice_count = 0;
+    count = selected = 0;
+    int result = d3_with_mount(read_folder, &request);
+    scanned = result >= 0;
+    if (!scanned) {
+        count = selected = 0;
+        report(result);
+    }
+    return scanned;
+}
+
+static void refresh(void) {
+    systems_loaded = false;
+    char focus[33] = "";
+    if (count) memcpy(focus, entries[selected].name, sizeof(focus));
+    scan(current_dir, focus);
+}
+
+/* A returning application may pass its absolute path to restore the cursor. */
+static bool locate(const char *path) {
+    size_t n = strlen(path);
+    if (path[0] != '/' || n >= PATH_BYTES || path[n - 1] == '/') return false;
+    const char *slash = path + n;
+    while (*slash != '/') slash--;
+    char parent[PATH_BYTES];
+    size_t length = slash == path ? 1 : (size_t)(slash - path);
+    memcpy(parent, path, length);
+    parent[length] = 0;
+    return scan(parent, slash + 1);
+}
+
+static void open_selected(void) {
+    const d3_dir_entry *entry = &entries[selected];
+    char path[PATH_BYTES];
+    if (!path_for(entry, path)) {
+        message = "Path exceeds 255 bytes";
+        return;
+    }
+    if (folder(entry)) scan(path, NULL);
+    else if (!guest(entry)) report(d3_exec(path, 0, NULL));
+    else {
+        if (!choice_count) {
+            choice = 0;
+            choice_count = match_subsystems(current_dir, entry->name, choices);
+            if (choice_count != 1) return;
+        }
+        const Subsystem *player = choices[choice];
+        const char *arg = path;
+        d3_debug_log(player->image);
+        d3_debug_log("\n");
+        int result = d3_exec(player->image, 1, &arg);
+        choice_count = 0;
+        if (player->local && result == D3_EXEC_BAD_IMAGE)
+            message = "Invalid local subsystem image or CRC";
+        else if (result == D3_EXEC_NOT_FOUND)
+            message = "Subsystem missing. Check the SD card and press X.";
+        else report(result);
+    }
+}
+
+static bool back(const d3_input *in) {
+    return in->pressed & D3_KEY_B ||
+            ((in->pressed & D3_KEY_TOUCH) && in->y < 36 && in->x >= 240);
+}
+
+/* The file list and subsystem picker have the same five-row touch targets. */
+static bool navigate(const d3_input *in, int *index, int total) {
+    bool touch = in->pressed & D3_KEY_TOUCH;
+    int pos = *index;
+    if (in->pressed & D3_KEY_UP) pos = (pos + total - 1) % total;
+    if (in->pressed & D3_KEY_DOWN) pos = (pos + 1) % total;
+    if (pos >= ROWS && ((in->pressed & D3_KEY_LEFT)
+            || (touch && in->y >= 208 && in->x < 64))) pos -= ROWS;
+    if (pos / ROWS < (total - 1) / ROWS && ((in->pressed & D3_KEY_RIGHT)
+            || (touch && in->y >= 208 && in->x >= 256)))
+        pos = pos + ROWS < total ? pos + ROWS : total - 1;
+    bool open = in->pressed & D3_KEY_A;
+    if (touch && in->x >= 12 && in->x < 308 && in->y >= 36 && in->y < 206) {
+        int y = in->y - 36;
+        int item = pos / ROWS * ROWS + y / 34;
+        if (y % 34 < 30 && item < total) {
+            pos = item;
+            open = true;
+        }
+    }
+    *index = pos;
+    return open;
+}
+
+static void files_input(const d3_input *in) {
+    if ((in->pressed & D3_KEY_X) || (!scanned && (in->pressed & (D3_KEY_A | D3_KEY_TOUCH)))) {
+        refresh();
+        return;
+    }
+    if (back(in)) {
+        if (current_dir[1]) {
+            char path[PATH_BYTES];
+            memcpy(path, current_dir, sizeof(path));
+            locate(path);
+        }
+        return;
+    }
+    if (!count) return;
+    int old = selected;
+    bool open = navigate(in, &selected, count);
+    if (old != selected) message = NULL;
+    if (old / ROWS != selected / ROWS) {
+        memset(has_icon, 0, sizeof(has_icon));
+        memset(preferred, 0, sizeof(preferred));
+        int result = d3_with_mount(load_icons, NULL);
+        if (result < 0) { report(result); return; }
+    }
+    if (open) open_selected();
+}
+
+static const char *number(char buf[11], uint32_t value) {
+    char *p = buf + 10;
+    *p = 0;
+    do {
+        *--p = '0' + value % 10;
+        value /= 10;
+    } while (value);
+    return p;
+}
+
+static void path_label(int screen, int x, int y, int width) {
+    int length = strlen(current_dir);
+    if (length > width) {
+        d3_text(screen, x, y, 1, GRAY, "...");
+        d3_text(screen, x + 18, y, 1, GRAY, current_dir + length - width + 3);
+    } else d3_text(screen, x, y, 1, GRAY, current_dir);
+}
+
+static void draw_icon(int screen, int x, int y, int scale, int index) {
+    int row = index % ROWS;
+    if (has_icon[row]) {
+        for (int sy = 0; sy < 24; sy++) {
+            for (int sx = 0; sx < 24; sx++) {
+                uint16_t c = icons[row].pixels[sy][sx];
+                if (!(c & 0x8000)) continue;
+                uint16_t rgb = ((c & 0x7fe0) << 1) | ((c >> 4) & 0x20) | (c & 31);
+                d3_fill_rect(screen, x + sx * scale, y + sy * scale, scale, scale, rgb);
+            }
+        }
+        return;
+    }
+    const d3_dir_entry *entry = &entries[index];
+    if (folder(entry)) {
+        d3_fill_rect(screen, x + 2 * scale, y + 4 * scale, 8 * scale, 4 * scale, GOLD);
+        d3_fill_rect(screen, x + 2 * scale, y + 6 * scale, 20 * scale, 14 * scale, GOLD);
+        d3_fill_rect(screen, x + 2 * scale, y + 9 * scale, 20 * scale, scale, CARD);
+    } else {
+        bool file = guest(entry);
+        d3_color color = file ? BLUE : MINT;
+        d3_fill_rect(screen, x + 2 * scale, y + 3 * scale, 20 * scale, 18 * scale, color);
+        d3_fill_rect(screen, x + 4 * scale, y + 7 * scale, 16 * scale, 12 * scale, BG);
+        d3_text(screen, x + 7 * scale, y + 10 * scale, scale, color, file ? ">" : "3D");
+    }
+}
+
+static void draw_files(void) {
+    int first = selected / ROWS * ROWS;
+    d3_fill_rect(D3_TOP, 18, 45, 364, 136, CARD);
+    path_label(D3_TOP, 34, 62, 55);
+    if (count) {
+        const d3_dir_entry *entry = &entries[selected];
+        bool dir = folder(entry), file = guest(entry);
+        d3_color color = dir ? GOLD : file ? BLUE : MINT;
+        draw_icon(D3_TOP, 34, 87, 3, selected);
+        d3_text(D3_TOP, 126, 100, strlen(entry->name) > 20 ? 1 : 2, TEXT, entry->name);
+        if (file) {
+            const Subsystem *player = preferred[selected % ROWS];
+            d3_text(D3_TOP, 126, 133, 1, color, player ? player->name : "Game");
+            d3_text(D3_TOP, 126, 151, 1, GRAY, player && player->local ? "LOCAL SUBSYSTEM" : "SUBSYSTEM");
+        } else d3_text(D3_TOP, 126, 140, 1, color, dir ? "FOLDER" : "NATIVE  /  3DOX");
+        if (!dir) {
+            char buf[11];
+            const char *size = number(buf, entry->size);
+            d3_text(D3_TOP, 326 - 6 * strlen(size), 140, 1, GRAY, size);
+            d3_text(D3_TOP, 332, 140, 1, GRAY, "bytes");
+        }
+    } else {
+        d3_text(D3_TOP, 34, 98, 2, TEXT, scanned ? "No launchable files" : "SD browser");
+        d3_text(D3_TOP, 34, 146, 1, GRAY, scanned ? "Add folders, 3DOX apps or supported games" :
+                "Press X to read the console SD card");
+    }
+    const char *hint = truncated && scanned ? "Only the first 4096 entries were scanned" :
+            "A  Open     B  Up     X  Refresh     START  Settings";
+    d3_text(D3_TOP, 22, 204, 1, message ? RED : GRAY, message ? message : hint);
+
+    path_label(D3_BOTTOM, 14, 15, 36);
+    if (current_dir[1]) d3_text(D3_BOTTOM, 270, 15, 1, MINT, "B  Up");
+    for (int row = 0; row < ROWS && first + row < count; row++) {
+        int y = 36 + 34 * row;
+        const d3_dir_entry *entry = &entries[first + row];
+        bool active = selected == first + row;
+        bool dir = folder(entry), file = guest(entry);
+        d3_color color = dir ? GOLD : file ? BLUE : MINT;
+        d3_fill_rect(D3_BOTTOM, 12, y, 296, 30, active ? D3_RGB(48, 62, 90) : CARD);
+        if (active) d3_fill_rect(D3_BOTTOM, 12, y, 4, 30, color);
+        draw_icon(D3_BOTTOM, 22, y + 3, 1, first + row);
+        int scale = strlen(entry->name) <= 17 ? 2 : 1;
+        d3_text(D3_BOTTOM, 54, y + (scale == 2 ? 8 : 11), scale, TEXT, entry->name);
+        d3_text(D3_BOTTOM, 264, y + 11, 1, color, dir ? "DIR >" : file ? "OPEN" : "3DOX");
+    }
+    if (!count) d3_text(D3_BOTTOM, 88, 108, 1, GRAY, scanned ? "No launchable files" : "Tap to read the SD card");
+    d3_text(D3_BOTTOM, 20, 219, 1, first ? MINT : GRAY, "< Prev");
+    d3_text(D3_BOTTOM, 115, 219, 1, TEXT, "START  Settings");
+    d3_text(D3_BOTTOM, 264, 219, 1, first + ROWS < count ? MINT : GRAY, "Next >");
+}
+
+static void draw_choices(void) {
+    const Subsystem *player = choices[choice];
+    const char *file = entries[selected].name;
+    d3_fill_rect(D3_TOP, 18, 45, 364, 136, CARD);
+    d3_text(D3_TOP, 34, 62, 1, MINT, "OPEN WITH");
+    d3_text(D3_TOP, 34, 88, strlen(file) > 27 ? 1 : 2, TEXT, file);
+    d3_text(D3_TOP, 34, 124, 1, BLUE, player->local ? "LOCAL SUBSYSTEM" : "SUBSYSTEM");
+    size_t n = strlen(player->image);
+    d3_text(D3_TOP, 34, 145, 1, TEXT, player->image + (n > 54 ? n - 54 : 0));
+    d3_text(D3_TOP, 22, 204, 1, GRAY, "Up / Down  Choose    A  Open    B  Cancel");
+    d3_text(D3_BOTTOM, 14, 15, 1, TEXT, "Choose a subsystem");
+    d3_text(D3_BOTTOM, 250, 15, 1, MINT, "B  Cancel");
+    int first = choice / ROWS * ROWS;
+    for (int row = 0; row < ROWS && first + row < choice_count; row++) {
+        const Subsystem *item = choices[first + row];
+        int y = 36 + 34 * row;
+        bool active = choice == first + row;
+        d3_fill_rect(D3_BOTTOM, 12, y, 296, 30, active ? D3_RGB(48, 62, 90) : CARD);
+        if (active) d3_fill_rect(D3_BOTTOM, 12, y, 4, 30, MINT);
+        int scale = strlen(item->name) > 18 ? 1 : 2;
+        d3_text(D3_BOTTOM, 26, y + (scale == 1 ? 11 : 8), scale, TEXT, item->name);
+        if (item->local) d3_text(D3_BOTTOM, 262, y + 11, 1, GOLD, "LOCAL");
+    }
+    if (first) d3_text(D3_BOTTOM, 20, 219, 1, MINT, "< Prev");
+    if (first + ROWS < choice_count) d3_text(D3_BOTTOM, 264, 219, 1, MINT, "Next >");
+}
+
+static void draw_settings(void) {
+    static const char *const labels[] = {"Brightness", "USB Debug", "Input monitor"};
+    static const char *const details[] = {
+        "Use Left and Right or drag the slider.",
+        "Connect DSpico to a trusted computer, then press A.",
+        "Test the buttons, touch screen and circle pad."
+    };
+    bool active = d3_debug_active();
+    uint32_t status = d3_status();
+    d3_fill_rect(D3_TOP, 18, 45, 364, 136, CARD);
+    d3_text(D3_TOP, 34, 63, 1, MINT, "QUICK SETTINGS");
+    d3_text(D3_TOP, 34, 90, 2, TEXT, labels[option]);
+    d3_text(D3_TOP, 34, 123, 1, TEXT, option == USB && active ?
+            "USB debugging is already active." : details[option]);
+    d3_text(D3_TOP, 34, 153, 1, GRAY, status & D3_CPU_804MHZ ? "ARM11  804 MHz" : "ARM11  268 MHz");
+    d3_text(D3_TOP, 152, 153, 1, GRAY, status & D3_L2_ENABLED ? "L2  On" : "L2  Off");
+    d3_text(D3_TOP, 22, 204, 1, message ? RED : GRAY, message ? message :
+            "Up / Down  Choose    A  Open    B or START  Back");
+
+    d3_text(D3_BOTTOM, 17, 17, 1, GRAY, "SETTINGS");
+    d3_text(D3_BOTTOM, 258, 17, 1, MINT, "B  Back");
+    for (int i = 0; i < OPTION_COUNT; i++) {
+        int y = i == BRIGHTNESS ? 38 : 112 + (i - 1) * 60;
+        int h = i == BRIGHTNESS ? 66 : 52;
+        d3_color color = i == BRIGHTNESS ? GOLD : MINT;
+        d3_fill_rect(D3_BOTTOM, 16, y, 288, h, CARD);
+        if (option == i) d3_fill_rect(D3_BOTTOM, 16, y, 4, h, color);
+        d3_text(D3_BOTTOM, 32, y + (i ? 19 : 12), 2, option == i ? color : TEXT, labels[i]);
+        if (i == USB && active) d3_text(D3_BOTTOM, 232, y + 22, 1, MINT, "Connected");
+        else if (i) d3_text(D3_BOTTOM, 274, y + 19, 2, GRAY, ">");
+    }
+    char buf[11];
+    const char *level = number(buf, brightness);
+    d3_text(D3_BOTTOM, 272 - 12 * strlen(level), 50, 2, GOLD, level);
+    d3_text(D3_BOTTOM, 274, 50, 2, GOLD, "%");
+    int extent = brightness * 240 / 100;
+    d3_fill_rect(D3_BOTTOM, 40, 84, 240, 4, BG);
+    d3_fill_rect(D3_BOTTOM, 40, 84, extent, 4, GOLD);
+    d3_fill_circle(D3_BOTTOM, 40 + extent, 86, 7, GOLD);
+}
+
+static void draw(void) {
+    d3_begin_frame(BG, BG);
+    d3_text(D3_TOP, 19, 17, 2, TEXT, "3DOS");
+    d3_text(D3_TOP, 305, 20, 1, MINT, d3_debug_active() ? "USB CONNECTED" : "CONSOLE SD");
+    if (choice_count) draw_choices();
+    else if (settings) draw_settings();
+    else draw_files();
+    d3_present();
+}
+
+static void enter_usb(void) {
+    if (d3_debug_active()) return;
+    message = "Checking DSpico...";
+    draw();
+    int code = d3_enter_usb_debug();
+    if (code == D3_USB_NO_CARD) message = "Insert DSpico and try again";
+    else if (code == D3_USB_UNAVAILABLE) message = "Boot the matching 3dos.firm from SD";
+    else if (code > 0) {
+        static char error[] = "DSpico probe failed (00). Check card and retry.";
+        static const char hex[] = "0123456789ABCDEF";
+        error[21] = hex[(code >> 4) & 15];
+        error[22] = hex[code & 15];
+        message = error;
+    } else report(code);
+}
+
+static void settings_input(const d3_input *in) {
+    bool touch = (in->pressed & D3_KEY_TOUCH) && in->x >= 16 && in->x < 304;
+    if ((in->pressed & D3_KEY_B) || (touch && in->y < 36 && in->x >= 230)) {
+        settings = false;
+        message = NULL;
+        return;
+    }
+    int old = option;
+    if (in->pressed & D3_KEY_UP) option = (option + OPTION_COUNT - 1) % OPTION_COUNT;
+    if (in->pressed & D3_KEY_DOWN) option = (option + 1) % OPTION_COUNT;
+    bool open = in->pressed & D3_KEY_A;
+    if (touch && in->y >= 38 && in->y < 104) {
+        option = BRIGHTNESS;
+        dragging = in->y >= 70;
+    } else if (touch && in->y >= 112 && in->y < 224 && (in->y - 112) % 60 < 52) {
+        option = USB + (in->y - 112) / 60;
+        open = true;
+    }
+    if (old != option) message = NULL;
+    if (!(in->held & D3_KEY_TOUCH)) dragging = false;
+    if (option == BRIGHTNESS) {
+        int value = brightness;
+        if (in->pressed & D3_KEY_LEFT) value = (value - 1) / 10 * 10;
+        if (in->pressed & D3_KEY_RIGHT) value = (value / 10 + 1) * 10;
+        if (dragging) value = ((int)in->x - 40) * 100 / 240;
+        value = value < 0 ? 0 : value > 100 ? 100 : value;
+        if (value != brightness && d3_set_brightness(value)) brightness = value;
+    } else if (open) {
+        if (option == USB) enter_usb();
+        else keys(true);
+    }
+}
+
+static void show_settings(int item) {
+    option = item;
+    dragging = false;
+    brightness = d3_brightness();
+    message = NULL;
+    settings = true;
+}
+
+int main(int argc, char **argv) {
+    d3_debug_log("3DOS menu ready\n");
+    const char *focus = argc > 1 ? argv[1] : "";
+    if (d3_boot_source() == D3_BOOT_SD) {
+        /* A held Luma START or a returning game's exit chord is not a new press. */
+        (void)d3_process_events_and_scan_input();
+        if (!locate(focus)) scan(HOME, same(focus, "keys") ? "hello.3dox" : "games");
+    }
+    if (same(focus, "inputs")) show_settings(INPUTS);
+    draw();
+    for (;;) {
+        d3_input in = d3_process_events_and_scan_input();
+        if (d3_debug_active()) {
+            char line[D3_DEBUG_LINE_SIZE];
+            if (d3_debug_readline(line, sizeof(line)) > 0) command(line);
+        }
+        if (choice_count) {
+            if (back(&in)) choice_count = 0;
+            else if (navigate(&in, &choice, choice_count)) open_selected();
+        } else if (in.pressed & D3_KEY_START) {
+            if (!settings) show_settings(BRIGHTNESS);
+            else { settings = false; message = NULL; }
+        } else if (settings) settings_input(&in);
+        else if ((in.pressed & D3_KEY_TOUCH) && in.y >= 208 && in.x >= 80 && in.x < 240)
+            show_settings(BRIGHTNESS);
+        else files_input(&in);
+        draw();
+    }
+}

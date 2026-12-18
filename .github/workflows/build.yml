@@ -1,0 +1,51 @@
+name: Build SD ZIP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NIGHTLY: nightly-2026-05-27
+    steps:
+      - name: Check out 3DOS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: 3dos
+          persist-credentials: false
+
+      - name: Check out the matching wemu player
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 44670/wemu
+          ref: 0ec809abf58e104e7747a37596e2c475da8c9a9d
+          path: wemu
+          persist-credentials: false
+
+      - name: Install the ARM toolchain and simulator
+        run: |
+          # Extract devkitARM from the devkitPro 20260221 image.
+          docker create --name dkp devkitpro/devkitarm@sha256:4debd5b33cf4361a557b6bf3be5ff823804868125ce1429912f1a4e773e7ac5d
+          docker cp dkp:/opt/devkitpro/devkitARM "$RUNNER_TEMP/devkitARM"
+          docker rm dkp
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+          python3 -m pip install --target 3dos/tmp/test-tools unicorn==2.1.4
+
+      - name: Build and boot the SD package in the ARM simulator
+        env:
+          DEVKITARM: ${{ runner.temp }}/devkitARM
+        run: |
+          make -C 3dos check-release
+          sha256sum 3dos/build/3dos-3ds-copy-to-sd.zip >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the installable ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: 3dos/build/3dos-3ds-copy-to-sd.zip
+          archive: false
+          if-no-files-found: error

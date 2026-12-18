@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Grant the 3DOS loader and its debug monitor to local plugdev members.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="cafe", ATTR{idProduct}=="3d05", ATTR{manufacturer}=="3DOS", GROUP="plugdev", MODE="0660"

@@ -1,0 +1,613 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>New 3DS · How the parallax barrier works</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #eef2f3;
+        color: #162b38;
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 1210px;
+        margin: auto;
+        padding: 32px 28px 22px;
+      }
+      header,
+      .row,
+      .title,
+      footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(24px, 3vw, 38px);
+        letter-spacing: -0.045em;
+        font-weight: 700;
+        line-height: 1.2;
+        margin: 6px 0;
+      }
+      h2 {
+        font-size: 17px;
+        line-height: 1.4;
+        letter-spacing: -0.02em;
+      }
+      p,
+      footer {
+        color: #455e6c;
+      }
+      strong {
+        color: #173b4d;
+      }
+      .small {
+        font:
+          700 11px/1.4 ui-monospace,
+          monospace;
+        letter-spacing: 0.12em;
+        color: #236e73;
+        text-transform: uppercase;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.95fr) minmax(316px, 1fr);
+        margin: 22px 0 14px;
+        gap: 16px;
+      }
+      .panel {
+        border-radius: 18px;
+        background: white;
+        padding: 22px;
+        border: 1px solid #d7e0e2;
+        box-shadow: 0 3px 8px #0c405006;
+      }
+      .diagram {
+        background: #0c1d2c;
+        border: 0;
+        color: white;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .diagram .small {
+        color: #92aebf;
+      }
+      .diagram p {
+        color: #bbceda;
+        font-size: 13px;
+      }
+      svg {
+        width: 100%;
+        display: block;
+        touch-action: none;
+        cursor: ew-resize;
+        user-select: none;
+      }
+      .key {
+        display: flex;
+        gap: 17px;
+        font-weight: 600;
+        font-size: 13px;
+        flex-wrap: wrap;
+      }
+      .key span:before {
+        content: "";
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--dot);
+        margin-right: 7px;
+      }
+      #state {
+        color: #a9f5df;
+        border: 1px solid #305161;
+        background: #162f40;
+        border-radius: 20px;
+        padding: 5px 12px;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      button {
+        background: white;
+        color: #193d50;
+        border: 1px solid #c4d2da;
+        padding: 8px 14px;
+        font:
+          600 14px/1.4 system-ui,
+          sans-serif;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #eaf5f4;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #4395dd;
+        outline-offset: 3px;
+      }
+      button[aria-pressed="true"] {
+        background: #126862;
+        color: white;
+        border-color: #126862;
+      }
+      .modes {
+        display: flex;
+        gap: 5px;
+        margin: 12px 0 14px;
+      }
+      .modes button {
+        flex: 1;
+        padding: 9px 4px;
+      }
+      input {
+        width: 100%;
+        accent-color: #087871;
+        margin: 14px 0 2px;
+        cursor: ew-resize;
+      }
+      output,
+      code {
+        font:
+          600 14px/1.4 ui-monospace,
+          monospace;
+        font-variant-numeric: tabular-nums;
+        color: #126862;
+      }
+      .label {
+        font-size: 12px;
+        color: #536a77;
+      }
+      .control {
+        margin-bottom: 18px;
+        border-bottom: 1px solid #e0e7ea;
+        padding-bottom: 16px;
+      }
+      .control p {
+        font-size: 13px;
+        margin-top: 9px;
+        min-height: 3em;
+      }
+      #pattern {
+        display: grid;
+        grid-template-columns: repeat(12, 1fr);
+        margin: 14px 0 6px;
+        gap: 2px;
+      }
+      #pattern span {
+        border-radius: 4px;
+        text-align: center;
+        padding: 7px 0;
+        font:
+          600 13px/1.4 ui-monospace,
+          monospace;
+        color: white;
+        background: #344b5d;
+      }
+      #pattern .open {
+        color: #11363d;
+        background: #89e3d6;
+      }
+      #pin {
+        font-size: 12px;
+        padding: 6px 9px;
+        min-width: 80px;
+      }
+      #modeInfo {
+        margin-top: 10px;
+        font-size: 13px;
+      }
+      .readings {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        margin: 10px 0 12px;
+        border-top: 1px solid #2b4053;
+        padding-top: 12px;
+      }
+      .bar {
+        height: 7px;
+        border-radius: 5px;
+        overflow: hidden;
+        margin-top: 7px;
+        background: linear-gradient(90deg, #53e1ce var(--left), #ffb479 var(--left));
+      }
+      .readings .row {
+        font-size: 13px;
+        font-weight: 500;
+        flex-wrap: wrap;
+        gap: 2px;
+      }
+      .readings output {
+        font-size: 13px;
+        color: #e5f4fa;
+      }
+      .explain {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 22px;
+      }
+      .explain p {
+        font-size: 14px;
+        margin-top: 6px;
+      }
+      footer {
+        font-size: 12px;
+        flex-wrap: wrap;
+        margin: 14px 4px;
+      }
+      a {
+        color: #145d6b;
+      }
+      @media (max-width: 870px) {
+        .layout,
+        .explain {
+          grid-template-columns: 1fr;
+        }
+        .explain {
+          gap: 15px;
+        }
+        main {
+          padding: 18px 12px;
+        }
+        .panel {
+          padding: 16px;
+        }
+        header {
+          align-items: start;
+        }
+        .key {
+          gap: 12px;
+        }
+        .title {
+          flex-wrap: wrap;
+        }
+        .readings {
+          gap: 10px;
+        }
+        .diagram p,
+        .readings .row {
+          font-size: 12px;
+        }
+        #reset {
+          padding: 6px 10px;
+        }
+        .control p {
+          min-height: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="small">3DOS &nbsp; / &nbsp; New 3DS display</div>
+          <h1>How the parallax barrier works</h1>
+          <p>
+            In
+            <strong>Fixed</strong>
+            mode, drag the eyes three steps right. Choose
+            <strong>Follow</strong>
+            and watch which columns reach each eye.
+          </p>
+        </div>
+        <button id="reset">Reset</button>
+      </header>
+      <noscript>
+        Enable JavaScript to move the eyes and adjust the barrier. The diagram runs entirely in your browser.
+      </noscript>
+      <div class="layout">
+        <section class="panel diagram">
+          <div class="title">
+            <span class="small">Top view · enlarged</span>
+            <div class="key">
+              <span style="--dot: #53e1ce">Left image</span>
+              <span style="--dot: #ffb479">Right image</span>
+            </div>
+            <span id="state" role="status">Aligned</span>
+          </div>
+          <svg
+            viewBox="0 0 800 393"
+            id="drawing"
+            role="img"
+            aria-label="Light paths from alternating LCD columns through an adjustable slit to two eyes"
+          ></svg>
+          <div>
+            <div class="readings">
+              <div>
+                <div class="row">
+                  Left eye
+                  <output id="eyeL"></output>
+                </div>
+                <div class="bar" id="mixL"></div>
+              </div>
+              <div>
+                <div class="row">
+                  Right eye
+                  <output id="eyeR"></output>
+                </div>
+                <div class="bar" id="mixR"></div>
+              </div>
+            </div>
+            <p>
+              The bars show what each eye sees through the central slit. A mix of colors means light from the
+              other image leaks through. This is called crosstalk.
+            </p>
+          </div>
+        </section>
+        <aside class="panel">
+          <section class="control">
+            <div class="row">
+              <h2><label for="head">Head offset</label></h2>
+              <output id="delta"></output>
+            </div>
+            <input id="head" type="range" min="-6" max="6" step="0.1" value="0" />
+            <div class="row label">
+              <span>Left</span>
+              <span>Center</span>
+              <span>Right</span>
+            </div>
+            <p>Each step shifts the projected columns by one segment of the repeating 12-segment pattern.</p>
+          </section>
+          <section class="control">
+            <h2>Barrier control</h2>
+            <div class="modes" role="group" aria-label="Barrier mode">
+              <button data-mode="fixed">Fixed</button>
+              <button data-mode="manual">Manual</button>
+              <button data-mode="follow">Follow</button>
+            </div>
+            <div class="row">
+              <label for="pos">Position</label>
+              <output id="index"></output>
+            </div>
+            <input id="pos" type="range" min="0" max="11" step="1" value="5" />
+            <div class="row label">
+              <span>0</span>
+              <span>Drag for manual control</span>
+              <span>11</span>
+            </div>
+            <p id="modeInfo"></p>
+          </section>
+          <div class="row">
+            <h2>One mask period</h2>
+            <output id="width"></output>
+          </div>
+          <div id="pattern"></div>
+          <div class="row label">
+            <span>Transparent 0</span>
+            <span>Opaque 1</span>
+          </div>
+          <div class="row" style="margin-top: 16px">
+            <button id="pin" aria-describedby="modeNote">Phase A</button>
+            <code id="hex"></code>
+          </div>
+          <p id="modeNote" class="label" style="margin-top: 10px">
+            3DOS reverses the drive polarity every 10 ms. Click the phase button to step through the cycle.
+            The openings stay in place.
+          </p>
+        </aside>
+      </div>
+      <div class="panel explain">
+        <div>
+          <h2>01 &nbsp; Two views</h2>
+          <p>
+            The upper LCD alternates 400 left and 400 right columns. The game sets depth by drawing an object
+            at slightly different horizontal positions in the two views.
+          </p>
+        </div>
+        <div>
+          <h2>02 &nbsp; Moving the slits</h2>
+          <p>
+            A second liquid crystal layer controls which columns each eye sees. Turning segments on and off
+            shifts the slits while the two images stay still.
+          </p>
+        </div>
+        <div>
+          <h2>03 &nbsp; A calibrated center</h2>
+          <p>
+            A tracking system uses camera and motion data to adjust a calibrated position. This model uses a
+            single viewing distance and a center halfway between 5 and 6.
+          </p>
+        </div>
+      </div>
+      <footer>
+        <span>
+          3DOS supports Fixed and Manual. Follow simulates tracking. The drawing is enlarged and the
+          percentages are idealized.
+        </span>
+        <span>
+          <a href="https://www.nintendo.co.jp/corporate/release/en/2014/140829.html">
+            Display specifications
+          </a>
+          ·
+          <a
+            href="https://www.sid.org/Portals/sid/BA%20Chapter/PDF%20and%20Images/Art%20Berman%20-%20SID%20Presentation%2012-02-08.pdf#page=48"
+          >
+            Stereo optics
+          </a>
+        </span>
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const ink = ["#53e1ce", "#ffb479"];
+      // Project two neighboring LCD columns onto the 12-segment period.
+      const t = 0.25,
+        pitch = 70,
+        period = 2 * pitch * (1 - t),
+        step = period / 12;
+      const stepWidth = step / t;
+      let mode = "fixed",
+        inverse = false;
+      function render() {
+        const offset = Number($("head").value),
+          fixed = mode === "fixed";
+        // Fixed has a narrower slit centered halfway between positions 5 and 6.
+        const pos =
+          mode === "follow" ? (Math.round(5.5 - offset) + 12) % 12 : Math.round(Number($("pos").value));
+        const mask = fixed ? 0xe0f : ((0x3f0 << pos) | (0x3f0 >>> (12 - pos))) & 4095;
+        const bits = mask.toString(2).padStart(12, "0");
+        $("pattern").innerHTML = Array.from(
+          bits,
+          (bit) => '<span class="' + (bit === "0" ? "open" : "") + '">' + bit + "</span>",
+        ).join("");
+        $("pin").textContent = inverse ? "Phase B" : "Phase A";
+        $("hex").textContent =
+          "Drive 0x" + (mask ^ (inverse ? 8191 : 0)).toString(16).toUpperCase().padStart(4, "0");
+        $("delta").textContent = (offset > 0 ? "+" : "") + offset.toFixed(1) + " steps";
+        $("width").textContent = (fixed ? 5 : 6) + " / 12 open";
+        $("index").textContent = fixed ? "13 · Fixed" : pos + " / 11";
+        $("pos").style.opacity = fixed ? ".45" : "1";
+        $("pos").step = fixed ? 0.5 : 1;
+        $("pos").value = fixed ? 5.5 : pos;
+        $("pos").setAttribute("aria-valuetext", fixed ? "Fixed, between positions 5 and 6" : String(pos));
+        document
+          .querySelectorAll("[data-mode]")
+          .forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+        $("modeInfo").textContent = fixed
+          ? "Position 13 opens the five cells shared by positions 5 and 6. The slit stays still."
+          : mode === "manual"
+            ? "Shift the six open cells through positions 0–11. The pattern repeats across the display."
+            : "The model picks the nearest six-cell opening for the current head offset. A real console estimates this offset.";
+        // The barrier is a fraction t of the distance from the LCD to the eyes.
+        // A line from column x to an eye crosses it at (1 - t) * x + t * eye.
+        // Adjacent columns project one eye spacing apart on the viewing plane.
+        const eyeGap = (pitch * (1 - t)) / t,
+          center = 400 + offset * stepWidth;
+        const eyes = [center - eyeGap / 2, center + eyeGap / 2];
+        const yE = 62,
+          yLCD = 322,
+          yB = yLCD - (yLCD - yE) * t;
+        const slit = (period * (fixed ? 5 : 6)) / 12;
+        const origin = 400 + (fixed ? 0 : 5.5 - pos) * step;
+        const mix = [0, 0];
+        let gfx = "";
+        function rect(x, y, w, h, color, r = 0) {
+          gfx += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${color}"/>`;
+        }
+        function text(x, y, label, color = "#bdd0dc", size = 16) {
+          gfx += `<text x="${x}" y="${y}" font-family="system-ui,sans-serif" font-size="${size}"
+            font-weight="600" fill="${color}" text-anchor="middle">${label}</text>`;
+        }
+        function line(x1, y1, x2, y2, color, width, opacity) {
+          gfx += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+            stroke="${color}" stroke-width="${width}" opacity="${opacity}"/>`;
+        }
+        line(400, 14, 400, 309, "#547087", 1, 0.5);
+        for (let i = -5; i < 5; i++) {
+          const view = (i + 10) % 2,
+            x = 400 + i * pitch;
+          rect(x + 1, yLCD, pitch - 2, 32, ink[view], 4);
+          text(x + pitch / 2, yLCD + 23, view ? "R" : "L", "#0c2231", 20);
+        }
+        // Intersect each stripe projected onto the barrier with one actual aperture.
+        // Show the two edges of every transmitted bundle, including leakage.
+        for (let e = 0; e < 2; e++) {
+          const eye = eyes[e];
+          for (let k = -1; k <= 1; k++) {
+            const gap = origin + period * k;
+            for (let i = -5; i < 5; i++) {
+              const x = 400 + i * pitch,
+                view = (i + 10) % 2;
+              const start = (1 - t) * x + t * eye;
+              const lo = Math.max(start, gap - slit / 2),
+                hi = Math.min(start + (1 - t) * pitch, gap + slit / 2);
+              if (hi - lo < 0.0001) continue;
+              const a = (lo - t * eye) / (1 - t),
+                b = (hi - t * eye) / (1 - t);
+              if (k === 0 && view === 0) mix[e] += (hi - lo) / slit;
+              const color = ink[view];
+              gfx += `<polygon points="${eye},${yE} ${a},${yLCD} ${b},${yLCD}"
+                fill="${color}" opacity="${k === 0 ? 0.29 : 0.11}"/>`;
+              if (k === 0) {
+                line(eye, yE, a, yLCD, color, 1.3, 0.65);
+                line(eye, yE, b, yLCD, color, 1.3, 0.65);
+                line(eye, yE, (a + b) / 2, yLCD, color, 2.3, 0.95);
+              } else {
+                line(eye, yE, (a + b) / 2, yLCD, color, 1.1, 0.55);
+              }
+            }
+          }
+        }
+        // Only draw opaque segments so each ray stays visible through its slit.
+        for (let k = -4; k <= 4; k++) {
+          const edge = origin + period * k + slit / 2;
+          const a = Math.max(34, edge),
+            b = Math.min(766, edge + period - slit);
+          if (b > a) rect(a, yB - 7, b - a, 14, "#688297", 2);
+        }
+        for (let e = 0; e < 2; e++) {
+          const x = eyes[e];
+          text(x, 27, e ? "RIGHT EYE" : "LEFT EYE", ink[e], 16);
+          gfx += `<g transform="translate(${x} ${yE})">
+            <path d="M -31 0 q 31 -37 62 0 q -31 37 -62 0" fill="#132e43" stroke="${ink[e]}" stroke-width="2"/>
+            <circle r="11" fill="${ink[e]}"/>
+            <circle r="5" fill="#0c1d2c"/>
+          </g>`;
+          const share = Math.round(mix[e] * 100);
+          $(e ? "mixR" : "mixL").style.setProperty("--left", share + "%");
+          $(e ? "eyeR" : "eyeL").textContent = share + "% L  /  " + (100 - share) + "% R";
+        }
+        rect(6, yB - 42, 89, 27, "#152e41", 5);
+        text(50, yB - 23, "Barrier", "#d6e6ef", 16);
+        text(400, 382, "Interleaved LCD columns", "#9bb4c4", 17);
+        $("drawing").innerHTML = gfx;
+        const leak = (1 - mix[0] + mix[1]) / 2;
+        $("state").textContent = leak < 0.12 ? "Aligned" : leak > 0.88 ? "Views swapped" : "Mixed views";
+        $("state").style.color = leak < 0.12 ? "#a9f5df" : "#ffbd8e";
+      }
+      $("head").oninput = render;
+      $("pos").oninput = () => {
+        mode = "manual";
+        render();
+      };
+      $("pin").onclick = () => {
+        inverse = !inverse;
+        render();
+      };
+      for (const button of document.querySelectorAll("[data-mode]")) {
+        button.onclick = () => {
+          mode = button.dataset.mode;
+          render();
+        };
+      }
+      $("reset").onclick = () => {
+        mode = "fixed";
+        inverse = false;
+        $("head").value = 0;
+        $("pos").value = 5;
+        render();
+      };
+      let x0, v0;
+      const svg = $("drawing");
+      svg.onpointerdown = (e) => {
+        svg.setPointerCapture(e.pointerId);
+        x0 = e.clientX;
+        v0 = +$("head").value;
+      };
+      svg.onpointermove = (e) => {
+        if (!svg.hasPointerCapture(e.pointerId)) return;
+        $("head").value = v0 + ((e.clientX - x0) * 800) / svg.getBoundingClientRect().width / stepWidth;
+        render();
+      };
+      render();
+    </script>
+  </body>
+</html>

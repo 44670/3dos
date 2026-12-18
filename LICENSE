@@ -1,0 +1,35 @@
+3DOS licensing
+
+Copyright (c) 2026 3DOS contributors
+
+The following project-owned sources are offered under either the MIT
+License or the GNU General Public License version 3, at your choice
+(SPDX-License-Identifier: MIT OR GPL-3.0-only).
+
+    sdk/portable/            Platform-independent Rust crate and tests
+    sdk/include/3dos.h       Public C interface declarations
+    examples/keys/main.c     Hello 3DOS application and piano
+    examples/keys/orbit.c    Stereo software renderer
+    examples/keys/orbit.h    Renderer declarations
+
+The MIT text is in LICENSES/MIT.txt. The GPL version 3 text is in
+LICENSES/GPL-3.0.txt. Both texts accompany the portable source archive.
+
+The 3DS bootloader, SDK implementation, tools and complete linked 3DS
+programs are distributed under the GNU General Public License version 3
+only (SPDX-License-Identifier: GPL-3.0-only). This is also the default
+for other original project files outside the dual-licensed set.
+
+Individual files with their own license notices retain those terms.
+For the combined 3DS builds we exercise the GPL version 3 option where
+an upstream grant permits that choice. Third-party licenses and notices
+are preserved in sdk/NOTICE.md, LICENSES/ and vendor/. The optional
+12 px font data in vendor/fusion-pixel/mono12.bin is distributed under
+the SIL Open Font License version 1.1. See vendor/fusion-pixel/NOTICES.txt.
+
+The MIT option for the public header or application source does not
+cover the 3DS runtime linked into a binary. No special linking or
+system-call exception is granted.
+
+This software is provided without warranty. See the applicable license
+texts for the full terms.

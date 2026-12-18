@@ -1,0 +1,52 @@
+# Include from an application Makefile after setting D3_APP and D3_SOURCES.
+D3_SDK ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+D3_APP ?= app
+D3_DEBUG ?= 0
+D3_MENU ?= 0
+D3_SOURCES ?= $(wildcard *.c)
+D3_HEADERS ?= $(wildcard *.h)
+D3_ICON ?= $(wildcard $(dir $(firstword $(D3_SOURCES)))$(D3_APP).icon)
+D3_OUT ?= build
+DEVKITARM ?= /opt/devkitpro/devkitARM
+CROSS ?= $(DEVKITARM)/bin/arm-none-eabi-
+PYTHON ?= python3
+D3_FLAGS := -mcpu=mpcore -marm -mfpu=vfp -mfloat-abi=hard -mtp=soft \
+    -mno-unaligned-access -ffreestanding -fno-builtin -ffunction-sections \
+    -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables \
+    -std=c11 -O2 -Wa,--noexecstack -Wall -Wextra -I$(D3_SDK)/include
+D3_SUFFIX := $(if $(filter 1,$(D3_DEBUG)),-debug)
+D3_FLAGS += $(if $(D3_SUFFIX),-g)
+D3_START := $(D3_SDK)/lib/crt0$(D3_SUFFIX).o
+D3_LIB := $(D3_SDK)/lib/lib3dos$(D3_SUFFIX).a
+D3_SCRIPT := $(D3_SDK)/lib/3dos.ld
+D3_FILES := $(D3_START) $(D3_LIB) $(D3_SCRIPT) $(D3_SDK)/include/3dos.h $(D3_SDK)/3dos.mk
+D3_PACK := $(D3_SDK)/tools/d3ox.py
+D3_TARGET := $(D3_OUT)/$(D3_APP)
+D3_LINK = $(CROSS)gcc $(D3_FLAGS) $(CPPFLAGS) $(D3_CFLAGS) -nostdlib \
+    -Wl,-z,noexecstack,--gc-sections,--defsym=D3_MENU=$(D3_MENU),-T$(D3_SCRIPT),-Map,$(@:.elf=.map) $(D3_START) \
+    $(filter %.c %.o,$(filter-out $(D3_START),$^)) $(D3_LDLIBS) \
+    -Wl,--start-group $(D3_LIB) -lc -lgcc -Wl,--end-group -o $@
+
+.PHONY: d3app d3-check-options usb console
+d3app: $(D3_TARGET).3dox
+
+# Keep the connection alive across builds. These targets never use standalone Execute.
+usb console:
+	$(MAKE) D3_DEBUG=1 d3app
+	$(PYTHON) $(D3_PACK) $(if $(filter console,$@),console,reload) $(D3_TARGET).3dox
+
+# A debug or menu mode change must relink even if both libraries predate
+# the last ELF. Retain the timestamp when the selected mode is unchanged.
+$(D3_TARGET).mode: d3-check-options
+	mkdir -p $(@D)
+	@printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON)' | cmp -s - $@ || printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON)' >$@
+
+$(D3_TARGET).elf: $(D3_SOURCES) $(D3_HEADERS) $(D3_FILES) $(D3_TARGET).mode Makefile
+	mkdir -p $(@D)
+	$(D3_LINK)
+
+$(D3_TARGET).bin: $(D3_TARGET).elf
+	$(CROSS)objcopy -O binary $< $@
+
+$(D3_TARGET).3dox: $(D3_TARGET).bin $(D3_TARGET).elf $(D3_PACK) $(D3_ICON)
+	$(PYTHON) $(D3_PACK) pack $< $@ --bss-from-elf $(D3_TARGET).elf $(if $(D3_ICON),--icon $(D3_ICON))

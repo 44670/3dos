@@ -1,0 +1,73 @@
+# 3DOS SDK for Nintendo 3DS
+
+This guide covers 3DOX applications on Old and New 3DS. See the [general SDK guide](SDK_GENERAL_GUIDE.md) for portable input and drawing code, or the [SDK reference](../sdk/README.md) for the full API.
+
+## Try the SDK
+
+Follow the [quick start](../README.md#quick-start) to install 3DOS. Open **hello.3dox**. Tap a row or use Up / Down and A. Press **Y** to return to the demo list and **SELECT** to leave the application.
+
+| Demo | Controls |
+| --- | --- |
+| Piano | Start with the volume low. Tap or slide across the keys, or select a note with the D-pad and press A. L/R change octaves, X changes voice and B stops playback. |
+| [3D Orbit](../examples/keys/orbit.c) | Tilt with the Circle Pad. A pauses or resumes. L/R or the first slider changes the depth. In stereo, START or X toggles the L/R eye chart. On New 3DS and New 3DS XL, use Left/Right or the second slider to move the barrier through positions 0–11. Tap **Fixed** to restore the default. B returns to the list. A 2DS or unavailable stereo driver gets a 2D preview. |
+| Input monitor | Inspect keys, touch and Circle Pad data. START opens the monitor from the demo list, Piano or a 2D preview. Press it again to return. |
+
+Open the [interactive New 3DS parallax barrier diagram](new3ds-barrier.html) in a browser. If you are reading on GitHub, download the HTML file first. Drag the eyes in **Fixed** mode, then try **Manual** or **Follow** to see how the slits direct the two images. The diagram works offline.
+
+## Build your first 3DOX
+
+Set up the [build tools](BUILD_AND_TEST.md#building). From the repository root, build the SDK and examples.
+
+```sh
+make sdk
+make -C examples/keys
+make build/read.3dox build/display.3dox
+```
+
+- **C** — Copy `examples/keys/build/hello.3dox` to the console SD card or follow the [touch and sound walkthrough](../sdk/README.md#start-a-new-c-application) to create your own application. See [Hello 3DOS](../examples/keys/main.c) for the complete demo.
+- **Rust** — The [`no_std` examples](../sdk/README.md#rust-examples) build as `build/read.3dox` and `build/display.3dox`. The [SD reader](../sdk/examples/read.rs) opens a file and the [display test](../sdk/examples/display.rs) switches screen modes.
+
+Launch the file from the browser or use the [USB debugger](USB_DEBUG.md) to reload it and inspect both screens. See [SDK notices](../sdk/NOTICE.md) for source attribution and licensing.
+
+## Handle POWER
+
+Call `d3_process_events_and_scan_input()` once per [game tick](SDK_GENERAL_GUIDE.md#build-a-game-loop). A short POWER press runs [exit callbacks](../sdk/README.md#power-and-exit-callbacks), flushes output and unmounts the SD card on core 0. Console-only loops can use `d3_debug_readline()`. Calling `d3_present()` alone leaves the request pending.
+
+## Frame budget
+
+The SDK runs on ARM11 core 0 by default. On supported New 3DS hardware it requests 804 MHz and enables L2. Check the actual [clock and cache settings](../sdk/README.md#application-contract) when comparing measurements.
+
+At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the upper screen's pixel count.
+
+- **Keep frequently accessed state compact.** The 16 KiB L1 data cache also holds stack and other working data. On a New 3DS XL at 804 MHz, dependent reads took about 5 ns in L1 and 34 ns in L2. Old 3DS has no L2.
+- **Time drawing separately from presentation** with Rust `time_us().wrapping_sub(start)` or unsigned C `d3_time_us() - start`. Include cache writeback when budgeting for hardware reads. Log outside the timed loop.
+- **Link the font you need.** [UTF-8 drawing](../sdk/README.md#optional-utf-8-text) uses a 12 px Fusion Pixel font. Only programs using the UTF-8 renderer or glyph lookup link the 549 KiB table. The ASCII renderer works independently.
+
+## Draw in cached FCRAM
+
+- **Draw and blend directly on the back page.** Use Rust `video::with_framebuffers` or C `d3_framebuffer`. For RGB565, index `x * 240 + 239 - y`. Visiting columns from bottom to top gives consecutive stores.
+- **Skip the clear** when replacing both screens. Reacquire pointers after every present or mode change. Partial updates must account for both alternating pages.
+- **Present once.** The SDK writes back the visible ranges through L1 and active L2 before switching the LCD pages. It skips the unused eye in mono. No manual flush or VRAM copy is needed.
+- **For row-major games**, rotate once with `video::copy_rgb565` or an opaque full-screen `d3_blit` at (0, 0). Use a separate, 4-byte-aligned source. Same-core reads need no source clean.
+- **Avoid per-pixel blending in uncached VRAM.** An uncached load waits for the [ARM11 store buffer](https://documentation-service.arm.com/static/5e8e1e0388295d1e18d368b2#page=285) to drain. Interleaving a load with every store repeats the wait.
+
+## Scratchpad memory
+
+**The allocator uses FCRAM only.** QTM RAM had the lowest latency and highest read bandwidth. AXI WRAM and DSP RAM are present on both models. All three scratchpad candidates are currently unmapped by the SDK.
+
+| [Physical memory](https://3dbrew.org/wiki/Memory_layout) | Old 3DS | New 3DS | Random read | Sequential read |
+| --- | ---: | ---: | ---: | ---: |
+| QTM RAM | — | 4 MiB | 45 ns | 442 MiB/s |
+| AXI WRAM | 512 KiB | 512 KiB | 59 ns | 288 MiB/s |
+| DSP RAM | 512 KiB | 512 KiB | 59 ns | 289 MiB/s |
+| FCRAM | 128 MiB | 256 MiB | 167 ns | 174 MiB/s |
+
+Measured on one New 3DS XL at 804 MHz with a 32 KiB working set, MMU and data caches off. Old 3DS timings are unmeasured. The SDK maps the first 128 MiB of FCRAM on both models.
+
+## SD paths
+
+Use FAT32. The path **on the card** is `/3dos/menu.3dox`. On a computer that mounts the card at `/sd`, the same file is `/sd/3dos/menu.3dox`.
+
+The bootloader mounts the console SD card read-only. It does not access the filesystem on the DSpico microSD or write NAND. In an application, Rust and newlib stdio share 16 [read/write file slots](../sdk/README.md#console-sd-files).
+
+**Batch SD access.** Keep streams open for sequential 16 KiB reads or use Rust `fs::with_mount` for many small files. Writes synchronize on core 0. Group save data into a buffer and write outside the frame loop.
