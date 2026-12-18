@@ -1,4 +1,4 @@
-name: Build SD ZIP
+name: Build and release SD ZIP
 
 on:
   workflow_dispatch:
@@ -10,6 +10,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
     env:
       NIGHTLY: nightly-2026-05-27
     steps:
@@ -37,10 +39,13 @@ jobs:
           python3 -m pip install --target 3dos/tmp/test-tools unicorn==2.1.4
 
       - name: Build and boot the SD package in the ARM simulator
+        id: package
         env:
           DEVKITARM: ${{ runner.temp }}/devkitARM
         run: |
           make -C 3dos check-release
+          month=$(date -u -d "@$(git -C 3dos show -s --format=%ct HEAD)" +%y.%m)
+          echo "tag=v${month}-${GITHUB_SHA:0:8}" >> "$GITHUB_OUTPUT"
           sha256sum 3dos/build/3dos-3ds-copy-to-sd.zip >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the installable ZIP
@@ -49,3 +54,37 @@ jobs:
           path: 3dos/build/3dos-3ds-copy-to-sd.zip
           archive: false
           if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the tested ZIP without unpacking it
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: 3dos-3ds-copy-to-sd.zip
+          skip-decompress: true
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          zip=3dos-3ds-copy-to-sd.zip
+          if url=$(gh release view "$TAG" --json url,isDraft --jq 'select(.isDraft == false) | .url' 2>/dev/null) && [[ -n "$url" ]]; then
+            echo "Already published [$TAG]($url). No files changed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          sha=$(sha256sum "$zip" | cut -d' ' -f1)
+          gh release create "$TAG" "$zip" --target "$GITHUB_SHA" --latest \
+            --title "3DOS $TAG" --notes-file - >> "$GITHUB_STEP_SUMMARY" <<EOF
+          Download **$zip** and extract it to the root of your Nintendo 3DS SD card.
+          Keep your existing **boot.firm**. Hold **START** at power-on and select **3dos.firm** in Luma3DS.
+
+          [Quick start]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md#quick-start)
+
+          SHA-256 \`$sha\`
+          EOF

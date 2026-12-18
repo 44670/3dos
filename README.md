@@ -15,7 +15,7 @@ Nintendo 3DS is the first supported platform. **Steam Deck is planned.**
 
 ## Quick start
 
-1. Download **`3dos-3ds-copy-to-sd.zip`**. Use a FAT32 console SD card with Luma3DS installed.
+1. Download [**`3dos-3ds-copy-to-sd.zip`**](https://github.com/44670/3dos/releases/latest/download/3dos-3ds-copy-to-sd.zip). Use a FAT32 console SD card with Luma3DS installed.
 2. Extract the ZIP at the **root of the console SD card**. Merge the `luma` and `3dos` directories. Leave the existing `/boot.firm` in place. The archive includes `/luma/payloads/3dos.firm` and `/3dos/menu.3dox`.
 3. Hold **START** while powering on. Choose **3dos.firm** if Luma shows the chainloader menu.
 4. The file browser opens at `/3dos`. To see what the SDK can do, open `hello.3dox` and try **Piano**, **3D Orbit** or **Input monitor**.

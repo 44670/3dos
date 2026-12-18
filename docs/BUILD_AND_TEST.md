@@ -12,7 +12,7 @@ make -j2
 make sdk
 ```
 
-To build the installable ZIP with the sibling wemu sources, run `make release WEMU=../wemu` with Python 3.11 or later. You can also [build on GitHub](../RELEASING.md#build-on-github) or [rebuild from the download](../RELEASING.md#rebuild-from-the-download).
+To build the installable ZIP with the sibling wemu sources, run `make release WEMU=../wemu` with Python 3.11 or later. You can also [build and publish on GitHub](../RELEASING.md#build-on-github) or [rebuild from the download](../RELEASING.md#rebuild-from-the-download).
 
 To build just the USB debugger, run `make build/3dos-usb.firm`. This target builds the shared ARM9 startup and a separate ARM11 image with the `usb-only` Cargo feature. It does not build FatFs, the SDK or the examples.
 

@@ -4,7 +4,9 @@ Publish **`3dos-3ds-copy-to-sd.zip`** as the only download. It installs the SD-f
 
 ## Build on GitHub
 
-Choose **Actions → Build SD ZIP → Run workflow**. Download `3dos-3ds-copy-to-sd.zip` from the run's **Artifacts** section. The [workflow](.github/workflows/build.yml) runs `make check-release` and records the SHA-256 in the run summary. When updating wemu, push its public commit first and update the pinned `ref` in the workflow.
+Choose **Actions → Build and release SD ZIP → Run workflow**. The [manual workflow](.github/workflows/build.yml) runs `make check-release`, then publishes the tested ZIP as the latest [GitHub Release](https://github.com/44670/3dos/releases). The ZIP is also available under **Artifacts**.
+
+Tags use the commit's UTC year and month followed by the first eight characters of its SHA, for example `v26.12-c26712dd`. Rerunning the same commit leaves an existing release unchanged. When updating wemu, push its public commit first and update the pinned `ref` in the workflow.
 
 ## Build locally
 
@@ -33,4 +35,4 @@ make -C 3dos release
 1. Inspect the file list. Extraction must merge `luma/` and `3dos/` at the console SD root. Preserve `/boot.firm`. Exclude commercial games, saves, traces, RAM samples, AOT modules, unrelated PC binaries and `3dos-usb.firm`.
 2. Keep `COPYING.txt` and both source archives with the binaries.
 3. On available hardware, check Luma cold boot, SD browsing, brightness, application return, DSpico detection with and without a cartridge, USB reload and a game selected by EXE. Clearly distinguish hardware coverage from simulation. Record any untested models and paths.
-4. For an approved release, tag the tested revisions and attach only the verified ZIP to the release. Check the downloaded SHA-256 against the value in the release notes.
+4. Run the workflow on the tested commit and compare the downloaded ZIP's SHA-256 with the release notes.
