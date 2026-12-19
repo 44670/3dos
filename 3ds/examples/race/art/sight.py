@@ -4,7 +4,7 @@
 from math import cos, sin, tau
 from struct import pack, unpack_from
 
-from path import LENGTH, SECTORS, pose
+from path import CORE, LENGTH, SECTORS, pose
 
 
 def spans(groups, data, macros):
@@ -58,10 +58,10 @@ def spans(groups, data, macros):
         s, c = pose(distance + 6)[3:5]
         zone = (distance - 32) // 128
         for j in range(3):
-            at(f"coast{(zone + j) % SECTORS}")
+            at(f"coast{(zone + j) % SECTORS}", 134 if 2930 < distance < 3690 else 9999)
         at("rift" if 824 <= distance <= 1928 else None, 315 if 1240 < distance < 1344 else 218)
         at("gallery" if 56 <= distance <= 552 else None)
-        at("harbor" if 1912 <= distance <= 2720 else None)
+        at("harbor" if -498 <= distance - CORE[0] <= 310 else None)
 
     # Quantize wave visibility by viewing direction and the quadrant of
     # the 64 m lattice. The margin covers a cell plus either camera offset.

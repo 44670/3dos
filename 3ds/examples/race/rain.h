@@ -64,6 +64,8 @@ static void move_drops(void) {
         if (hit && race.ticks - hit == 5)
             spatter(20, hit, false);
     }
+    if (diving() && fabsf(p->pose.y) < .9f && !(race.ticks & 3))
+        spatter(6, race.ticks, false);
     if (p->immersion > 0 && race.ticks % 4 == 0)
         spatter(1 + (p->immersion > .58f || race.drafting), race.ticks, true);
     float speed = p->speed * (1.f / 90);
@@ -76,7 +78,7 @@ static void move_drops(void) {
         d->vy += air * (d->y - 120) + .012f * d->r - .10f * d->vy;
         d->x += d->vx;
         d->y += d->vy;
-        d->life -= 1 + p->boost;
+        d->life -= 1 + p->boost + (submerged() ? 4 : 0);
         if (d->x < -10 || d->x > 410 || d->y < -10 || d->y > 250)
             d->life = 0;
     }
@@ -117,7 +119,50 @@ static void bead(Vertex *ring, const Bead *d) {
             }
         }
 }
+// Use a strip of the scene copy as the moving waterline. Each eye already
+// owns its own copy. The transparent rows meet the undistorted image.
+BATCH(meniscus, 24 * 5);
+static Mesh wash;
+static void crossing_lens(void) {
+    wash.count = 0;
+    if (!diving() || fabsf(race.y) > 4.8f)
+        return;
+    float light = falloff(race.y / 4.8f);
+    float at = 120 + race.y * 43;
+    static const float v[] = {-58, -28, -7, 0, 16, 74};
+    static const int bend[] = {0, 5, 17, -13, 9, 0};
+    static const int opacity[] = {0, 122, 227, 238, 148, 0};
+    meniscus.used = 0;
+    Vertex last[6];
+    for (int x = 0; x <= 24; x++) {
+        float u = x * (400.f / 24);
+        int t = x * 9 + race.ticks * 4;
+        float dx = phase(t + 7) * .116f;
+        float y = at + phase(t) * .105f + phase(t * 2 + 25) * .042f + race.roll * (u - 200);
+        Vertex col[6];
+        for (int j = 0; j < 6; j++) {
+            float offset = phase(t + j * 17) * .077f;
+            float a = light * opacity[j];
+            float h = y + v[j];
+            col[j] = refract(u, h, u + dx + offset, h + bend[j] + offset,
+                             rgba(j == 3 ? 0xb5fcff : 0x83dfff, a));
+            if (x && j) {
+                Vertex *q = reserve_quad(&meniscus);
+                q[0] = last[j - 1];
+                q[1] = col[j - 1];
+                q[2] = col[j];
+                q[3] = last[j];
+            }
+        }
+        memcpy(last, col, sizeof(last));
+    }
+    wash = seal(&meniscus);
+}
+static bool wet_lens(void) {
+    return refraction.count || wash.count;
+}
 static void update_lenses(void) {
+    crossing_lens();
     move_drops();
     unsigned n = 0;
     highlights.used = 0;
@@ -137,6 +182,7 @@ static void draw_lenses(int eye, unsigned height) {
     eye_depth(0);
     flat_uv();
     set_material(&scene);
+    draw_mesh(&m, wash);
     draw_mesh(&m, refraction);
     set_material(NULL);
     draw_mesh(&m, glimmer);

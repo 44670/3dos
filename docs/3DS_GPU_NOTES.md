@@ -15,6 +15,22 @@ Record the hardware, mode, workload and observed result. Keep emulator findings 
 - Keep the CPU away from live GPU output. Clean cached FCRAM input once for static data and after edits for dynamic data. VRAM is non-cacheable. Preserve the two loader screen pairs at `0x18300000` and `0x18400000`, each 0x7E900 bytes.
 - **New 3DS XL, 268 MHz, PL310 disabled.** Two parallel 192,000-byte VRAM fills in opposite banks took 52–53 µs. One 240 × 400 RGB565 VRAM-to-VRAM display transfer took 76 µs. These are isolated samples including polling, with endpoint and guard words checked.
 - **Reading the current frame as a texture.** On that XL, PPF raw copy of each tiled RGB565 eye with input dimension zero and output `(16 << 16) | 240` padded each eight-line strip to 256 pixels. After waiting for the copy, sampling the separate 256 × 512 texture at `((240 - y) / 256, 1 - x / 512)` reproduced a 320 × 160 rectangle exactly in both eye captures. Use screen pixel centers for x and y.
+- **Watch the units.** Raw copy widths and gaps count 16-byte blocks. One block covers one column of eight RGB565 texels. Use 256 × 1024 storage for a padded wide view. Display transfer dimensions count pixels. Both operations use PPF, so finish the previous transfer before reprogramming it.
+
+### Updating VRAM
+
+On a New 3DS XL at 268 MHz with L2 off, a register-level FCRAM-to-VRAM test timed complete writes including the final drain or PPF completion. Medians of seven batches, with data and boundary checks. The SDK's `d3_3ds_gpu_texture_copy` accepts VRAM on both ends.
+
+| Input | Size | CPU to VRAM | Via PPF |
+| --- | ---: | ---: | ---: |
+| Already clean in FCRAM | 128 B | 0.83 µs | 1.19 µs |
+| Already clean in FCRAM | 256 B | 1.54 µs | 1.35 µs |
+| Already clean in FCRAM | 16 KiB | 90.81 µs | 17.91 µs |
+| Generate now, including staging and clean for PPF | 128 B | 0.82 µs | 2.50 µs |
+| Generate now | 1 KiB | 5.77 µs | 6.21 µs |
+| Generate now | 2 KiB | 11.42 µs | 10.32 µs |
+
+For sparse edits, compute the whole word from cached source data. [Ice lighting](../3ds/examples/race/flare.h) writes one aligned color per affected vertex after the previous draw completes, then drains once. Reading a VRAM word to change a few bits stalls behind earlier writes.
 
 ### Scanout under load
 
@@ -47,7 +63,7 @@ Pack **unscaled** dimensions into both PPF size registers, with the rotated widt
 
 ## Tidelock
 
-[Exozone Racing](../3ds/examples/race/README.md) on a New 3DS XL at 268 MHz with L2 off, core 0 only. The New 3DS memory system remains active.
+[Exozone Racing](../3ds/examples/race/README.md) ran on a New 3DS XL at 268 MHz with L2 off. The extra FCRAM stays powered on that model. The SDK maps only the first 128 MiB. Earlier versions used core 0 alone.
 
 - **Overlap submissions.** Building the second command list while PICA drew the first eye reduced the average over 32 fixed stereo views from 11.38 to 11.07 ms.
 - **Use the second sampler.** A 16 KiB L8 panel pattern added to the projected road reflection with signed TEV addition cost 0.074 ms per frame over a 3,834-frame stereo race.
@@ -56,5 +72,19 @@ Pack **unscaled** dimensions into both PPF size registers, with the rotated widt
 In the 3,072 m version, a 32-slot VRAM ring holds the near road while FCRAM holds the lap. In the flooded tunnel, omit the hidden ocean and submerged road and fade broad translucent shafts before the camera crosses them. At 1,694 m with five craft in view, the peak of ten stereo frames fell from 20.73 to 12.29 ms when we reduced near-camera overdraw and delayed the outdoor pass.
 
 A three-lap run from the SD menu at 48% depth averaged 10.10 ms with a 14.89 ms peak over 5,772 racing frames. The refresh interval averaged 16.72 ms and none exceeded 22 ms. Timing starts at green and excludes startup. Old 3DS hardware still needs separate measurements.
+
+### Scheduling the 5,120 m course
+
+- **Feed PICA early.** In the flooded cavern, submit the opaque landscape while core 0 builds water, spray and the HUD. Continue on the same target in a second list. Keep each list intact until its completion bit arrives. Over 380 stereo frames this split cut the mean from 14.55 to 12.58 ms and the peak from 19.28 to 16.54 ms. Intervals over 22 ms fell from 74 to zero. All 65 sampled stereo pairs matched.
+- **Precompute the broad motion.** Core 1 builds 256 poses of two breaking waves in 50.2 MiB of FCRAM while core 0 prepares the ice and other assets. Startup fell from 5.97 to 3.47 s. A large redundant BSS clear can exhaust the USB start timeout. Use `.noinit` only for buffers completely filled before use.
+- **Compute the next tick.** Render the current wave in both eyes while core 1 applies the five wakes and updates spray in a separate buffer. Waiting for same-tick results cost about 2.7 ms. Joining after the final PPF transfer took about 3 µs.
+- **Measure both clocks.** Across 280 stereo frames, moving the 64 KiB flow map and simulation state from cached FCRAM to [AXI WRAM](../3ds/docs/SDK_3DS_GUIDE.md#when-axi-helps) cut the worker mean from 4.66 to 4.21 ms. The frame mean moved only from 10.69 to 10.63 ms because most work overlapped drawing. An 8 × 8 tiled FCRAM layout took 4.75 ms on the worker.
+
+Use the USB `auto` command and leave screen capture off while timing. Each run below covered 9,513 racing frames over three laps. Render time excludes the LCD wait. Both runs averaged 16.72 ms between presents.
+
+| Top screen | Mean render | Peak | Intervals over 22 ms |
+| --- | ---: | ---: | ---: |
+| 800 × 240 wide | 8.65 ms | 13.71 ms | 0 |
+| 400 × 240 per eye, fixed 65% test depth | 10.25 ms | 15.21 ms | 0 |
 
 Register references include the libn3ds [GX layout](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gx.h), [power controls](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/pdn.h) and [PICA registers](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gpu_regs.h).

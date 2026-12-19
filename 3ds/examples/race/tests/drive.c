@@ -76,8 +76,20 @@ static void water(void) {
 static void finish(void) {
     reset_race();
     bake_audio();
-    while (race.lap < LAPS && race.ticks < 8500) {
+    int dives = 0, surfaces = 0;
+    float lowest = 0;
+    while (race.lap < LAPS && race.ticks < COURSE * LAPS) {
+        bool underwater = submerged();
         step_race(pilot(0), true, false, true);
+        if (underwater != submerged()) {
+            assert(diving());
+            if (underwater)
+                surfaces++;
+            else
+                dives++;
+        }
+        if (race.y < lowest)
+            lowest = race.y;
         soundtrack(false);
         assert(race.rank >= 1 && race.rank <= PILOTS);
         for (int i = 0; i < PILOTS; i++) {
@@ -87,6 +99,7 @@ static void finish(void) {
         }
     }
     assert(race.lap == LAPS && race.ticks == race.splits[LAPS - 1]);
+    assert(dives == LAPS && surfaces == LAPS && lowest < -35);
     assert(race.splits[0] && race.splits[0] < race.splits[1] && race.splits[1] < race.splits[2]);
     assert(voices[3] == 4 && voices[4] > 0 && voices[6] == LAPS * FALL_COUNT);
     assert(voices[21] + voices[22] == BREAK_COUNT);
@@ -96,6 +109,7 @@ static void finish(void) {
         assert(race.broken[i] > (lap ? race.splits[lap - 1] : 0));
         assert(race.broken[i] + IMPACT_FRAME < race.splits[lap]);
     }
+    assert(voices[25] == LAPS * 2 && voices[26] == LAPS && voices[27] == LAPS && voices[28]);
     assert(voices[7] == LAPS - 1 && voices[MUSIC_VOICE]);
     step_race(0, false, true, false);
     assert(race.ticks == race.splits[LAPS - 1]);

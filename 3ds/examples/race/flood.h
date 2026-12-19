@@ -120,8 +120,32 @@ static void bow_wave(int i, int side, float amount) {
              rgba(k & 1 ? 0xe6ffff : 0x73dbff, (1 - f) * push * 205));
     }
 }
+static void plunge(void) {
+    for (int k = 0; k < PILOTS; k++) {
+        const Craft *v = &race.craft[k];
+        float lead = gap(v->distance, race.craft[0].distance);
+        if (lead < -1 || lead > 62)
+            continue;
+        Pose p = v->pose;
+        float plume = falloff(p.y * .22f) * saturate(v->speed / 60);
+        if (plume == 0)
+            continue;
+        float c = cosf(p.yaw), s = sinf(p.yaw);
+        for (int side = -1; side <= 1; side += 2) {
+            for (int j = 0; j < 6; j++) {
+                float t = ((race.ticks + j * 3 + k) & 15) * .0625f;
+                float x = side * (1.43f + 3.65f * t), z = 1.35f - 5.4f * t;
+                float h = plume * (.68f + t * 3);
+                wisp(p.x + c * x + s * z, p.y + 1 + 3 * h * t, p.z - s * x + c * z, .97f + h * .59f,
+                     h * 1.28f, side * h * .47f, rgba(0xcfedff, 189 * plume * (1 - t)));
+            }
+        }
+    }
+}
 static void update_spray(void) {
     plumes.used = 0;
+    if (diving())
+        plunge();
     const Craft *p = &race.craft[0];
     for (int i = PILOTS - 1; i >= 0; i--) {
         const Craft *v = &race.craft[i];

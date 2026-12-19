@@ -6,6 +6,7 @@ from random import Random
 
 from glacier import frost, mountains
 from path import FALLS, FLOOD_IN, FLOOD_OUT, LENGTH, PADS, SECTORS, gate_radius, pose, track
+from reef import reef
 from rift import pools
 
 
@@ -13,7 +14,7 @@ def world(group, poly, beam, tint, mix, color, box):
     rng = Random(901)
 
     def has_gate(sector):
-        return sector not in (2, 3, 6, 7) and not (9 <= sector <= 15 or 17 <= sector <= 20)
+        return sector in (0, 1, 4, 5, 8, 22, 30, 38, 39)
 
     # The console projects this one module onto every 16 m of road in RAM.
     def module(s, w, h=0):
@@ -57,6 +58,30 @@ def world(group, poly, beam, tint, mix, color, box):
             q = module(t, e * 6, 0.39)
             poly([module(s, e * 6, 0.0), p, q, module(t, e * 6, 0.0)], wet("344566", 3))
             poly([module(s, e * 6.28, 0.39), p, q, module(t, e * 6.28, 0.39)], wet("dfecf1", 3))
+    # Continue the silhouette out to the fog limit. The detailed 16 m
+    # modules stop before bends where the rider can still see the road.
+    group("causeway")
+    for s in range(0, LENGTH, 8):
+        for side in (-1, 1):
+            for i, j, a, b in ((0, 5.62, "204161", "305b89"), (5.62, 6.22, "a2ffff", "64b6df")):
+                poly(
+                    [
+                        track(s, side * i),
+                        track(s, side * j),
+                        track(s + 8, side * j),
+                        track(s + 8, side * i),
+                    ],
+                    [a, b, b, a],
+                )
+            poly(
+                [
+                    track(s, side * 6.22),
+                    track(s, side * 6.22, -1.5),
+                    track(s + 8, side * 6.22, -1.5),
+                    track(s + 8, side * 6.22),
+                ],
+                ["b0e2e7", "25365d", "25365d", "b0e2e7"],
+            )
     group("lights")
     for s in range(0, LENGTH, 16):
         for e in (-1, 1):
@@ -113,6 +138,7 @@ def world(group, poly, beam, tint, mix, color, box):
         t = 128 * sec
 
         pools(t, poly, track)
+        reef(t, poly, tint)
 
         def here(s, u, h, w=0):
             x, y, z, sa, ca, b = pose(s)
@@ -211,12 +237,23 @@ def world(group, poly, beam, tint, mix, color, box):
             (1040, -1),
             (1200, 1),
             (1460, -1),
-            (1720, -1),
-            (1900, 1),
-            (2040, -1),
-            (2540, -1),
-            (2710, 1),
-            (2930, -1),
+            (1770, -1),
+            (1860, -1),
+            (2170, 1),
+            (2280, 1),
+            (2450, -1),
+            (2680, -1),
+            (2950, 1),
+            (3110, -1),
+            (3320, 1),
+            (3610, -1),
+            (3830, 1),
+            (3990, -1),
+            (4320, -1),
+            (4410, -1),
+            (4740, 1),
+            (4860, 1),
+            (5050, -1),
         ]:
             if bend // 128 != sec:
                 continue
@@ -302,7 +339,7 @@ def world(group, poly, beam, tint, mix, color, box):
                     box(x, -2, z, 1.6, y + 1, 3, "7599ad", "51718d")
                     beam((x - 4, y - 1, z + 2), (x, y - 7, z), 1.4, 0.85, "7faebe")
                     beam((x + 4, y - 1, z - 2), (x, y - 7, z), 1.4, 0.85, "c1d7d6")
-        if 9 <= sec <= 15 or 17 <= sec <= 20:
+        if 9 <= sec <= 29 or 31 <= sec <= 37:
             continue
         for j in (-1, 1):
             for k in range(2):
@@ -370,7 +407,7 @@ def world(group, poly, beam, tint, mix, color, box):
                     ],
                     c,
                 )
-        if 9 <= sec <= 15 or 17 <= sec <= 20:
+        if 9 <= sec <= 29 or 31 <= sec <= 37:
             continue
         for j in (-1, 1):
             for k in range(2):
@@ -387,6 +424,19 @@ def world(group, poly, beam, tint, mix, color, box):
             [sky(i, -110), sky(i + 1, -110), sky(i + 1, 185), sky(i, 185)],
             "ffffff",
             [(i / 64, 1), ((i + 1) / 64, 1), ((i + 1) / 64, 0), (i / 64, 0)],
+        )
+    group("trench")
+    for i in range(64):
+
+        def point(j, y):
+            a = (j / 64 - 0.5) * 2 * pi
+            return 84 * sin(a), y, 84 * cos(a)
+
+        a, b = i * 3 / 64, (i + 1) * 3 / 64
+        poly(
+            [point(i, 84), point(i + 1, 84), point(i + 1, -84), point(i, -84)],
+            "ffffff",
+            [(a, 1), (b, 1), (b, 0), (a, 0)],
         )
     group("distant")
     mountains(poly, mix)

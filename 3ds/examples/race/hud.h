@@ -58,10 +58,10 @@ static void logo(u16 *pixels) {
             }
 }
 static int route_x(Track p) {
-    return nearest(36 + p.x * .052f);
+    return nearest(36 + p.x * .042f);
 }
 static int route_y(Track p) {
-    return nearest(21 - p.z * .051f);
+    return nearest(21 - p.z * .026f);
 }
 static void route_texture(u16 *pixels) {
     for (int pass = 0; pass < 2; pass++) {

@@ -12,6 +12,7 @@ from pathlib import Path
 from course import world
 from harbor import harbor
 from landmarks import gallery, halo
+from leviathan import glassback
 from path import SECTORS, path_header, validate
 from rift import fault, lantern
 from sight import spans
@@ -151,11 +152,23 @@ if __name__ == "__main__":
     fault(group, poly, mix, tint)
     lantern(group, poly)
     generate_ray(group, poly, mix)
+    glassback(group, poly, mix)
     harbor(group, poly, box, beam)
+    # The far ocean also samples the shared reflection. Its glancing
+    # angle makes it more reflective than the displacing foreground grid.
     group("horizon")
-    poly(
-        [(-500, -0.66, 1), (500, -0.66, 1), (500, -0.66, 490), (-500, -0.66, 490)],
-        ["046292", "046292", "88f6f4", "88f6f4"],
-    )
+    for x in range(-7, 7):
+        for a, b in ((42, 64), (64, 96), (96, 174), (174, 292), (292, 490)):
+
+            def far(i, z):
+                return i * z / 4, -0.8, z
+
+            def sea(z):
+                return mix("08476450", "062757c2", (z - 27) / 119)
+
+            poly(
+                [far(x, a), far(x + 1, a), far(x + 1, b), far(x, b)],
+                [sea(a), sea(a), sea(b), sea(b)],
+            )
     generate(group, poly, tint, mix)
     save()

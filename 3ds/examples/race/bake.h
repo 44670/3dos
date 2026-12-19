@@ -11,6 +11,15 @@ extern const u8 emission_start[], emission_end[];
 extern const u8 glass_start[], glass_end[];
 extern const u8 crystal_start[], crystal_end[];
 extern const u8 spray_start[], spray_end[];
+extern const u8 aurora_start[], aurora_end[];
+extern const u8 trench_start[], trench_end[];
+extern const u8 breaker_start[], breaker_end[];
+#define BREAK_TEXTURE 0x185c8000u
+#define WATER_SKY 0x18530000u
+static const Texture depths = {WATER_SKY, 256, 128, 6u | GPU_TEXTURE_WRAP_S(GPU_REPEAT),
+                               GPU_RGB565};
+static const Texture polar_texture = {0x180d8000, 512, 128, 6u | GPU_TEXTURE_WRAP_S(GPU_REPEAT),
+                                      GPU_RGB565};
 #define REPEAT_XY (6u | GPU_TEXTURE_WRAP_S(GPU_REPEAT) | GPU_TEXTURE_WRAP_T(GPU_REPEAT))
 static const Texture crystal = {0x184e0000, 256, 256, REPEAT_XY, GPU_RGB565};
 static const Texture foam = {0x180c8000, 256, 128, 6, GPU_RGBA4};
@@ -196,14 +205,23 @@ static void bake_lighting(void) {
                             sat8(154 - shade * 25 + 116 * beam + 42 * edge)};
                 continue;
             }
-            if (d >= 2210 && d < 2660) {
+            if (d > 2910 && d < 3770) {
+                float depth = saturate(-a.y / 23.f);
+                float caustic =
+                    falloff((sinf(d * .09f + x * .055f) + .22f * sinf(d * .78f)) * .92f);
+                lighting[i][k] = (Light){sat8(86 - 47 * depth + 14 * caustic),
+                                         sat8(137 - 66 * depth + 84 * caustic + 45 * rim),
+                                         sat8(165 + 69 * caustic + 36 * rim)};
+                continue;
+            }
+            if (d >= PORT_CENTER - 200 && d < PORT_CENTER + 250) {
                 // The reactor is to starboard. Place the rail shadows at
                 // the actual transit crossings, angled across the pavement.
                 float shade = 0;
                 for (unsigned r = 0; r < sizeof(rails) / sizeof(*rails); r++)
                     shade += falloff((d - rails[r].d + rails[r].dx * x / 132) / 6);
                 float power = falloff((d - PORT_CENTER) / 123) * (.74f + .043f * x);
-                float lamps = falloff((d - 2568) / 84) * (.65f + .055f * x);
+                float lamps = falloff((d - (PORT_CENTER + 158)) / 84) * (.65f + .055f * x);
                 lighting[i][k] = (Light){sat8(107 + 173 * power - 55 * shade),
                                          sat8(113 + 24 * power + 47 * lamps - 48 * shade),
                                          sat8(159 - 92 * power + 96 * lamps - 32 * shade)};
@@ -321,12 +339,12 @@ static void bake_ocean(void) {
                             q5(h),
                             z * 32,
                             32,
-                            5 + light * 14 + sun * 115,
-                            68 + light * 93 + sun * 76,
-                            96 + light * 92 + sun * 60,
-                            42 + light * 57,
-                            nearest(520 * c + 420 * b),
-                            nearest(1240 * b + 800 * a)};
+                            3 + light * 11 + sun * 115,
+                            33 + light * 64 + sun * 101,
+                            73 + light * 64 + sun * 91,
+                            74 + light * 69,
+                            nearest(820 * c + 1230 * b),
+                            nearest(2380 * b + 1450 * a)};
                 waves[f][j * GRID + i] = v;
             }
         }
@@ -431,6 +449,15 @@ static void bake_level(void) {
     drain();
     expand(waves, 256 * 256 * 2, crystal_start, crystal_end);
     memcpy((void *)crystal.address, waves, 256 * 256 * 2);
+    drain();
+    expand(waves, 512 * 128 * 2, aurora_start, aurora_end);
+    memcpy((void *)polar_texture.address, waves, 512 * 128 * 2);
+    drain();
+    expand(waves, 256 * 128 * 2, trench_start, trench_end);
+    memcpy((void *)depths.address, waves, 256 * 128 * 2);
+    drain();
+    expand(waves, 512 * 128, breaker_start, breaker_end);
+    memcpy((void *)BREAK_TEXTURE, waves, 512 * 128);
     drain();
     expand(data, sizeof(data), world_start, world_end);
     u16 *words = (u16 *)data;

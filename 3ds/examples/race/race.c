@@ -77,11 +77,13 @@ static void tally(Times elapsed, unsigned bytes) {
     }
 }
 static void build_effects(void) {
+    starlight();
     build_patch();
     update_falls();
     update_spray();
     water_detail();
     update_trails();
+    update_depths();
     update_effects();
     light_hull();
     update_hud();
@@ -102,9 +104,14 @@ static void frame(u32 before, bool advanced) {
     unsigned bytes[3] = {0};
     bool first = !frames;
     // Overlap each list with the work needed for the next pass.
-    course_d = race.craft[0].distance - race.lap * COURSE;
+    course_d = lap_distance();
+    launch_school();
+    breakwater();
     fracture();
+    northern_lights();
     bool split = course_d >= FLOOD_IN - 110 && course_d < FLOOD_OUT + 20;
+    if (swimming)
+        build_effects();
     clear_surface(reflection_target);
     begin(0, reflection_target, first);
     mirror();
@@ -114,7 +121,7 @@ static void frame(u32 before, bool advanced) {
     clear_surface(eye_target[0]);
     if (advanced || !last_row)
         update_waves();
-    if (!split)
+    if (!split && !swimming)
         build_effects();
     begin(split ? 3 : 1, eye_target[0], false);
     render(0, split);
@@ -140,7 +147,7 @@ static void frame(u32 before, bool advanced) {
         if (i)
             wait(DONE_COPY);
         Surface s = eye_target[i];
-        if (refraction.count) {
+        if (wet_lens()) {
             // Pad each strip of eight tiled rows to 256 pixels for sampling.
             // The mirror list is idle and can hold this short second pass.
             if (!d3_3ds_gpu_texture_copy((void *)s.color, (void *)LENS_TEXTURE,
@@ -158,6 +165,7 @@ static void frame(u32 before, bool advanced) {
     }
     now = d3_time_us();
     wait(DONE_COPY);
+    gather_sea();
     elapsed.transfer = d3_time_us() - now;
     elapsed.frame = d3_time_us() - before;
     show(pdc);
@@ -176,6 +184,12 @@ static void frame(u32 before, bool advanced) {
         tally(elapsed, bytes[1] > bytes[2] ? bytes[1] : bytes[2]);
     ++frames;
 }
+static void restart(void) {
+    reset_race();
+    race_time = (Timing){0};
+    remembered = oldest = drop_tick = last_row = 0;
+    tide.tick = shore[0].tick = shore[1].tick = fluid->tick = 0;
+}
 int main(void) {
     if (!d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD))
         fault("Cannot set CPU mode");
@@ -185,6 +199,8 @@ int main(void) {
     if (!d3_3ds_gpu_fill(0, (void *)BLACK, 320 * 240 * 2, 0))
         fault("Lower LCD");
     u32 load = d3_time_us();
+    bake_sky();
+    bool baking = d3_mp_start_excore(1, bake_swell, 0, GROUND_ROWS);
     bake_level();
     prepare_indices();
     bake_atlas();
@@ -195,12 +211,17 @@ int main(void) {
     bake_lanterns();
     bake_audio();
     bake_ice();
+    bake_breaker(baking);
+    bake_tide();
+    tide_pool();
+    bake_glassback();
+    bake_bubbles();
     bake_wave_grid();
     bake_glow();
     load_patch();
     printf("Prebaked in %lu us\n", d3_time_us() - load);
     wait(D3_GPU_FILL0);
-    reset_race();
+    restart();
     bool has_slider = d3_3ds_is_800_240_supported();
     if (has_slider)
         read_slider();
@@ -230,10 +251,8 @@ int main(void) {
                 auto_drive = command[0] == 'a';
                 down |= D3_BUTTON_X;
             } else if (command[0] >= '0' && command[0] <= '9') {
-                reset_race();
+                restart();
                 auto_drive = false;
-                race_time = (Timing){0};
-                remembered = oldest = drop_tick = last_row = 0;
                 redraw = true;
                 float d = wrap_index(atoi(command), COURSE);
                 for (int i = 0; i < PILOTS; i++) {
@@ -268,9 +287,7 @@ int main(void) {
             redraw = true;
         }
         if (down & D3_BUTTON_X) {
-            reset_race();
-            remembered = oldest = drop_tick = last_row = 0;
-            race_time = (Timing){0};
+            restart();
             freeze = false;
         }
         float x = steering_axis(pad->lx);

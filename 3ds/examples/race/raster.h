@@ -127,20 +127,33 @@ static inline void depth(bool test, bool store) {
          (test ? 1 : 0) | (op << 4) | ((store ? GPU_WRITE_ALL : GPU_WRITE_COLOR) << 8));
     mask(GAS_DELTAZ_DEPTH, 8, GPU_MAKEGASDEPTHFUNC(op) << 24);
 }
+static void fog_tint(u32 color) {
+    send(FOG_COLOR, color);
+}
 static void mist(bool enabled) {
     send(TEXENV_UPDATE_BUFFER, enabled ? GPU_FOG : GPU_NO_FOG);
 }
-static void ocean_mist(void) {
+static void ocean_mist(bool submerged) {
+    static int last = -1;
+    if (last == submerged)
+        return;
+    last = submerged;
     // Reversed perspective depth. Knots 1 and 2 are around 127 and 72 m.
     // Each PICA entry stores a Q11 base and a signed per-cell difference.
     const unsigned transmission[] = {812, 1659, 1911, 1994, 2031, 2047};
+    const unsigned deep[] = {0,    58,   450,  908,  1160, 1410, 1530, 1630, 1710,
+                             1790, 1840, 1880, 1920, 1950, 1980, 2010, 2030, 2047};
     u32 lut[128];
     for (int i = 0; i < 128; i++) {
         unsigned start = i < 5 ? transmission[i] : 2047;
         unsigned end = i < 5 ? transmission[i + 1] : 2047;
+        if (submerged && i < 17) {
+            start = deep[i];
+            end = deep[i + 1];
+        }
         lut[i] = (start << 13) | (end - start);
     }
-    send(FOG_COLOR, 0xf3dd86);
+
     send(FOG_LUT_INDEX, 0);
     GPUCMD_AddWrites(GPUREG_FOG_LUT_DATA0, lut, 128);
 }
@@ -170,7 +183,7 @@ static void format(void) {
     send(LIGHTING_ENABLE0, 0);
     send(LIGHTING_ENABLE1, 1);
     send(TEXENV_UPDATE_BUFFER, 0);
-    ocean_mist();
+
     for (u32 i = 1; i < 6; ++i) {
         const u32 pass[] = {GPU_PREVIOUS | (GPU_PREVIOUS << 16), 0, 0, 0xffffffff, 0};
         GPUCMD_AddIncrementalWrites(GPUREG_TEXENV0_SOURCE + 8 * (i < 4 ? i : i + 2), pass, 5);
@@ -207,10 +220,11 @@ static inline void projection(float eye, bool road, float scale) {
 static inline void eye_depth(float eye) {
     projection(eye, false, 0);
 }
-static void detail_map(u32 address, float eye) {
+static void sized_detail_map(u32 address, float eye, unsigned width) {
     projection(eye, address != 0, 0);
     if (address) {
-        block(TEXUNIT1_BORDER_COLOR, 0, (128 << 16) | 128, 6, 0, address >> 3, GPU_L8);
+        block(TEXUNIT1_BORDER_COLOR, 0, (width << 16) | 128,
+              6 | (width == 128 ? 0 : GPU_TEXTURE_WRAP_S(GPU_REPEAT)), 0, address >> 3, GPU_L8);
         mask(TEXUNIT_CONFIG, 0xb, 0x1003);
         mask(TEXUNIT_CONFIG, 4, 0x10000);
         block(TEXENV1_SOURCE, GPU_PREVIOUS | (GPU_TEXTURE1 << 4) | (GPU_PREVIOUS << 16), 0,
@@ -219,6 +233,9 @@ static void detail_map(u32 address, float eye) {
         mask(TEXUNIT_CONFIG, 0xb, 0x1001);
         block(TEXENV1_SOURCE, GPU_PREVIOUS | (GPU_PREVIOUS << 16), 0, 0, 0xffffffff, 0);
     }
+}
+static inline void detail_map(u32 address, float eye) {
+    sized_detail_map(address, eye, 128);
 }
 // One pass combines the displaced projective reflection and tiled caustics.
 // The LA4 alpha channel controls the intensity of the scattered blue light.
@@ -257,6 +274,9 @@ static void set_material(const Texture *tex) {
         mask(TEXUNIT_CONFIG, 0xb, 0x1000);
         block(TEXENV0_SOURCE, 0, 0, 0, 0xffffffff, 0);
     }
+}
+static void surface_alpha(u32 alpha) {
+    send(TEXENV0_COLOR, (alpha << 24) | 0xffffff);
 }
 static void draw_mesh(const C3D_Mtx *m, Mesh q) {
     if (!q.count)

@@ -62,6 +62,16 @@ static unsigned wrap_index(int value, int count) {
     int slot = value % count;
     return slot < 0 ? slot + count : slot;
 }
+static float lap_distance(void) {
+    return race.craft[0].distance - race.lap * COURSE;
+}
+static bool diving(void) {
+    float d = lap_distance();
+    return d > DIVE_IN - 74 && d < DIVE_OUT + 74;
+}
+static bool submerged(void) {
+    return diving() && race.y < 0;
+}
 // The pale sandbar connects the submerged boost pads. Follow its crest
 // for less drag or spend a boost to skim across the deeper outside line.
 static float channel(float d) {

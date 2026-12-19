@@ -28,4 +28,16 @@ spray_end:
 .global crystal_start,crystal_end
 crystal_start: .incbin "build/crystal.z"
 crystal_end:
+.balign 32
+.global aurora_start,aurora_end
+aurora_start: .incbin "build/aurora.z"
+aurora_end:
+.balign 32
+.global trench_start,trench_end
+trench_start: .incbin "build/trench.z"
+trench_end:
+.balign 32
+.global breaker_start,breaker_end
+breaker_start: .incbin "build/breaker.z"
+breaker_end:
 .section .note.GNU-stack,"",%progbits

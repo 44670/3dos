@@ -22,12 +22,15 @@ enum Sound {
     SURF,
     CRACK,
     CRASH,
+    BREACH,
+    SONG,
+    BUBBLE,
     SOUNDS
 };
 enum { HZ = 16384, MUSIC_VOICE = 8, SURF_VOICE = 20, SIXTEENTH = 6 };
-static const unsigned length[SOUNDS] = {HZ,     HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4,
-                                        HZ / 2, HZ,     HZ / 4, HZ / 4, HZ / 8, HZ / 4,
-                                        HZ,     HZ / 2, HZ,     HZ,     HZ};
+static const unsigned length[SOUNDS] = {HZ, HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4, HZ / 2,
+                                        HZ, HZ / 4, HZ / 4, HZ / 8, HZ / 4, HZ,     HZ / 2,
+                                        HZ, HZ,     HZ,     HZ,     HZ,     HZ};
 _Alignas(32) static int16_t pcm[SOUNDS][HZ];
 static float oscillator[1024];
 static bool sound_ready, music = true;
@@ -83,6 +86,21 @@ static void bake_audio(void) {
             wave(45 * t + 2.2f * (1 - 1 / (1 + 54 * t))) + .49f * wave(96 * t + .25f * slow);
         pcm[CRASH][i] =
             sample16(fade * (.51f * body + 2.02f * slow + .79f * low + (.32f - .2f * t) * high));
+        // The low glissando is played again across the other speaker.
+        float phrase = 231 * t + 39 * t * t - 14 * wave(.77f * t) + .14f * wave(6 * t);
+        float envelope = saturate(t * 5) * saturate((1 - t) * 2);
+        pcm[SONG][i] = sample16(envelope * (.55f * wave(phrase) + .18f * wave(2 * phrase) +
+                                            .077f * wave(3 * phrase + .29f)));
+        pcm[BREACH][i] = sample16(fade * (1.9f * slow + 1.37f * low + .34f * high +
+                                          .47f * wave(48 * t + 1.9f * wave(.47f * t))));
+        float gurgle = 0;
+        for (int k = 0; k < 8; k++) {
+            float u = t - k * .108f;
+            if (u >= 0 && u < .122f)
+                gurgle += saturate(230 * u) * sq(1 - 8 * u) *
+                          wave((417 + 137 * (k % 5)) * u + 580 * u * u);
+        }
+        pcm[BUBBLE][i] = sample16(.73f * gurgle + .64f * slow * fade);
         if (i < HZ / 2) {
             float edge = saturate(t * 54) * sq(1 - 2 * t);
             pcm[BURST][i] =
@@ -128,6 +146,13 @@ static void score(unsigned beat) {
     static const uint8_t arpeggio[] = {1, 2, 3, 2, 1, 3, 2, 3};
     unsigned bar = (beat >> 4) & 31, step = beat & 15;
     const int8_t *notes = harmony[bar & 7];
+    if (submerged()) {
+        if (!(step & 3))
+            play(12 + (step >> 2), GLASS, pitch(notes[step >> 2] - 12), 49, step & 4 ? -83 : 83);
+        if (step == 0 || step == 10)
+            play(11, BASS, pitch(notes[0] - 5), 60, 0);
+        return;
+    }
     bool breakbeat = bar >= 20 && bar < 24;
     if (!step) {
         for (int i = 1; i < 4; i++)
@@ -176,13 +201,22 @@ static void soundtrack(bool hold) {
     const Craft *p = &race.craft[0];
     float speed = saturate(p->speed / 99);
     int wind = 8 + speed * speed * 42 + 42 * p->boost;
+    float depth = diving() ? saturate(-race.y * .07f) : 0;
+    wind *= 1 - .94f * depth;
     int turn = wind * p->steer * .33f;
     int idle = 59 - 42 * speed;
-    int drive = 18 + speed * 46;
+    int drive = (18 + speed * 46) * (1 - .58f * depth);
     d3_audio_volume(IDLE, idle, idle);
     d3_audio_volume(TURBINE, drive, drive);
     d3_audio_volume(WIND, wind + turn, wind - turn);
     int water = (32 + 98 * p->immersion) * saturate(p->immersion * 8) * speed;
+    if (diving())
+        water = (int)(29 * speed * depth + 85 * falloff(p->pose.y / 7));
+    float along = lap_distance();
+    if (along > 3900 && along < 4420) {
+        float wall = saturate((along - 3900) / 83) * saturate((4420 - along) / 92);
+        water = (int)(wall * (61 + 14 * wave(along * .011f) + 33 * p->boost));
+    }
     int pan = water * p->steer * .48f;
     d3_audio_volume(SURF_VOICE, water - pan, water + pan);
     if (race.countdown % LIGHT_TICKS == LIGHT_TICKS - 1)
@@ -212,6 +246,18 @@ static void soundtrack(bool hold) {
             play(23 + (k & 1), CRASH, HZ - 900 + (k % 3) * 460, gain, pan);
         }
     }
+    float d = lap_distance(), before = d - p->speed * dt;
+    if ((before < DIVE_IN && d >= DIVE_IN) || (before < DIVE_OUT && d >= DIVE_OUT))
+        play(25, BREACH, d < 3300 ? HZ : HZ + 3400, 146, 0);
+    if (before < 3080 && d >= 3080)
+        play(26, SONG, HZ * 3 / 5, 91, -58);
+    if (before < 3226 && d >= 3226)
+        play(27, SONG, HZ / 2, 78, 75);
+    if (submerged() && !(race.ticks % 48))
+        play(28, BUBBLE, HZ + (race.ticks % 5) * 1724, 32, race.ticks & 64 ? 97 : -97);
+    if (music && d > 2070 && d < 2550 && !(race.ticks % 24))
+        play(29 + (race.ticks / 24) % 3, GLASS, pitch(7 + (race.ticks % 7)), 53,
+             race.ticks & 32 ? 106 : -106);
     if (race.lap && race.ticks == race.splits[race.lap - 1])
         play(7, BELL, HZ, 119, 0);
     boost = p->boost;

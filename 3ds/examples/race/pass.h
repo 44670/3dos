@@ -6,6 +6,10 @@
 #include "pulse.h"
 #include "flare.h"
 #include "fracture.h"
+#include "aurora.h"
+#include "shoal.h"
+#include "dive.h"
+#include "breaker.h"
 static bool in_port(void) {
     float d = gap(race.craft[0].distance, PORT_CENTER);
     return d > -476 && d < 275;
@@ -133,6 +137,8 @@ static bool enclosed(void) {
 }
 static void mirror(void) {
     stage_road();
+    ocean_mist(submerged());
+    fog_tint(submerged() ? 0x896308 : horizon_light);
     eye_depth(0);
     flat_uv();
     C3D_Mtx p;
@@ -144,10 +150,11 @@ static void mirror(void) {
     p.r[2].w = -1.3f * 525.f / 523.7f;
     p.r[3].z = 1;
     Mtx_RotateY(&p, -race.yaw, true);
+    C3D_Mtx sky = p;
     if (!enclosed()) {
         depth(false, false);
-        set_material(&orbit);
-        draw_mesh(&p, SKY);
+        set_material(submerged() ? &depths : &orbit);
+        draw_mesh(&p, submerged() ? TRENCH : firmament);
     }
     mist(true);
     Mtx_Translate(&p, -race.x, race.y, -race.z, true);
@@ -158,6 +165,9 @@ static void mirror(void) {
         draw_mesh(&p, proxy[(race.zone + i) % SECTORS]);
     mist(false);
     depth(true, false);
+    draw_curtain(&sky);
+    gather_school();
+    draw_school(&p);
     port_lights(&p);
     lanterns(&p);
     blend(false);
@@ -198,12 +208,12 @@ static void render(int eye, bool split) {
     lens.r[0].z += race.dy;
     Mtx_RotateZ(&lens, race.roll, true);
     bool open = !enclosed();
+    C3D_Mtx sky = lens;
     if (open) {
-        C3D_Mtx sky = lens;
         Mtx_RotateY(&sky, -race.yaw, true);
         depth(false, false);
-        set_material(&orbit);
-        draw_mesh(&sky, SKY);
+        set_material(submerged() ? &depths : &orbit);
+        draw_mesh(&sky, submerged() ? TRENCH : firmament);
     }
     mist(true);
     set_material(NULL);
@@ -212,12 +222,20 @@ static void render(int eye, bool split) {
     Mtx_Translate(&ocean, 0, -race.y, 0, true);
     C3D_Mtx m = ocean;
     Mtx_RotateY(&m, -race.yaw, true);
-    if (open)
+    if (open && !submerged())
         draw_mesh(&m, DISTANT);
     Mtx_Translate(&m, -race.x, 0, -race.z, true);
     landmarks(&m, false);
+    if (submerged())
+        ripple_map(&sunlight, offset);
     for (int i = 0; i < 3; i++)
         draw_mesh(&m, vista()->coast[i]);
+    if (submerged())
+        cross_reef(&m, false);
+    if (submerged())
+        detail_map(0, offset);
+    if (open && !submerged())
+        window(&m, CAUSEWAY, (race.chunk + VISIBLE_TILES) % TILES, 17, TILES);
     set_material(&reflection);
     project(race.yaw, race.x, race.y - 2 * player->pose.road, race.z);
     detail_map(DECK, offset);
@@ -230,24 +248,37 @@ static void render(int eye, bool split) {
         draw_mesh(&m, disturbed);
         draw_mesh(&m, stream);
     }
+    if (breakers.count || distant_surf.count) {
+
+        sized_detail_map(BREAK_TEXTURE, offset, 512);
+        draw_mesh(&m, breakers);
+        draw_mesh(&m, distant_surf);
+    }
     detail_map(0, offset);
     C3D_Mtx water = ocean;
-    bool at_sea = fabsf(gap(player->distance, 1510)) > 245;
+    bool at_sea = !submerged() && fabsf(gap(player->distance, 1510)) > 245;
+    // The camera follows several metres behind the hull. Keep the craft
+    // visible through the surface until the camera has crossed it too.
+    bool crossing = at_sea && diving() && race.y < 12;
+    Mesh sea = {0};
+    float wx = water_offset(race.x), wz = water_offset(race.z);
     if (at_sea) {
-        float wx = water_offset(race.x), wz = water_offset(race.z);
         Mtx_RotateY(&water, -race.yaw, true);
         Mtx_Translate(&water, -wx, 0, -wz, true);
         project(race.yaw, wx, race.y, wz);
         unsigned f = (unsigned)(race.clock * 30) & (WAVE_FRAMES - 1);
         int heading = nearest(race.yaw * (SEA_HEADINGS / 6.28318531f)) & (SEA_HEADINGS - 1);
-        Mesh sea = sectors[heading][(wx >= 0) + 2 * (wz >= 0)];
+        sea = sectors[heading][(wx >= 0) + 2 * (wz >= 0)];
         sea.v = waves[f];
-        draw_mesh(&water, sea);
+        if (!crossing)
+            draw_mesh(&water, sea);
+    }
+    if (open && !submerged()) {
+        project(0, 0, race.y, 0);
+        draw_mesh(&ocean, HORIZON);
     }
     flat_uv();
     set_material(NULL);
-    if (open)
-        draw_mesh(&ocean, HORIZON);
     window(&m, LIGHTS, race.chunk, 13, TILES);
     window(&m, CHEVRONS, race.zone, 3, SECTORS);
     mist(false);
@@ -284,9 +315,16 @@ static void render(int eye, bool split) {
     uniform(projector, &gloss, 3);
     set_material(&reflection);
     draw_mesh(&hull[0], hull_mesh());
+    if (crossing) {
+        project(race.yaw, wx, race.y, wz);
+        depth(true, false);
+        surface_alpha(nearest(74 + 181 * saturate((race.y - 4) * .125f)));
+        draw_mesh(&water, sea);
+    }
     flat_uv();
     depth(true, false);
     blend(true);
+    draw_curtain(&sky);
     if (at_sea) {
         set_material(&sunlight);
         draw_mesh(&water, (Mesh){glints, quads, 6});
@@ -294,11 +332,17 @@ static void render(int eye, bool split) {
     set_material(&radiance);
     draw_mesh(&m, glitter);
     draw_mesh(&m, halos);
+    draw_mesh(&m, salt);
+    if (submerged())
+        cross_reef(&m, true);
     set_material(NULL);
+    draw_school(&m);
     port_lights(&m);
     for (unsigned i = 0; i < visible_ice_count; i++)
         draw_mesh(&m, visible_ice[i].luminous);
     draw_mesh(&m, beams);
+    draw_mesh(&m, columns);
+
     lanterns(&m);
     draw_mesh(&m, wakes);
     draw_mesh(&m, streaks);
@@ -316,6 +360,16 @@ static void render(int eye, bool split) {
         for (unsigned i = 0; i < visible_ice_count; i++)
             draw_mesh(&m, visible_ice[i].mist);
     }
+    if (drift.count) {
+        blend(false);
+        set_material(&foam);
+        draw_mesh(&m, drift);
+    }
+    if (bubbles.count) {
+        blend(false);
+        set_material(&bubble_map);
+        draw_mesh(&m, bubbles);
+    }
     if (spray.count) {
         blend(false);
         set_material(&foam);
@@ -323,6 +377,6 @@ static void render(int eye, bool split) {
     }
     blend(false);
     eye_depth(0);
-    if (!refraction.count)
+    if (!wet_lens())
         draw_hud(eye);
 }

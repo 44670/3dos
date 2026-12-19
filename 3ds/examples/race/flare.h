@@ -3,7 +3,8 @@
 #pragma once
 #include <stddef.h>
 #define WALL_BASE 0x18500000u
-_Static_assert(WALL_BASE + RIFT_VERTICES * sizeof(Vertex) <= 0x18540000u, "Wall overlaps scanout");
+_Static_assert(WALL_BASE + RIFT_VERTICES * sizeof(Vertex) <= WATER_SKY,
+               "Wall overlaps dive texture");
 enum { FLASH_KEYS = 60 };
 static struct {
     unsigned first, last;

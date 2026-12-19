@@ -4,7 +4,7 @@
 from math import cos, sin, tau
 from random import Random
 
-from path import RAILS, pose
+from path import CORE, RAILS, pose
 
 
 def harbor(group, poly, box, beam):
@@ -91,18 +91,18 @@ def harbor(group, poly, box, beam):
         rng = Random(121)
         for side in (-1, 1):
             for k in range(14):
-                s = 2250 + k * 29 + side * 6
+                s = CORE[0] - 160 + k * 29 + side * 6
                 near = k % 2 == 0 or k in (3, 11)
                 off = rng.uniform(21, 37) if near else rng.uniform(55, 73)
                 # Keep an open approach to the core and a view of the sea.
-                if side == 1 and 2235 < s < 2470:
+                if side == 1 and -175 < s - CORE[0] < 60:
                     if near:
                         continue
                     off += 42
                 if k in (4, 7, 9) and side < 0:
                     continue
                 height = rng.uniform(23, 52) if near else rng.uniform(53, 93)
-                if side > 0 and s < 2480:
+                if side > 0 and s < CORE[0] + 70:
                     height *= 0.47
                 block(s, off * side, rng.uniform(7, 14), height + pose(s)[1], near, mirrored)
         # Elevated transit lines across the cold side of the power station.

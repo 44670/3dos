@@ -240,9 +240,100 @@ def crystal():
     save("crystal", deep)
 
 
+def aurora():
+    # Fine field lines drift along two curved sheets in the sky.
+    y, x = np.mgrid[:128, :512].astype(float)
+    u = x / 512
+    f = 2 * np.pi * u
+    folds = np.sin(f * 3 + 0.63 * np.sin(f * 4)) + 0.46 * np.cos(f * 7) + 0.16 * np.sin(17 * f)
+    u += 0.00014 * (127 - y) * np.cos(f * 2)
+    v = (106 - y + 5.1 * folds + 1.8 * noise(0 * u, u, 1, 29)) / 88
+    beam = (
+        0.65
+        + 0.24 * noise(0 * u, u, 1, 43)
+        + 0.27 * noise(0 * u, u, 1, 163)
+        + 0.33 * noise(0 * u, u, 1, 451)
+    )
+    beam = np.clip(beam, 0.10, 1.50)
+    height = np.clip(0.66 + 0.32 * folds + 0.3 * beam, 0.06, 1.08)
+    tint = mix(color("0bffa1"), color("0996ff"), sat(0.33 + 0.45 * np.sin(f * 2 + 0.70) + 0.63 * v))
+    tint = mix(tint, color("f259ff"), sat((v - 0.28) * 2 + 0.30 * np.sin(f * 3 - 0.73)))
+    glow = np.exp(-np.abs(v) * 7)
+    base = np.exp(-np.abs(v) * 37)
+    mask = sat((height - v) * 1.75) * sat(26 * v + 1.07) * sat((1 - v) * 2)
+    intensity = 0.36 * glow + 0.69 * mask * beam**1.45 + 0.12 * np.exp(-abs(v) * 2.5)
+    c = tint * intensity[..., None] + color("90ffce") * (0.47 * base * (0.5 + beam))[..., None]
+    c *= (
+        sat(y / 13)
+        * sat((127 - y) / 10)
+        * sat(0.85 + 0.23 * np.cos(5 * f) + 0.21 * noise(0 * u, u, 1, 9))
+    )[..., None]
+    save("aurora", c)
+
+
+def deep_water():
+    # Radiance looking up through the surface and into an unlit trench.
+    # Repeat around the horizon. The caustics on nearby surfaces move independently.
+    y, x = np.mgrid[:128, :256].astype(float)
+    v = y / 128
+    u = x / 256
+    sun = 0.5 + 0.5 * np.cos(2 * np.pi * (u - 0.43))
+    r = 1 / (0.43 + v)
+    shafts = u + 0.26 * r + 0.03 * np.sin(u * 6.283)
+    light = (
+        noise(0 * u, shafts, 1, 38) * 0.44
+        + noise(0 * u, shafts, 1, 85) * 0.21
+        + noise(0 * u, shafts, 1, 11) * 0.6
+    )
+    surface = noise(v * 1.5, u * 2, 29, 12) * 0.55 + noise(v * 1.7, u, 42, 42) * 0.32
+    f = noise(v, u, 4, 7) * 0.052 + noise(v, u, 21, 20) * 0.018
+    t = sat(0.80 - 1.31 * v + 0.14 * sun + f)
+    c = mix(color("090c2d"), color("035e8c"), sat(1.46 - 1.59 * v + 0.1 * sun + f))
+    c += color("05bd91") * sat((t + 0.36 * light * t) * 1.16)[..., None]
+    c += color("86ffe6") * sat((light + 0.13) * t * t * 0.86 + 0.8 * t**3 * sun)[..., None]
+    c += color("43ecfb") * (sat((0.41 - v) * 4) * sat(surface + 0.19) * 0.8)[..., None]
+    c += color("1ca894") * sat((0.7 - v) * light * 0.62)[..., None]
+    save("trench", c)
+
+
+def breaker():
+    # Luminance offsets on the inside of the curl. Stretch the cells
+    # with depth, then break the lip into islands of spray.
+    y, x = np.mgrid[:128, :512].astype(float)
+    u = x / 512
+    h = 1 - y / 127
+    f = noise(h, u, 5, 9)
+    u += 0.017 * f + 0.037 * np.sin(h * 6.28) + noise(h, u, 9, 21) * 0.006
+    v = h + f * 0.038 + 0.028 * noise(h, u, 8, 31) + 0.017 * noise(h, u, 18, 58)
+    grain = 0.5 * noise(v, u, 5, 46) + 0.25 * noise(v, u, 11, 98) + 0.17 * noise(v, u, 26, 218)
+    cloud = noise(v, u, 7, 18) + 0.56 * noise(v, u, 18, 33) + 0.35 * noise(v, u, 39, 91)
+    crest = sat(1 - abs(v - 0.675) * 10 + grain * 0.47)
+    spume = sat((cloud + 1.31 * crest + 0.56 * grain - 0.68) * 2.5)
+    roll = np.sin(6.28 * (v * 11 + grain * 0.53))
+    mist = gaussian_filter(spume, (1.2, 2.2))
+    l = (
+        123
+        + 39 * grain
+        + 12 * f
+        + 100 * spume
+        + 55 * mist
+        + 9 * roll
+        + 6 * rng.standard_normal(u.shape)
+    )
+    i = np.arange(128 * 512)
+    px = (i >> 6) % 64 * 8 + ((i & 1) | ((i >> 1) & 2) | ((i >> 2) & 4))
+    py = (i >> 6) // 64 * 8 + (((i >> 1) & 1) | ((i >> 2) & 2) | ((i >> 3) & 4))
+    (build / "breaker.z").write_bytes(
+        zlib.compress(np.clip(l[py, px], 0, 255).astype("u1").tobytes(), 9)
+    )
+
+
 if __name__ == "__main__":
     space()
     emission()
     glazing()
     spray()
     crystal()
+    aurora()
+    deep_water()
+    breaker()
