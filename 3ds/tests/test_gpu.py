@@ -55,6 +55,8 @@ class GpuTests(unittest.TestCase):
         self.arm.mem_write(POWER, u32(0x1007F))
         self.assertTrue(self.gpu("init"))
         self.assertEqual(word(self.arm, POWER), 0x1007F)
+        self.assertEqual(self.m.display.reg(0x50), 0x22221200)
+        self.assertEqual(self.m.display.reg(0x54), 0xFF2)
         self.assertEqual(word(self.arm, P3D + 0x80), 0x12345678)
         for base, size in (
             (SCRATCH, 8),
@@ -170,3 +172,23 @@ class GpuTests(unittest.TestCase):
         self.assertEqual(m.display.frames[-1][0], left)
         self.assertEqual(m.display.reg(0x494), left)
         self.assertTrue(self.gpu("present", VRAM, 0, 0))
+
+    def test_fixed_vram_pairs_only_request_a_swap(self):
+        self.m.mcu.model = 0
+        self.assertTrue(invoke(self.m, "d3_3ds_set_top_mode", 2))
+        bottom = END - EYE
+        for left in (VRAM, VRAM + 2 * EYE):
+            self.assertTrue(self.gpu("present", left, left + EYE, bottom))
+
+        writes = []
+
+        def record(uc, access, addr, size, value, ctx):
+            writes.append(addr - GX)
+
+        self.arm.hook_add(UC_HOOK_MEM_WRITE, record, None, GX + 0x400, GX + 0x59C)
+        self.assertTrue(self.gpu("present", VRAM, VRAM + EYE, bottom))
+        self.assertEqual(writes, [0x478, 0x578])
+        self.assertTrue(invoke(self.m, "d3_3ds_set_top_mode", 1))
+        self.assertTrue(self.gpu("present", VRAM + 2 * EYE, 0, bottom))
+        self.assertEqual(self.m.display.reg(0x470) & 0x377, 0x302)
+        self.assertEqual(self.m.display.reg(0x494), VRAM + 2 * EYE)

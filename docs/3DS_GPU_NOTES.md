@@ -15,6 +15,13 @@ Record the hardware, mode, workload and observed result. Keep emulator findings 
 - Keep the CPU away from live GPU output. Clean cached FCRAM input once for static data and after edits for dynamic data. VRAM is non-cacheable. Preserve the two loader screen pairs at `0x18300000` and `0x18400000`, each 0x7E900 bytes.
 - **New 3DS XL, 268 MHz, PL310 disabled.** Two parallel 192,000-byte VRAM fills in opposite banks took 52–53 µs. One 240 × 400 RGB565 VRAM-to-VRAM display transfer took 76 µs. These are isolated samples including polling, with endpoint and guard words checked.
 
+### Scanout under load
+
+On the same XL, a fixed stereo view of Tidelock produced identical RGB565 pixels in both alternating page pairs. The top display counter at `0x104000a0` advanced by 51,200 per refresh with P3D idle. With the inherited PSC priorities (`0x1111ef00`, `0x112`) and rendering enabled it advanced by only 50,944–51,008 for 40 consecutive refreshes.
+
+- The [libn3ds DMA priorities](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/source/arm11/drivers/gfx.c#L154-L165) at `0x10400050/54` (`0x22221200`, `0xff2`) restored the idle average. Reverting reproduced the drop. Cost at the starting line was about 0.05 ms per pair.
+- Compare a run against its own idle baseline. These undocumented counters sometimes stayed at zero after switching modes or memory types. A USB screenshot samples memory before the panel scans it. Confirm visible artifacts on the LCD.
+
 ## Stereo
 
 [Azahar tracks three layouts](https://github.com/azahar-emu/azahar/blob/9103e90217ea1ca7252dd03e2cc73d366fe0c91f/src/video_core/right_eye_disabler.h#L16-L40). Games reuse one target, keep separate targets or use different viewports in one larger target. The [modeled rasterizer](https://github.com/azahar-emu/azahar/blob/9103e90217ea1ca7252dd03e2cc73d366fe0c91f/src/video_core/pica/regs_framebuffer.h#L207-L259) has one color and one depth address per draw. A shared allocation or command list does not imply automatic stereo rasterization.
@@ -35,5 +42,6 @@ Pack **unscaled** dimensions into both PPF size registers, with the rotated widt
 
 - Switching the opaque blend factors to ONE/ZERO alone barely changed the 4× result. Disabling `COLORBUFFER_READ` for opaque draws also saved bandwidth.
 - **Flush and invalidate the framebuffer before restoring color reads for blending.** Skipping that transition changed 48,321 pixels across 96 left-eye views. With it, every RGB565 pixel matched the always-readable baseline. Native stereo dropped to 6.19 ms at the same starting line.
+- **Move hot geometry selectively.** A later Tidelock build moved 920 KiB of track vertices and 55.125 KiB of shared road and sea indices from FCRAM to free VRAM ranges. Over 11 fixed stereo views, 27 frames each, the mean fell from 8.89 to 8.50 ms. All 11 left-eye images matched.
 
 Register references include the libn3ds [GX layout](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gx.h), [power controls](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/pdn.h) and [PICA registers](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gpu_regs.h).

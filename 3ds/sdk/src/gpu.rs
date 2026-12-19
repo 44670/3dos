@@ -55,6 +55,10 @@ pub extern "C" fn init() -> bool {
     write32(POWER, power);
     dsb();
     write32(GX + 4, 0x70100);
+    // With the libn3ds PSC priorities, the stereo display read counter
+    // keeps its idle rate during concurrent VRAM rendering and scanout.
+    write32(GX + 0x50, 0x2222_1200);
+    write32(GX + 0x54, 0xff2);
     write32(P3D, 0);
     write32(P3D + 4 * 0x20, 0x1234_5678); // FINALIZE token
     write32(P3D + 4 * 0x30, 0xffff_fff0);

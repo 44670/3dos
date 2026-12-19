@@ -294,17 +294,28 @@ impl Video {
             } else {
                 top
             };
-            write32(PDC[0] + 0x68 + i, top as u32);
-            write32(PDC[0] + 0x94 + i, second as u32);
             let lower = if bottom != 0 {
                 bottom
             } else {
                 page_base(self.back)
             };
-            write32(PDC[1] + 0x68 + i, lower as u32);
+            // A fixed pair of VRAM pages only needs the swap request after
+            // both slots have been bound. Recheck after mode changes.
+            for (reg, addr) in [
+                (PDC[0] + 0x68 + i, top),
+                (PDC[0] + 0x94 + i, second),
+                (PDC[1] + 0x68 + i, lower),
+            ] {
+                if read32(reg) != addr as u32 {
+                    write32(reg, addr as u32);
+                }
+            }
             for (port, local) in [(PDC[0], pages.is_some()), (PDC[1], bottom != 0)] {
                 let burst = if local { 3 << 8 } else { FCRAM_BURST };
-                write32(port + 0x70, (read32(port + 0x70) & !0x300) | burst);
+                let format = read32(port + 0x70);
+                if format & 0x300 != burst {
+                    write32(port + 0x70, (format & !0x300) | burst);
+                }
             }
             self.vram_pages &= !(1 << self.back);
             self.vram_pages |= u8::from(pages.is_some()) << self.back;
