@@ -78,6 +78,9 @@ int32_t d3_metadata(const char *path, d3_dir_entry *out);
 /* Read and close a complete file without stdio. Returns its byte count or
  * a negative D3_EXEC_* error. D3_EXEC_ARGS means the buffer is too small. */
 int32_t d3_read_file(const char *path, void *out, uint32_t capacity);
+/* Write and sync a complete file before switching names. Reserve room for
+ * .tmp and .bak suffixes. Returns zero or a negative D3_EXEC_* error. */
+int32_t d3_replace_file(const char *path, const void *data, uint32_t size);
 /* Reuse one SD mount across a synchronous group of operations. Return the
  * callback's result or a negative D3_EXEC_* error. Close streams in the callback. */
 int32_t d3_with_mount(int32_t (*callback)(void *), void *context);

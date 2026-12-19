@@ -153,6 +153,18 @@ class ShutdownTests(unittest.TestCase):
                     self.assertIn((FLUSH, 0xFFFF), power.writes)
                     self.assertEqual(power.writes[-1], (CTRL, 0))
 
+    def test_power_in_settings_commits_the_preview_before_sd_shutdown(self):
+        m = menu()
+        for key in (0, 8, 16):  # START, then Right
+            m.keys(key)
+            m.frame()
+        self.assertFalse(m.sd.writes)
+        self.check_power(m)
+        self.assertTrue(m.sd.writes)
+        reboot = App("menu", disk=m.sd.disk)
+        reboot.frame()
+        self.assertEqual(call(reboot, "d3_brightness"), 60)
+
     def test_only_explicit_scan_samples_input(self):
         m = menu(debug=True)
         m.frame()

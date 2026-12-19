@@ -2,6 +2,7 @@
 /* Browse the console SD and launch native images or subsystem clients. */
 #include "subsystems.h"
 #include "sticks.h"
+#include "settings.h"
 #include <string.h>
 
 #define BG D3_RGB(19, 23, 38)
@@ -18,7 +19,7 @@
 enum { BRIGHTNESS, USB, INPUTS, STICKS, OPTION_COUNT };
 enum { CAPACITY = 4096, ROWS = 5, PATH_BYTES = 256 };
 static const char *message;
-static int option, brightness;
+static int option, brightness, initial_brightness;
 static bool settings, dragging, scanned, truncated, calibrating;
 static char current_dir[PATH_BYTES] = HOME;
 static const Subsystem *choices[MAX_SYSTEMS], *preferred[ROWS];
@@ -54,9 +55,24 @@ static void report(int result) {
     d3_debug_log("\n");
 }
 
+static bool save_changes(void) {
+    if (brightness == initial_brightness) return true;
+    if (!save_brightness(brightness)) {
+        message = "Could not save /3dos/settings.toml";
+        d3_debug_log("Could not save /3dos/settings.toml\n");
+        return false;
+    }
+    initial_brightness = brightness;
+    return true;
+}
+
+static void launch(const char *path, int argc, const char *const argv[]) {
+    if (!settings || save_changes()) report(d3_exec(path, argc, argv));
+}
+
 static void keys(bool monitor) {
     const char *args[] = {monitor ? "inputs" : "keys"};
-    report(d3_exec("/3dos/hello.3dox", 1, args));
+    launch("/3dos/hello.3dox", 1, args);
 }
 
 static void list_apps(void) {
@@ -81,7 +97,7 @@ static void command(char *line) {
     if (same(line, "keys")) keys(false);
     else if (same(line, "inputs")) keys(true);
     else if (same(line, "sticks")) open_sticks();
-    else if (same(line, "wemu")) report(d3_exec(WEMU, 0, NULL));
+    else if (same(line, "wemu")) launch(WEMU, 0, NULL);
     else if (same(line, "list")) list_apps();
     else if (same(line, "help")) d3_debug_log("keys | wemu | inputs | sticks | list | run /path.3dox [args...]\n");
     else if (line[0] == 'r' && line[1] == 'u' && line[2] == 'n' && line[3] == ' ') {
@@ -101,7 +117,7 @@ static void command(char *line) {
             }
             if (*p) *p++ = 0;
         }
-        if (argc) report(d3_exec(argv[0], argc - 1, argv + 1));
+        if (argc) launch(argv[0], argc - 1, argv + 1);
         else report(D3_EXEC_PATH);
     } else d3_debug_log("Unknown command. Try help.\n");
 }
@@ -202,6 +218,7 @@ static int32_t read_folder(void *context) {
     const char *path = request->path;
     if (!systems_loaded) {
         d3_3ds_load_stick_calibration();
+        if (!scanned && !d3_debug_active()) load_brightness();
         int skipped = load_subsystems(entries, CAPACITY);
         if (skipped < 0) return skipped;
         if (skipped) message = "Skipped invalid or excess subsystem configurations";
@@ -283,7 +300,7 @@ static void open_selected(void) {
         return;
     }
     if (folder(entry)) scan(path, NULL);
-    else if (!guest(entry)) report(d3_exec(path, 0, NULL));
+    else if (!guest(entry)) launch(path, 0, NULL);
     else {
         if (!choice_count) {
             choice = 0;
@@ -485,7 +502,7 @@ static void draw_choices(void) {
 static void draw_settings(void) {
     static const char *const labels[] = {"Brightness", "USB Debug", "Input monitor", "Calibrate sticks"};
     static const char *const details[] = {
-        "Use Left and Right or drag the slider.",
+        "Left / Right or drag. Saved when you leave.",
         "Connect DSpico to a trusted computer, then press A.",
         "Test the buttons, touch screen and Circle Pad.",
         "Set the center and range of each stick."
@@ -536,7 +553,7 @@ static void draw(void) {
 }
 
 static void enter_usb(void) {
-    if (d3_debug_active()) return;
+    if (d3_debug_active() || !save_changes()) return;
     message = "Checking DSpico...";
     draw();
     int code = d3_3ds_enter_usb_debug();
@@ -551,11 +568,20 @@ static void enter_usb(void) {
     } else report(code);
 }
 
+static void close_settings(void) {
+    settings = dragging = false;
+    message = NULL;
+    save_changes();
+}
+
+static void save_on_power(void) {
+    if (settings) save_changes();
+}
+
 static void settings_input(const Controls *in) {
     bool touch = in->tapped && in->x >= 16 && in->x < 304;
     if ((in->pressed & D3_BUTTON_B) || (touch && in->y < 36 && in->x >= 230)) {
-        settings = false;
-        message = NULL;
+        close_settings();
         return;
     }
     int old = option;
@@ -588,13 +614,14 @@ static void settings_input(const Controls *in) {
 static void show_settings(int item) {
     option = item;
     dragging = false;
-    brightness = d3_brightness();
+    initial_brightness = brightness = d3_brightness();
     message = NULL;
     settings = true;
 }
 
 int main(int argc, char **argv) {
     d3_debug_log("3DOS menu ready\n");
+    d3_atexit(save_on_power);
     ControlHistory history = {0};
     const char *focus = argc > 1 ? argv[1] : "";
     if (d3_3ds_boot_source() == D3_BOOT_SD) {
@@ -617,7 +644,7 @@ int main(int argc, char **argv) {
             else if (navigate(&in, &choice, choice_count)) open_selected();
         } else if (in.pressed & D3_BUTTON_START) {
             if (!settings) show_settings(BRIGHTNESS);
-            else { settings = false; message = NULL; }
+            else close_settings();
         } else if (settings) settings_input(&in);
         else if (in.tapped && in.y >= 208 && in.x >= 80 && in.x < 240)
             show_settings(BRIGHTNESS);

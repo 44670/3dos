@@ -204,6 +204,8 @@ class DistributionTests(unittest.TestCase):
                 "3ds/boot/arm11/debug/vectors.S",
                 "3ds/boot/arm11/debug/usb.rs",
                 "3ds/examples/menu/main.c",
+                "3ds/examples/menu/settings.c",
+                "3ds/examples/menu/settings.h",
                 "3ds/examples/keys/main.c",
                 "3ds/examples/keys/orbit.c",
                 "3ds/examples/keys/orbit.h",

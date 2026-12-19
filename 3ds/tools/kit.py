@@ -87,6 +87,8 @@ def source_files():
             "3ds/examples/keys/hello.icon",
             "3ds/examples/menu/Makefile",
             "3ds/examples/menu/main.c",
+            "3ds/examples/menu/settings.c",
+            "3ds/examples/menu/settings.h",
             "3ds/examples/menu/sticks.c",
             "3ds/examples/menu/sticks.h",
             "3ds/examples/menu/subsystems.c",

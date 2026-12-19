@@ -252,6 +252,8 @@ The argument block remains valid while the application runs. Direct SD and USB l
 
 `d3_read_file(path, out, capacity)` reads and closes one complete file without a heap or stdio. It returns the byte count without a terminator, or a negative launch error. An undersized buffer returns `D3_EXEC_ARGS` before reading data. Discard output after any error.
 
+`d3_replace_file(path, data, size)` and Rust `fs::replace_file` sync and close a new file before replacing the previous one. The C call returns zero or a negative launch error. Leave room for `.tmp` and `.bak` suffixes within both the component and path limits. FAT uses two renames to replace a file. After a power loss check the backup if the original name is missing.
+
 Scans and launches reuse an existing mount. A scan or failed image verification preserves open streams and their positions. A verified launch closes all streams, detaches FatFs and gates the SD clock before jumping. A teardown failure cancels the jump and can invalidate the old handles. Discard partial directory output after an error. USB pause, reset and command input are blocked only during an active SD operation. A normal USB reset also releases idle streams through the SDK.
 
 The SD launch rules permit menu to application and application to menu. `d3_return_to_menu(argc, argv)` is shorthand for `d3_exec("/3dos/menu.3dox", argc, argv)`. The return path reads a fresh copy from SD, so a game launched over USB can also load the installed menu. Both paths can pass arguments. Switching from one game to another goes through the menu. Host `reload` remains independent of these SD rules.
@@ -331,11 +333,17 @@ Run `make build/fbbench.3dox`, upload with `python3 3ds/tools/d3ox.py reload bui
 
 ### Backlight
 
-SD boot starts at 50. The browser and applications share the level across launches. Set both enabled panels with Rust `set_brightness(percent)` or C `d3_set_brightness(percent)`. Zero keeps the screens lit. Values above 100 fail without changing either display. Read the requested level with `brightness()` or `d3_brightness()`. The result is zero when both panels are off or the USB monitor has dimmed them.
+On SD boot the browser restores `brightness` from `/3dos/settings.toml`, defaulting to 50. Press START, drag the slider or use Left and Right, then close settings with B, START or Back. The browser saves only a changed level, preserving comments and other settings. Use a top-level decimal integer from 0 to 100. Keep the file within 4 KiB and use single-line values.
+
+```toml
+brightness = 50
+```
+
+SD applications inherit the browser level. Set both enabled panels for the current session with Rust `set_brightness(percent)` or C `d3_set_brightness(percent)`. Zero keeps the screens lit. Values above 100 fail without changing either display. Read the requested level with `brightness()` or `d3_brightness()`. The result is zero when both panels are off or the USB monitor has dimmed them.
 
 Levels 0–100 interpolate [CIE lightness](https://cie.co.at/eilvterm/17-23-076) between nominal targets of 20 and 172 cd/m². Actual luminance varies by panel. The SDK uses [built-in curves](NOTICE.md) for the upper screen in 2D and stereo and for the lower screen. At level 50 and a period of 575 ticks, the three on-times are 55, 136 and 119 ticks respectively. Duty is capped at 70%. The backlight driver preserves the PWM frequency and uses no external calibration.
 
-The USB monitor dims both screens to at most 13 ticks per 575 after configuration and on warm reset. Entering stereo leaves this limit in place.
+USB debugging dims both screens to at most 13 ticks per 575 on configuration, reset and each debug launch, including launches from the browser. Automatic dimming leaves the saved level intact. Entering stereo keeps the dim setting.
 
 ## Controls and sound
 

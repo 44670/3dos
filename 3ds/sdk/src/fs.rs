@@ -699,6 +699,73 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
     })
 }
 
+/// Install a complete file without truncating the previous copy. FAT has
+/// no overwrite-by-rename. Leave an existing staging or backup file alone.
+pub fn replace_file(path: &str, data: &[u8]) -> Result<()> {
+    hw::core0();
+    fn sibling<'a>(buf: &'a mut [u8; MAX_PATH], name: &str, suffix: &[u8]) -> Result<&'a str> {
+        let out = buf
+            .get_mut(..name.len() + suffix.len())
+            .ok_or(Error::InvalidPath)?;
+        out[..name.len()].copy_from_slice(name.as_bytes());
+        out[name.len()..].copy_from_slice(suffix);
+        core::str::from_utf8(out).map_err(|_| Error::InvalidPath)
+    }
+    let mut new = [0; MAX_PATH];
+    let mut old = [0; MAX_PATH];
+    let temp = sibling(&mut new, path, b".tmp")?;
+    let backup = sibling(&mut old, path, b".bak")?;
+    with_mount(|| {
+        let exists = match metadata(path) {
+            Ok(info) if info.is_dir() => return Err(Error::IsDirectory),
+            Ok(info) if info.is_read_only() => return Err(Error::ReadOnly),
+            Ok(_) => true,
+            Err(Error::NotFound) => false,
+            Err(err) => return Err(err),
+        };
+        let mut file = File::create_new(temp)?;
+        let result = (|| {
+            file.write_all(data)?;
+            file.sync_all()?;
+            file.close()?;
+            if exists {
+                rename(path, backup)?;
+            }
+            if let Err(err) = rename(temp, path) {
+                if exists {
+                    rename(backup, path)?;
+                }
+                return Err(err);
+            }
+            if exists {
+                remove(backup)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = remove(temp);
+        }
+        result
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_replace_file(path: *const c_char, src: *const u8, len: usize) -> i32 {
+    hw::core0();
+    if path.is_null() {
+        return -1;
+    }
+    if src.is_null() || len > isize::MAX as usize {
+        return -2;
+    }
+    let Ok(name) = unsafe { CStr::from_ptr(path) }.to_str() else {
+        return -1;
+    };
+    replace_file(name, unsafe { core::slice::from_raw_parts(src, len) })
+        .map(|_| 0)
+        .unwrap_or_else(directory_error)
+}
+
 // Private bridge for the optional devkitARM newlib adapter. Negative values
 // encode an error, nonnegative values are descriptors, counts or offsets.
 fn status(error: Error) -> i32 {

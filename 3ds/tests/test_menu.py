@@ -104,7 +104,7 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(m.pixel(0, 40, 93), rgb)
         self.assertEqual(m.pixel(1, 22, 39), m.pixel(1, 21, 39))
         reads = list(m.sd.reads)
-        for key in (0, START, LEFT, B, 0):
+        for key in (0, START, LEFT, RIGHT, B, 0):
             step(m, key)
         self.assertEqual(m.sd.reads, reads)
         step(m, A)
@@ -275,7 +275,96 @@ class MenuTests(unittest.TestCase):
         step(m, START)
         self.assertEqual(screen(m), home)
         self.assertFalse(m.pxi_requests or m.pico.commands)
+        self.assertFalse(m.sd.writes)  # Back to the original level.
         self.assertTrue(all(15 <= v <= 310 for v in writes))
+
+    def test_brightness_is_saved_on_close_and_restored_on_boot(self):
+        for close in (B, START, (264, 20)):
+            with self.subTest(close=close):
+                m = menu()
+                step(m)
+                step(m, START)
+                step(m, touch=(165, 86))
+                step(m, touch=(280, 86))
+                step(m)
+                self.assertEqual(lights(m), [143, 310])
+                self.assertFalse(m.sd.writes)
+                if isinstance(close, tuple):
+                    step(m, touch=close)
+                else:
+                    step(m, close)
+                self.assertTrue(m.sd.writes)
+                self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
+                reboot = App("menu", disk=m.sd.disk)
+                step(reboot)
+                self.assertEqual(call(reboot, "d3_brightness"), 100)
+                self.assertEqual(lights(reboot), [143, 310])
+                self.assertFalse(reboot.sd.writes)
+
+    def test_brightness_preserves_unrelated_settings(self):
+        config = b"# Panel\r\nbrightness = 100  # Day\r\n[game]\r\nbrightness = 81\r\n"
+        m = make_menu({"settings.toml": config})
+        self.assertEqual(lights(m), [143, 310])
+        step(m, START)
+        step(m, touch=(40, 86))
+        step(m)
+        step(m, B)
+        expected = config.replace(b"100", b"0")
+        m.a11.mem_write(SCRATCH, b"/3dos/settings.toml\0")
+        dest = SCRATCH + 256
+        self.assertEqual(call(m, "d3_read_file", SCRATCH, dest, 256), len(expected))
+        self.assertEqual(m.a11.mem_read(dest, len(expected)), expected)
+        reboot = App("menu", disk=m.sd.disk)
+        step(reboot)
+        self.assertEqual(lights(reboot), [15, 32])
+
+    def test_brightness_keeps_invalid_or_protected_files_intact(self):
+        for config, level in (
+            (b"brightness = 101\n", 50),
+            (b"brightness = 60\nbrightness = 70\n", 50),
+            (b'notes = """\nbrightness = 81\n"""\n', 50),
+            (b"brightness = 90\n" + b"#" * 4096, 50),
+            (b"brightness = 30\n", 30),
+        ):
+            with self.subTest(level=level, size=len(config)):
+                m = make_menu({"settings.toml": config})
+                self.assertEqual(call(m, "d3_brightness"), level)
+                m.sd.writable = level != 30
+                for key in (START, RIGHT, B):
+                    step(m, key)
+                self.assertFalse(m.sd.writes)
+                self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
+                self.assertTrue(word(m.a11, NAMES["message"]))
+
+    def test_brightness_is_saved_before_sd_handoff(self):
+        m = menu()
+        for key in (0, START, RIGHT, DOWN, 0, DOWN, A):
+            step(m, key)
+        self.assertEqual(args(m.a11), [PATH, b"inputs"])
+        self.assertTrue(m.sd.writes)
+        self.assertEqual(lights(m), [68, 147])
+        reboot = App("menu", disk=m.sd.disk)
+        step(reboot)
+        self.assertEqual(call(reboot, "d3_brightness"), 60)
+
+    def test_debug_handoff_dims_again_without_overwriting_the_saved_level(self):
+        m = menu(debug=True)
+        step(m)
+        self.assertEqual(lights(m), [13, 13])
+        step(m, START)
+        step(m, touch=(280, 86))
+        step(m)
+        step(m, B)
+        self.assertTrue(m.sd.writes)
+        step(m)
+        step(m, A)
+        step(m)
+        step(m, A)
+        self.assertEqual(args(m.a11), [PATH])
+        self.assertEqual(lights(m), [13, 13])
+        reboot = App("menu", disk=m.sd.disk)
+        step(reboot)
+        self.assertEqual(lights(reboot), [143, 310])
 
     def test_failed_probe_keeps_menu_and_allows_retry(self):
         m = menu()
