@@ -61,7 +61,7 @@ class Card:
 
 
 class Simulator:
-    """Boot the actual USB FIRM and upload an application to the virtual slot."""
+    """Boot 3dos.firm through its USB fallback and upload a 3DOX."""
 
     def __init__(self, app, *, card=None, new_3ds=False):
         if not __debug__:
@@ -92,7 +92,6 @@ class Simulator:
                 usb=True,
                 debug=self.debug,
                 disk=disk,
-                firm="3dos-usb.firm",
             )
             m.mcu.model = 4 if new_3ds else 0
             self.power = Power(m, image=data) if new_3ds else None

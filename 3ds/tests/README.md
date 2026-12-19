@@ -1,10 +1,10 @@
 # Running 3DOX tests locally
 
-[The simulator](../tools/d3sim.py) runs the ARM9 and ARM11 sections of the built USB FIRM, performs a virtual DSpico upload and executes the actual 3DOX. It needs Python 3 and Unicorn. No physical console, USB passthrough, ELF, symbol reader or mounted SD card is required. Run from the root of a 3DOS source checkout or the extracted source archive.
+[The simulator](../tools/d3sim.py) boots the ARM9 and ARM11 sections of `3dos.firm` with the virtual SD slot empty. It inserts the test card after USB enumeration and uploads the requested 3DOX over the virtual DSpico. A menu on the test card stays available to applications. It needs Python 3 and Unicorn. No physical console, USB passthrough, ELF, symbol reader or mounted SD card is required. Run from the root of a 3DOS source checkout or the extracted source archive.
 
 ```sh
 python3 -m pip install --target tmp/test-tools unicorn==2.1.4
-make -j2 build/3dos-usb.firm build/hello.3dox build/sdk_memory.3dox
+make -j2 build/3dos.firm build/hello.3dox build/sdk_memory.3dox
 python3 3ds/tools/d3sim.py build/hello.3dox --frames 2 --new-3ds \
   --keys 0x8 --touch 109 169 --circle -360 230 --cstick 80 0 --zl --out-dir tmp/keys
 python3 3ds/tools/d3sim.py build/sdk_memory.3dox --out-dir tmp/mapping

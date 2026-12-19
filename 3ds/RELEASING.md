@@ -32,7 +32,7 @@ make -C 3dos release
 
 ## Verify and publish
 
-1. Inspect the file list. Extraction must merge `luma/` and `3dos/` at the console SD root. Preserve `/boot.firm`. Exclude commercial games, saves, traces, RAM samples, AOT modules, unrelated PC binaries and `3dos-usb.firm`.
+1. Inspect the file list. Extraction must merge `luma/` and `3dos/` at the console SD root. Preserve `/boot.firm`. The only payload is `luma/payloads/3dos.firm`. Exclude commercial games, saves, traces, RAM samples, AOT modules and unrelated PC binaries.
 2. Keep `COPYING.txt` and both source archives with the binaries.
 3. On available hardware, check Luma cold boot, SD browsing, brightness, application return, DSpico detection with and without a cartridge, USB reload and a game selected by EXE. Clearly distinguish hardware coverage from simulation. Record any untested models and paths.
 4. Run the workflow on the tested commit and compare the downloaded ZIP's SHA-256 with the release notes.

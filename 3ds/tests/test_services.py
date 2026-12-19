@@ -22,7 +22,7 @@ class ServiceTests(unittest.TestCase):
         gc.collect()
 
     def test_timer_debug_without_sdk_or_foreground_calls(self):
-        m = App("irq_only", debug=True, firm="3dos-usb.firm")
+        m = App("irq_only", debug=True)
         u = m.a11
         spin = symbols("irq_only")["spin"]
         u.emu_start(m.pc(), spin, count=1_000_000)
@@ -69,7 +69,7 @@ class ServiceTests(unittest.TestCase):
     def test_positions_wait_for_complete_polarity_pairs(self):
         for debug in (False, True):
             with self.subTest(debug=debug):
-                m = App(debug=debug, firm="3dos-usb.firm" if debug else "3dos.firm")
+                m = App(debug=debug)
                 m.mcu.model = 4 if debug else 2
 
                 def select(position, m=m):

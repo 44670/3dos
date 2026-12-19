@@ -82,7 +82,7 @@ class ShutdownTests(unittest.TestCase):
             self.assertTrue(all(c in (0, 255) for c in line))
 
     def test_cold_event_mask_unrelated_keys_and_i2c_recovery(self):
-        m = Console(firm="3dos-usb.firm")
+        m = Console()
         m.mcu.events = 1
         m.mcu.nacks = 1
         m.run()
@@ -101,15 +101,16 @@ class ShutdownTests(unittest.TestCase):
         m.mcu.model = 0
         m.mcu.nacks = 1
         self.check_power(m)
-        self.assertFalse(m.sd.cmds)
+        self.assertEqual(m.sd.cmds, [(0x300, 0)])
 
     def test_late_mcu_and_missing_cartridge(self):
-        m = Console(card_power=1, firm="3dos-usb.firm")
+        m = Console(card_power=1)
         m.mcu.model = None
         run(m, 1_500_000)
         self.assertFalse(m.mcu.writes)
         m.mcu.model = 2
-        run(m, 1_500_000)
+        # Allow for the cold SD probe and the first cartridge poll.
+        run(m, 3_000_000)
         self.assertGreater(m.power_requests, 0)
         self.assertEqual(m.mcu.writes, [MASK])
         self.check_power(m)
@@ -117,7 +118,7 @@ class ShutdownTests(unittest.TestCase):
     def test_usb_wait_ready_partial_upload_and_boot_error(self):
         for stage in ("wait", "ready", "receiving", "error"):
             with self.subTest(stage=stage):
-                m = Console(fat_card(MENU), firm="3dos-usb.firm")
+                m = Console(fat_card())
                 if stage == "error":
                     m.pico.id = 0x12345678
                 m.run()
@@ -128,8 +129,10 @@ class ShutdownTests(unittest.TestCase):
                 if stage == "receiving":
                     m.request(d3ox.BEGIN)
                     m.write(MENU[:512])
+                self.assertEqual(m.sd_error, 4)
+                commands = m.sd.cmds.copy()
                 self.check_power(m)
-                self.assertFalse(m.sd.cmds)
+                self.assertEqual(m.sd.cmds, commands)
 
     def test_browser_app_and_usb_pause(self):
         for stage in ("menu", "running", "pause", "irq", "exited"):

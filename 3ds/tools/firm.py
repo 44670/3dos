@@ -13,13 +13,13 @@ ARM11 = 0x200C0000
 ENTRY11 = ARM11 + 512
 
 
-def pack(directory, *, usb_only=False):
+def pack(directory):
     image = bytearray(512)
     struct.pack_into("<4sIIIB", image, 0, b"FIRM", 0, ENTRY11, ARM9, 1)
     for index, (cpu, base, entry, end) in enumerate(
         [
             ("arm9", ARM9, ARM9, 0x080F8000),
-            ("arm11-usb" if usb_only else "arm11", ARM11, ENTRY11, 0x200E0000),
+            ("arm11", ARM11, ENTRY11, 0x200E0000),
         ]
     ):
         elf = (directory / (cpu + ".elf")).read_bytes()
@@ -54,32 +54,21 @@ def pack(directory, *, usb_only=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    variants = {"3dos.firm": False, "3dos-usb.firm": True}
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--sd", action="store_true")
-    mode.add_argument("--only", choices=variants)
+    parser.add_argument("--sd", action="store_true")
     args = parser.parse_args()
-    images = {
-        name: pack(args.directory, usb_only=usb_only)
-        for name, usb_only in variants.items()
-        if not args.only or args.only == name
-    }
-    for name, data in images.items():
-        output = args.directory / name
-        output.write_bytes(data)
-        print(f"{output}  {len(data)} bytes  SHA256 {hashlib.sha256(data).hexdigest()}")
+    firmware = pack(args.directory)
+    output = args.directory / "3dos.firm"
+    output.write_bytes(firmware)
+    digest = hashlib.sha256(firmware).hexdigest()
+    print(f"{output}  {len(firmware)} bytes  SHA256 {digest}")
     if args.sd:
         from kit import source_bundle
 
         notices = source_bundle()
-        for variant in (None, "demo", "hello", "menu", "dev"):
-            filename = f"3dos-{variant}-sd.zip" if variant else "3dos-sd.zip"
-            payload = "3dos-usb.firm" if variant == "dev" else "3dos.firm"
-            menu = None if variant == "dev" else variant
+        for menu in (None, "demo", "hello", "menu"):
+            filename = f"3dos-{menu}-sd.zip" if menu else "3dos-sd.zip"
             with zipfile.ZipFile(args.directory / filename, "w") as bundle:
-                bundle.writestr(
-                    zipfile.ZipInfo("luma/payloads/" + payload), images[payload]
-                )
+                bundle.writestr(zipfile.ZipInfo("luma/payloads/3dos.firm"), firmware)
                 if menu:
                     image = (args.directory / f"{menu}.3dox").read_bytes()
                     bundle.writestr(zipfile.ZipInfo("3dos/menu.3dox"), image)

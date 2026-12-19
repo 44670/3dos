@@ -130,7 +130,6 @@ unsafe extern "C" fn __d3_dispatch(op: u32, data: usize, len: usize) -> i32 {
         return init(unsafe { (data as *const Init).read() }, len);
     }
     if !active() {
-        #[cfg(not(feature = "usb-only"))]
         if op == ENTER_USB && read32(MENU_GATE) == GATE {
             return crate::enter_usb();
         }

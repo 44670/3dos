@@ -205,7 +205,9 @@ class SimulatorTests(unittest.TestCase):
         card = self.root / "test.img"
         with card.open("wb") as stream:
             stream.truncate((2048 + 24000) * 512)
-            for index, sector in fat_card(fat32=False).items():
+            # USB must still launch the requested app when the card has a menu.
+            menu = (BUILD / "menu.3dox").read_bytes()
+            for index, sector in fat_card(menu, fat32=False).items():
                 stream.seek(index * 512)
                 stream.write(sector)
         before = hashlib.sha256(card.read_bytes()).digest()

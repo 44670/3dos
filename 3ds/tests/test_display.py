@@ -36,7 +36,7 @@ class DisplayTests(unittest.TestCase):
                 self.assertIn(f"{width} {op} FCRAM ".encode(), log)
 
     def test_usb_dims_after_status_ack_only(self):
-        m = Console(None, firm="3dos-usb.firm")
+        m = Console()
         m.run()
         self.assertEqual([word(m.a11, a) for a in LIGHT], [95, 95])
         m.pico.hold_ack = True
@@ -85,7 +85,7 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual([word(m.a11, a) for a in LIGHT], [13, 13])
 
     def test_modes_and_direct_writes(self):
-        m = App("display", debug=True, firm="3dos-usb.firm")
+        m = App("display", debug=True)
         m.mcu.model = 4
         self.assertEqual(m.frame(), pages(1))
         u = m.a11
@@ -159,7 +159,7 @@ class DisplayTests(unittest.TestCase):
             self.assertEqual(invoke(m, "d3_3ds_top_mode"), 2 if stall else 1)
 
     def test_reset_from_stereo_restores_2d_for_firm(self):
-        m = App("display", debug=True, firm="3dos-usb.firm")
+        m = App("display", debug=True)
         m.mcu.model = 2
         m.frame()
         d3ox.send_line(m, "stereo")
@@ -171,7 +171,7 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(word(m.a11, PDC + 0x24), 413)
 
     def test_quit_command_completes_without_another_poll(self):
-        m = App("display", debug=True, firm="3dos-usb.firm")
+        m = App("display", debug=True)
         m.frame()
         self.assertFalse(d3ox.send_line(m, "quit", timeout=1))
         self.assertEqual(m.status()[:2], (d3ox.STOPPED, 5))
@@ -180,7 +180,7 @@ class DisplayTests(unittest.TestCase):
     def test_exit_restores_usb_screen_and_retains_the_last_app_frame(self):
         for mode in ("wide", "stereo"):
             with self.subTest(mode=mode):
-                m = App("display", debug=True, firm="3dos-usb.firm")
+                m = App("display", debug=True)
                 m.mcu.model = 4
                 m.frame()
                 d3ox.send_line(m, mode)
@@ -221,7 +221,7 @@ class DisplayTests(unittest.TestCase):
                 self.assertFalse(m.sd.cmds)
 
     def test_direct_usb_select_allows_the_next_upload_without_an_sd_menu(self):
-        m = App(debug=True, firm="3dos-usb.firm")
+        m = App(debug=True)
         m.frame()
         self.assertFalse(d3ox.send_line(m, "press SELECT", timeout=2))
         self.assertEqual(m.status()[:2], (d3ox.STOPPED, 5))

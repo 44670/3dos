@@ -375,7 +375,7 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(m.status()[0], d3ox.RUNNING)
 
     def test_debug_event_gap_discards_stale_reset_ack(self):
-        m = App(debug=True, firm="3dos-usb.firm")
+        m = App(debug=True)
         m.frame()
         d3ox.change_pause(m, True)
         m.pico.hold_ack = True

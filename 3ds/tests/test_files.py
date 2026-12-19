@@ -24,7 +24,7 @@ def disk(fat32=True):
 
 
 def start(card, name="stdio"):
-    m = App(name, debug=True, disk=card, firm="3dos-usb.firm")
+    m = App(name, debug=True, disk=card)
     m.pico.stop_on_idle = False
     entry = symbols(name)["main"]
     m.a11.emu_start(m.pc(), entry, timeout=5_000_000, count=8_000_000)
@@ -67,7 +67,7 @@ class FileTests(unittest.TestCase):
                 with self.subTest(fat32=fat32, name=name):
                     card = disk(fat32)
                     before = {s: bytes(b) for s, b in card.items()}
-                    m = App(name, debug=True, disk=card, firm="3dos-usb.firm")
+                    m = App(name, debug=True, disk=card)
                     self.assertEqual(m.status()[:2], (d3ox.STOPPED, 5))
                     log = d3ox.logs(m)[1]
                     if name == "stdio":
@@ -89,7 +89,7 @@ class FileTests(unittest.TestCase):
             card = fat_card(files={"boot.firm": body or b""})
             if body:
                 card[2848][32:96] = card[2850][:64]
-            m = App("read", debug=True, disk=card, firm="3dos-usb.firm")
+            m = App("read", debug=True, disk=card)
             self.assertEqual(m.status()[:2], (d3ox.STOPPED, 5))
             self.assertIn(b"SD read failed: " + message, d3ox.logs(m)[1])
             self.assert_detached(m, "read")
@@ -137,11 +137,11 @@ class FileTests(unittest.TestCase):
         self.assertGreaterEqual(fd, 3)
         # A host disconnect does not take the local filesystem offline.
         m.pico.events.append(0x80000002)
-        call(m, "__d3_save_and_poll", owner="arm11-usb")
+        call(m, "__d3_save_and_poll", owner="arm11")
         self.assertEqual(invoke(m, "__d3_read", fd, SCRATCH, 512), 512)
         self.assertEqual(m.a11.mem_read(SCRATCH, 512), BODY[:512])
         self.assertNotEqual(m.sd.regs[0x24:0x26], bytes(2))
-        poll = symbols("arm11-usb")["__d3_save_and_poll"]
+        poll = symbols("arm11")["__d3_save_and_poll"]
         m.a11.reg_write(UC_ARM_REG_LR, poll)
         m.a11.reg_write(UC_ARM_REG_PC, poll)
         m.enumerate()
@@ -165,7 +165,7 @@ class FileTests(unittest.TestCase):
         m.pico.events.extend(
             [0x40000000, 0xC0000000 | (d3ox.CONSOLE_LINE << 16) | d3ox.COOKIE]
         )
-        call(m, "__d3_save_and_poll", owner="arm11-usb")
+        call(m, "__d3_save_and_poll", owner="arm11")
         self.assertTrue(m.pico.stall)
         self.assertEqual(invoke(m, "__d3_read", fd, SCRATCH, 16), 16)
         self.assertEqual(m.a11.mem_read(SCRATCH, 16), BODY[:16])

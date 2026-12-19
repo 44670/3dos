@@ -12,7 +12,6 @@ CARGO := cargo +$(NIGHTLY)
 OUT := build
 export TMPDIR := $(abspath tmp)
 export CARGO_TARGET_DIR := $(abspath $(OUT)/cargo)
-USB_CARGO_TARGET_DIR := $(CARGO_TARGET_DIR)-usb
 export PYTHONDONTWRITEBYTECODE := 1
 ARM9 := armv5te-none-eabi
 ARM11 := armv6-none-eabihf
@@ -32,7 +31,7 @@ SDK_RUSTFLAGS = -Ctarget-cpu=mpcore -Cpanic=abort -Cdebuginfo=0 \
 
 .PHONY: 3ds all test sd kit check fmt sdk portable source install-udev release check-release
 3ds: all
-all: $(OUT)/3dos.firm $(OUT)/3dos-usb.firm $(OUT)/demo.3dox $(OUT)/hello.3dox $(OUT)/menu.3dox
+all: $(OUT)/3dos.firm $(OUT)/demo.3dox $(OUT)/hello.3dox $(OUT)/menu.3dox
 
 # Install on the Linux computer that owns the USB device.
 install-udev: 3ds/tools/99-3dos.rules
@@ -120,20 +119,11 @@ $(OUT)/arm11.elf: $(ARM11_INPUTS) $(FAT_OBJS) | $(OUT)
 	$(CARGO) $(CARGO_OPTS) --manifest-path 3ds/Cargo.toml --bin arm11 --target $(ARM11)
 	cp $(CARGO_TARGET_DIR)/$(ARM11)/release/arm11 $@
 
-# Use sibling directories. A parallel cold build may still be creating the
-# ordinary target directory when Cargo tries to stage the USB target.
-$(OUT)/arm11-usb.elf: $(filter-out 3ds/boot/arm11/sd.rs 3ds/boot/arm11/tmio.rs,$(ARM11_INPUTS)) | $(OUT)
-	RUSTFLAGS="$(ARM11_FLAGS)" $(CARGO) $(CARGO_OPTS) --manifest-path 3ds/Cargo.toml --bin arm11 --target $(ARM11) \
-		--features usb-only --target-dir $(USB_CARGO_TARGET_DIR)
-	cp $(USB_CARGO_TARGET_DIR)/$(ARM11)/release/arm11 $@
-
 $(OUT)/arm%.bin: $(OUT)/arm%.elf
 	$(CROSS)objcopy -O binary $< $@
 
-$(OUT)/3dos.firm: $(OUT)/arm11.bin
-$(OUT)/3dos-usb.firm: $(OUT)/arm11-usb.bin
-$(OUT)/3dos.firm $(OUT)/3dos-usb.firm: $(OUT)/arm9.bin 3ds/tools/firm.py
-	$(PYTHON) 3ds/tools/firm.py $(OUT) --only $(@F)
+$(OUT)/3dos.firm: $(OUT)/arm11.bin $(OUT)/arm9.bin 3ds/tools/firm.py
+	$(PYTHON) 3ds/tools/firm.py $(OUT)
 
 $(OUT)/demo.elf: 3ds/examples/demo.S 3ds/examples/demo.ld $(RULES) | $(OUT)
 	$(CROSS)gcc $(CFLAGS) -nostdlib -Wl,-T3ds/examples/demo.ld $< -o $@

@@ -8,7 +8,6 @@ mod audio;
 mod barrier;
 mod card;
 mod debug;
-#[cfg_attr(feature = "usb-only", allow(dead_code))]
 mod debug_abi;
 mod display;
 #[path = "../../sdk/src/font.rs"]
@@ -17,13 +16,10 @@ mod hw;
 mod i2c;
 mod image;
 #[path = "../mail.rs"]
-#[cfg_attr(feature = "usb-only", allow(dead_code))]
 mod mail;
 mod power;
-#[cfg(not(feature = "usb-only"))]
 mod sd;
 mod service;
-#[cfg(not(feature = "usb-only"))]
 mod tmio;
 mod usb;
 
@@ -93,7 +89,7 @@ fn wait_reply(expected: u32, cached: bool) -> Result<(), u32> {
 }
 
 fn request(op: u32, expected: u32) -> Result<(), u32> {
-    let cached = !cfg!(feature = "usb-only") && hw::read32(debug_abi::MENU_GATE) == debug_abi::GATE;
+    let cached = hw::read32(debug_abi::MENU_GATE) == debug_abi::GATE;
     mail::signal(op);
     if cached {
         hw::clean(image::BOOT, 64);
@@ -106,43 +102,37 @@ fn request(op: u32, expected: u32) -> Result<(), u32> {
 fn run() -> Result<core::convert::Infallible, u32> {
     wait_reply(mail::READY, false)?;
     power::cold_start();
-    display::init(cfg!(feature = "usb-only"));
-    // ARM9 routes the port for the SDK even when the loader never uses it.
+    display::init(false);
     display::line(0, "ARM9 SD ROUTE", mail::read(mail::SD_CONFIG));
     // Only this core ever holds the application memory during loading.
     let ram = &mut unsafe { image::storage() };
-    #[cfg(feature = "usb-only")]
-    display::line(1, "USB DEVELOPMENT", 0);
-    #[cfg(not(feature = "usb-only"))]
-    {
-        display::line(1, "READING SD MENU", 0);
-        match sd::menu(ram) {
-            Ok(app) => {
-                hw::set_brightness(50);
-                display::line(1, "SD MENU CRC", app.crc);
-                if app.base == image::MENU {
-                    request(mail::PARK_MENU, mail::PARKED)?;
-                    hw::write32(debug_abi::MENU_GATE, debug_abi::GATE);
+    display::line(1, "READING SD MENU", 0);
+    match sd::menu(ram) {
+        Ok(app) => {
+            hw::set_brightness(50);
+            display::line(1, "SD MENU CRC", app.crc);
+            if app.base == image::MENU {
+                request(mail::PARK_MENU, mail::PARKED)?;
+                hw::write32(debug_abi::MENU_GATE, debug_abi::GATE);
+            } else {
+                request(mail::PARK, mail::PARKED)?;
+            }
+            launch(ram, app, 0, false);
+        }
+        Err(code) => {
+            mail::write(15, code);
+            if code >= 0x100 && code != 0x20d {
+                display::line(0, "TMIO STATUS", mail::read(16));
+            }
+            display::line(
+                1,
+                if code == 4 {
+                    "NO SD MENU"
                 } else {
-                    request(mail::PARK, mail::PARKED)?;
-                }
-                launch(ram, app, 0, false);
-            }
-            Err(code) => {
-                mail::write(15, code);
-                if code >= 0x100 && code != 0x20d {
-                    display::line(0, "TMIO STATUS", mail::read(16));
-                }
-                display::line(
-                    1,
-                    if code == 4 {
-                        "NO SD MENU"
-                    } else {
-                        "SD MENU ERROR"
-                    },
-                    code,
-                );
-            }
+                    "SD MENU ERROR"
+                },
+                code,
+            );
         }
     }
     display::line(2, "DSPICO INIT", 0);
@@ -156,14 +146,6 @@ fn run() -> Result<core::convert::Infallible, u32> {
             Err(0x51) => {
                 display::line(2, "INSERT DSPICO", 0x51);
                 display::hint("INSERT DSPICO");
-            }
-            // USB can keep the Pico in BOOTSEL across a console restart.
-            // Retry only a silent bus, before entering cartridge secure mode.
-            #[cfg(feature = "usb-only")]
-            Err(0x53) if matches!(mail::read(card::ID_WORD), 0 | u32::MAX) => {
-                display::line(2, "RETRY DSPICO", 0x53);
-                display::line(3, "CARD ID", mail::read(card::ID_WORD));
-                display::hint("CHECK DSPICO TF / POWER");
             }
             Err(code) => {
                 display::line(2, "CARD STATUS", mail::read(mail::CARD_STATUS));
@@ -181,7 +163,6 @@ fn run() -> Result<core::convert::Infallible, u32> {
 
 // Called on the FIRM stack with the SDK timer running and IRQs masked.
 // Keep the menu's mappings, stack and LCD pages live until the probe succeeds.
-#[cfg(not(feature = "usb-only"))]
 fn enter_usb() -> i32 {
     hw::adopt_timer();
     if let Err(code) = card::init() {

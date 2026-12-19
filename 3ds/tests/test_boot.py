@@ -82,19 +82,14 @@ class BootTests(unittest.TestCase):
             self.assertEqual((b, g), (3, 20) if source else (20, 3))
 
     def test_firm_layout(self):
-        for suffix in ("", "-usb"):
-            with self.subTest(suffix=suffix):
-                self.check_firm_layout(suffix)
-
-    def check_firm_layout(self, suffix):
-        raw = (BUILD / f"3dos{suffix}.firm").read_bytes()
+        raw = (BUILD / "3dos.firm").read_bytes()
         self.assertEqual(raw[:4], b"FIRM")
         arm11, arm9, screen = struct.unpack_from("<IIB", raw, 8)
         self.assertEqual((arm11, arm9, screen), (BOOT + 512, 0x08008000, 1))
         self.assertEqual(raw[0xA0:512], bytes(352))
         tail = 512
         for i, (entry, base, name) in enumerate(
-            [(arm9, 0x08008000, "arm9"), (arm11, BOOT, "arm11" + suffix)]
+            [(arm9, 0x08008000, "arm9"), (arm11, BOOT, "arm11")]
         ):
             start, addr, n, mode, digest = struct.unpack_from(
                 "<4I32s", raw, 64 + i * 48
@@ -110,22 +105,18 @@ class BootTests(unittest.TestCase):
             tail += n
         self.assertEqual(tail, len(raw))
 
-    def test_usb_firm_ignores_valid_sd_menu_and_has_no_boot_selector(self):
+    def test_valid_sd_menu_takes_priority_over_connected_cartridge(self):
         menu = (BUILD / "menu.3dox").read_bytes()
-        raw = (BUILD / "arm11-usb.bin").read_bytes()
-        self.assertEqual(raw[:512], bytes(512))
-        self.assertNotIn(b"/3dos/menu.3dox", raw)
-        self.assertNotIn(b"READING SD MENU", raw)
-        m = Console(fat_card(menu), firm="3dos-usb.firm")
-        m.a11.mem_unmap(0x10100000, 4096)
-        m.a11.mem_write(MENU_BASE, b"untouched")
+        self.assertEqual((BUILD / "arm11.bin").read_bytes()[:512], bytes(512))
+        m = Console(fat_card(menu))
         m.run()
-        m.enumerate()
-        self.assertEqual(m.status(), (0, 0, 0, 0, 0))
-        self.assertEqual(m.a11.mem_read(MENU_BASE, 9), b"untouched")
-        self.assertEqual(m.sd.cmds, [])
-        d3ox.upload(m, DEMO)
-        self.assert_handoff(m, BODY, 1)
+        self.assertEqual(m.pc(), MENU_BASE)
+        self.assertEqual(
+            m.a11.mem_read(MENU_BASE, len(menu) - d3ox.HEADER_SIZE),
+            menu[d3ox.HEADER_SIZE :],
+        )
+        self.assertFalse(m.pico.commands)
+        self.assertEqual(m.power_requests, 0)
 
     def test_normal_firm_ignores_old_usb_mailbox_tag(self):
         m = Console(fat_card(DEMO))
@@ -215,39 +206,36 @@ class BootTests(unittest.TestCase):
         self.assertEqual(m.pico.control, [])
 
     def test_unresponsive_cartridge_and_handshake_errors(self):
-        for firm, step, reply, error, count in (
-            ("3dos.firm", 1, 0, 0x53, 80),
-            ("3dos.firm", 1, 0xFFFFFFFF, 0x53, 80),
-            ("3dos-usb.firm", 1, 0x12345678, 0x53, 2),
-            ("3dos-usb.firm", 7, 0x12345678, 0x54, 8),
-            ("3dos-usb.firm", 13, 0xF0F0F0F0, 0x55, 14),
+        for step, reply, error, count in (
+            (1, 0, 0x53, 80),
+            (1, 0xFFFFFFFF, 0x53, 80),
+            (1, 0x12345678, 0x53, 2),
+            (7, 0x12345678, 0x54, 8),
+            (13, 0xF0F0F0F0, 0x55, 14),
         ):
-            with self.subTest(firm=firm, step=step, reply=hex(reply)):
-                m = Console(firm=firm)
+            with self.subTest(step=step, reply=hex(reply)):
+                m = Console()
                 m.pico.id_overrides[step] = reply
                 m.run()
                 self.assertEqual(m.error, error)
                 self.assertEqual(word(m.a11, BOOT + 19 * 4), reply)
                 self.assertEqual(len(m.pico.commands), count)
                 self.assertEqual(m.pico.control, [])
-                if firm == "3dos-usb.firm":
-                    self.assertFalse(m.sd.cmds)
                 del m
                 gc.collect()
 
-    def test_usb_firm_recovers_after_cartridge_reboot(self):
-        m = Console(fat_card(DEMO), firm="3dos-usb.firm")
-        m.a11.mem_unmap(0x10100000, 4096)
-        m.pico.probe_replies.extend([0xFFFFFFFF] * 40 + [0] * 40)
+    def test_usb_fallback_recovers_from_initial_silent_probes(self):
+        m = Console(fat_card())
+        m.pico.probe_replies.extend([0xFFFFFFFF] * 20 + [0] * 19)
         m.run()
         self.assertEqual(m.error, 0)
-        self.assertEqual(m.power_requests, 3)
-        self.assertEqual(m.pico.probe_retries, 80)
+        self.assertEqual(m.power_requests, 1)
+        self.assertEqual(m.pico.probe_retries, 39)
         self.assertEqual(word(m.a11, BOOT + 19 * 4), m.pico.id)
-        self.assertEqual(len(m.pico.commands), 80 * 2 + 14 + len(m.pico.control))
+        self.assertEqual(len(m.pico.commands), 39 * 2 + 14 + len(m.pico.control))
         m.enumerate()
         self.assertEqual(m.status(), (0, 0, 0, 0, 0))
-        self.assertFalse(m.sd.cmds)
+        self.assertEqual(m.sd_error, 4)
 
     def test_card_inserted_while_waiting(self):
         m = Console(card_power=1)
@@ -258,7 +246,7 @@ class BootTests(unittest.TestCase):
         self.assertEqual(m.error, 0)
 
     def test_usb_event_gap_during_enumeration_recovers_without_reinit(self):
-        m = Console(fat_card(DEMO), firm="3dos-usb.firm")
+        m = Console(fat_card())
         m.run()
         m.pico.events.extend([0x80000001] + [0xFFFFFFFF] * 17)
         m.run()
@@ -272,12 +260,12 @@ class BootTests(unittest.TestCase):
         m.enumerate()
         self.assertEqual(m.status(), (0, 0, 0, 0, 0))
         self.assertEqual(sum(item[0] == 1 for item in m.pico.control), 1)
-        self.assertFalse(m.sd.cmds)
+        self.assertEqual(m.sd_error, 4)
         d3ox.upload(m, DEMO)
         self.assert_handoff(m, BODY, 1)
 
     def test_usb_event_gap_invalidates_pending_execution(self):
-        m = Console(firm="3dos-usb.firm")
+        m = Console()
         m.run()
         m.enumerate()
         d3ox.upload(m, DEMO, False)

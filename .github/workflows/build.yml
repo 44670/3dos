@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 44670/wemu
-          ref: 51ab19bff729a1c106d8dd9f1a539f8fbbdc92f3
+          ref: e3793f5ea68ce6fd7317460723269956a8c80482
           path: wemu-public-git
           persist-credentials: false
 

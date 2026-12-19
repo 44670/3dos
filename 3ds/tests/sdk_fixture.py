@@ -310,9 +310,11 @@ class App(Console):
         if image is None:
             image = (BUILD / (name + ".3dox")).read_bytes()
         self.entering = self.running = False
-        super().__init__(
-            disk if disk is not None else fat_card(None if usb else image), firm=firm
-        )
+        if disk is None:
+            disk = fat_card(None if usb else image)
+        # Boot through the real no-card fallback. A test card can contain
+        # a valid menu, so insert it only after reaching the USB loader.
+        super().__init__(None if usb else disk, firm=firm)
         # Include the entire BSS and following .noinit even when the linker
         # moves them past the first 64 KiB seeded by the loader fixture.
         base = d3ox.image_base(image)
@@ -323,6 +325,10 @@ class App(Console):
         self.run()
         if usb:
             self.enumerate()
+            assert self.sd.cmds == [(0x300, 0)] and not self.sd.reads
+            assert self.sd.regs[0x24:0x26] == bytes(2)
+            self.sd.cmds.clear()  # Trace commands to the inserted card.
+            self.sd.disk = disk
             d3ox.upload(self, image, not debug)
             if debug:
                 self.request(d3ox.DEBUG_EXECUTE)

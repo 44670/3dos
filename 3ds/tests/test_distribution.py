@@ -217,28 +217,22 @@ class DistributionTests(unittest.TestCase):
                 )
                 self.assertEqual(archive.read(entry), name.read_bytes(), str(name))
         expected = hashlib.sha256(source.read_bytes()).digest()
-        for variant in ("", "-hello", "-demo", "-menu", "-dev"):
+        for variant in ("", "-hello", "-demo", "-menu"):
             with zipfile.ZipFile(BUILD / f"3dos{variant}-sd.zip") as sd:
                 self.assertEqual(
                     hashlib.sha256(sd.read("3dos/3dos-source.zip")).digest(), expected
                 )
                 self.assertEqual(sd.read("3dos/COPYING.txt"), copying)
-                firm = "3dos-usb.firm" if variant == "-dev" else "3dos.firm"
                 self.assertEqual(
-                    sd.read("luma/payloads/" + firm),
-                    (BUILD / firm).read_bytes(),
+                    [name for name in sd.namelist() if name.endswith(".firm")],
+                    ["luma/payloads/3dos.firm"],
+                )
+                self.assertEqual(
+                    sd.read("luma/payloads/3dos.firm"),
+                    (BUILD / "3dos.firm").read_bytes(),
                 )
                 self.assertNotIn("boot.firm", sd.namelist())
-                if variant == "-dev":
-                    self.assertCountEqual(
-                        sd.namelist(),
-                        [
-                            "luma/payloads/3dos-usb.firm",
-                            "3dos/COPYING.txt",
-                            "3dos/3dos-source.zip",
-                        ],
-                    )
-                elif variant:
+                if variant:
                     app = variant[1:]
                     self.assertEqual(
                         sd.read("3dos/menu.3dox"),
@@ -263,6 +257,10 @@ class DistributionTests(unittest.TestCase):
 
     def test_kit_licenses_and_nested_artifacts(self):
         with zipfile.ZipFile(BUILD / "3dos-kit.zip") as archive:
+            self.assertEqual(
+                [name for name in archive.namelist() if name.endswith(".firm")],
+                ["3dos/build/3dos.firm"],
+            )
             general, console = kit.GUIDES
             for guide, other in ((general, console), (console, general)):
                 self.assertEqual(archive.read(f"3dos/{guide}"), guide.read_bytes())
@@ -281,8 +279,8 @@ class DistributionTests(unittest.TestCase):
                 "3dos-sd.zip",
                 "3dos-hello-sd.zip",
                 "3dos-menu-sd.zip",
-                "3dos-dev-sd.zip",
-                "3dos-usb.firm",
+                "3dos-demo-sd.zip",
+                "3dos.firm",
                 "menu.3dox",
                 "read.3dox",
                 "display.3dox",

@@ -2,9 +2,9 @@
 
 ## Boot sequence
 
-Luma copies two SHA-256 protected FIRM sections, requests screen initialization and passes its framebuffer descriptors to ARM9. ARM9 enters at `0x08008000`. The ARM11 section starts at `0x200C0000` with a 512-byte mailbox followed by the entry at `0x200C0200`. Both images start with a zeroed mailbox. Word 18 at byte offset 72 is the debug session counter.
+Luma copies two SHA-256 protected FIRM sections, requests screen initialization and passes its framebuffer descriptors to ARM9. ARM9 enters at `0x08008000`. The ARM11 section starts at `0x200C0000` with a 512-byte mailbox followed by the entry at `0x200C0200`. The mailbox starts at zero. Word 18 at byte offset 72 is the debug session counter.
 
-`3dos.firm` links `arm11.bin` for SD-first boot. The dedicated debugger `3dos-usb.firm` links `arm11-usb.bin`, built without TMIO and FatFs. No mailbox field selects a boot mode. The debugger enters USB on both cold boot and debug reset. It accepts either image role from the host and never fetches an SD menu. After handoff, the application's SDK can use the SD port routed by ARM9.
+`3dos.firm` contains the SD loader and the USB debugger. Cold boot tries the SD menu first. A debug reset stays in USB and waits for the host to upload a menu or an application.
 
 1. ARM9 saves Luma's framebuffer addresses. It selects TMIO3 for the removable SD card and maps it to ARM11, preserving the other ports.
 2. ARM11 core 0 uses the MPCore timer for polling deadlines. The normal SD path uses the 16-bit PIO FIFO with up to 32 sectors per command. It identifies the card, selects four data lines and requests `/3dos/menu.3dox` through read-only FatFs. It closes the file and unmounts the volume before launch.
@@ -12,7 +12,7 @@ Luma copies two SHA-256 protected FIRM sections, requests screen initialization 
 4. ARM9 sleeps after acknowledging the park request. The SD menu path leaves PXI sync armed for explicit USB entry. In the USB path ARM11 presents the USB interface, accepts an upload and waits for the explicit execute request. A regular Execute disconnects USB after the control acknowledgement. Debug Execute leaves the configured DSpico link open.
 5. After verification and any USB launch acknowledgement, ARM11 stops its timer, clears the application's declared BSS, orders the stores, invalidates the instruction cache and jumps. The selected program takes over the CPU. Only a live debug session activates the FIRM monitor and its dedicated exception handlers.
 
-During initial cartridge detection, the USB debugger retries a silent bus after 40 consecutive `00000000` or `FFFFFFFF` ID replies. A new probe starts after 500 ms. This allows the host to restart a DSpico that entered BOOTSEL without restarting the console. A different invalid ID, transfer timeout or later handshake error stops the loader. No USB controller initialization is repeated.
+The cartridge probe tries up to 40 ID reads while the bus returns `00000000` or `FFFFFFFF`. A different invalid ID ends the probe immediately. On failure, the menu lets the user retry. Cold boot waits for a missing cartridge and displays a boot error if the handshake fails.
 
 After verifying the SD menu, the loader sets brightness to 50. ARM11 mailbox words 22–24 hold the requested level plus one (zero means USB dim) and the top panel's 2D and stereo PWM on-times. This lets a barrier fault restore 2D brightness without floating-point work in the IRQ handler.
 
@@ -20,13 +20,13 @@ The USB loader keeps Luma's backlight levels through enumeration. Completing the
 
 ### Enter USB from the SD menu
 
-A cold SD menu boot sends `PARK_MENU` and leaves the cartridge alone. ARM9 enables only PXI sync (interrupt 12) and waits in WFI with exception delivery masked. ARM11 writes the fixed call gate to mailbox word 20 at `0x200C0050`. Neither the USB-only FIRM nor a cold standalone application advertises this entry.
+A cold SD menu boot sends `PARK_MENU` and leaves the cartridge alone. ARM9 enables only PXI sync (interrupt 12) and waits in WFI with exception delivery masked. ARM11 writes the fixed call gate to mailbox word 20 at `0x200C0050`. A cold standalone application has no such entry.
 
 Choosing **START → USB Debug** closes SD files and detaches the volume. The SDK invokes operation 8 through the FIRM gate. With the SDK mappings still live, ARM11 cleans the two aligned 32-byte mailbox lines through L1 and any active L2 before writing PXI sync. ARM9 wakes for one request, acknowledges the interrupt and returns to sleep. ARM11 invalidates the first line to poll and both lines before consuming command words. Power and command preparation each have a three-second reply deadline.
 
 The probe checks presence, the card ID sequence and an empty DSpico event queue. Before USB initialization, an all-ones event reply triggers a retry after 250 µs, up to five reads in total. A nonempty queue or five all-ones replies return error `57` to the menu. A failed probe leaves the LCD pages and caches active.
 
-Success sends a final `PARK` to disable the wake source, clears the gate word, stops audio, drains caches and restores the loader display. The loader starts USB once. Later debug resets reuse the configured link. The regular SD fallback and the dedicated USB-only payload continue to initialize directly at cold boot.
+Success sends a final `PARK` to disable the wake source, clears the gate word, stops audio, drains caches and restores the loader display. The loader starts USB once. Later debug resets reuse the configured link.
 
 ### Power button
 
@@ -132,7 +132,7 @@ The browser passes the selected data file as a single absolute path argument to 
 
 The SDK copies arguments into a 4096-byte block on its own stack. It checks the header, slot, file size and BSS bounds, reads the body straight to the other image's link address, and checks its CRC. A development session also checks the target's debug marker. Neither direction needs a second payload buffer, a separate loader file or a relocation pass. The menu is loaded afresh on return. Its previous stack or static data is never resumed.
 
-The SD-first FIRM uses read-only FatFs. The SDK builds separate read/write objects. It flushes newlib output before acquiring the launch guard. A flush error cancels the launch. The loader closes its dedicated file even after a short read or invalid CRC. Directory scans close their directory handle. Game streams share the mount and keep independent cursors across scans and failed verification.
+The FIRM uses read-only FatFs. The SDK builds separate read/write objects. It flushes newlib output before acquiring the launch guard. A flush error cancels the launch. The loader closes its dedicated file even after a short read or invalid CRC. Directory scans close their directory handle. Game streams share the mount and keep independent cursors across scans and failed verification.
 
 Each PIO command transfers at most 32 sectors. The SDK checks the card's CSD protection flags and the slot's write-protect switch. For CMD24 or CMD25 it waits for a transmit request per sector, acknowledges it and sends 256 halfwords through the 16-bit FIFO. The controller automatically stops multi-block transfers. A successful write requires DATAEND, an idle controller and CMD13 reporting TRAN with READY_FOR_DATA. Each wait has a deadline. `CTRL_SYNC` reports the result of completed writes, including errors in the mirror FAT and FSInfo sectors. The SDK synchronizes every successful nonempty write using `f_sync`.
 
@@ -222,7 +222,7 @@ An OUT line excludes CR, LF and NUL. The device validates its size and UTF-8 and
 
 The application can start SD work between a console status check and the next OUT packet. A stalled endpoint must leave local file access available. Only a pending Pause or Reset prevents the running application from taking the SD guard. Image handoff still requires a configured, idle endpoint.
 
-Earlier monitors blocked SD access until the next SETUP after a stall. The PC tool sends one read-only Status request immediately after a non-Status control stall and reports the original error. A disconnected host cannot provide this recovery. Update `/luma/payloads/3dos-usb.firm` and launch it from Luma to get the independent SD guard. USB Reset reuses the monitor in RAM.
+Earlier monitors blocked SD access until the next SETUP after a stall. The PC tool sends one read-only Status request immediately after a non-Status control stall and reports the original error. A disconnected host cannot provide this recovery. To update the monitor, replace [`/luma/payloads/3dos.firm`](docs/USB_DEBUG.md#update-the-usb-monitor) and reboot through Luma. USB Reset reuses the monitor in RAM.
 
 ### Console SD transfer application
 

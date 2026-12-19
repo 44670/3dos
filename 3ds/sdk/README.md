@@ -72,7 +72,7 @@ int main(void) {
 }
 ```
 
-Run `make` to create the ELF, link map, flat binary and `build/dots.3dox`. The rules collect the ELF's final `.bss` and package it automatically. Install the SD launcher and copy the result to `/3dos/dots.3dox`. The browser starts in `/3dos`. Press X to refresh. A program at `/3dos/menu.3dox` boots directly from the normal payload. For USB debugging, choose START → USB Debug in the browser or launch a locally built `3dos-usb.firm`. Upload an image from the computer. An installed menu is optional and is never started automatically by the USB payload.
+Run `make` to create the ELF, link map, flat binary and `build/dots.3dox`. The rules collect the ELF's final `.bss` and package it automatically. Install the SD launcher and copy the result to `/3dos/dots.3dox`. The browser starts in `/3dos`. Press X to refresh. `3dos.firm` starts `/3dos/menu.3dox` automatically. To upload an image from a computer, choose **START → USB Debug** in the browser. If the menu is missing or invalid, the loader tries DSpico directly.
 
 ## Application icons
 
@@ -310,7 +310,7 @@ Start at low slider volume. CSND mixes up to 32 mono voices with independent lef
 
 ## DSpico debugging
 
-An SD menu built with `D3_DEBUG=1` can call `d3_3ds_enter_usb_debug()`. The call flushes output, closes streams and unmounts SD before asking the regular FIRM to probe the cartridge. Success transfers control to the USB loader. `D3_USB_UNAVAILABLE` means the gate is absent or a debug session is already active. Positive results are boot error codes, including `D3_USB_NO_CARD` (0x51). Negative results indicate SDK errors. A normal application must return to the menu first.
+An SD menu built with `D3_DEBUG=1` can call `d3_3ds_enter_usb_debug()`. The call flushes output, closes streams and unmounts SD before asking the FIRM to probe the cartridge. Success transfers control to the USB loader. `D3_USB_UNAVAILABLE` means the gate is absent or a debug session is already active. Positive results are boot error codes, including `D3_USB_NO_CARD` (0x51). Negative results indicate SDK errors. A normal application must return to the menu first.
 
 Use the [USB boot instructions](../docs/USB_DEBUG.md#test-the-usb-route). A debug launch requires a `D3_DEBUG=1` build and `reload` or `console IMAGE`. An SD launch from a live debug application inherits that session. Cold SD boots and normal USB `send` leave the monitor inactive. Debug mode grants a trusted USB host read and write access to application RAM. Keep it on a private development setup.
 

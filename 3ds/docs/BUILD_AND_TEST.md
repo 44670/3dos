@@ -16,7 +16,7 @@ make sdk
 
 To build the installable ZIP, clone [wemu](https://github.com/44670/wemu) into `../wemu-public-git` and run `make release` with Python 3.11 or later. You can also [build and publish on GitHub](../RELEASING.md#build-on-github) or [rebuild from the download](../RELEASING.md#rebuild-from-the-download).
 
-To build just the USB debugger, run `make build/3dos-usb.firm`. This target builds the shared ARM9 startup and a separate ARM11 image with the `usb-only` Cargo feature. It does not build FatFs, the SDK or the examples.
+Run `make build/3dos.firm` to build the Luma payload alone. It includes the [USB debugger](USB_DEBUG.md#test-the-usb-route).
 
 ### Pack a 3DOX image
 

@@ -201,7 +201,6 @@ def main():
         files = source_files()
         for name in (
             "3dos.firm",
-            "3dos-usb.firm",
             "demo.3dox",
             "hello.3dox",
             "menu.3dox",
@@ -212,7 +211,6 @@ def main():
             "3dos-demo-sd.zip",
             "3dos-hello-sd.zip",
             "3dos-menu-sd.zip",
-            "3dos-dev-sd.zip",
             "3dos-portable.zip",
             *SDK_FILES,
         ):

@@ -16,7 +16,7 @@ from sdk_fixture import App, symbols
 
 
 def device(files=None):
-    m = App("hello", debug=True, disk=fat_card(files=files), firm="3dos-usb.firm")
+    m = App("hello", debug=True, disk=fat_card(files=files))
     m.frame()
     return m
 

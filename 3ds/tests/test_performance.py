@@ -41,7 +41,7 @@ class PowerTests(unittest.TestCase):
         self.assertEqual(p.writes, [(CLEAN, 0xFFFF), (SYNC, 0)])
 
     def test_fast_clock_timers_audio_and_usb_reset(self):
-        m = App(debug=True, firm="3dos-usb.firm")
+        m = App(debug=True)
         p = Power(m)
         open_piano(m)
         m.spi.pen((1400, 2890))

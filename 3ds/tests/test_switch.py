@@ -46,12 +46,7 @@ def disk(app=KEYS, **kwargs):
 
 
 def menu(*, debug=False, **kwargs):
-    return App(
-        "menu",
-        disk=disk(**kwargs),
-        debug=debug,
-        firm="3dos-usb.firm" if debug else "3dos.firm",
-    )
+    return App("menu", disk=disk(**kwargs), debug=debug)
 
 
 def args(uc):
@@ -543,24 +538,21 @@ class SwitchTests(unittest.TestCase):
             self.assertEqual(table["__d3_framebuffers"], FB_BASE)
             self.assertLessEqual(table["__d3_static_end"] + 65536, table["__d3_stack"])
         self.assertEqual(symbols("hello")["__d3_image_start"], BASE)
-        for variant in ("arm11", "arm11-usb"):
-            boot = symbols(variant)
-            self.assertLessEqual(boot["__end"], PARAMS)
-            self.assertEqual(boot["__d3_debug_gate"], BOOT + 0x1020)
-            for name in [
-                "__d3_irq",
-                "__d3_fault",
-                "__d3_dispatch",
-                "__d3_save_and_poll",
-            ]:
-                self.assertTrue(BOOT <= boot[name] < PARAMS)
-                self.assertNotIn(name, NAMES)
-                self.assertNotIn(name, symbols("hello"))
+        boot = symbols("arm11")
+        self.assertLessEqual(boot["__end"], PARAMS)
+        self.assertEqual(boot["__d3_debug_gate"], BOOT + 0x1020)
+        for name in [
+            "__d3_irq",
+            "__d3_fault",
+            "__d3_dispatch",
+            "__d3_save_and_poll",
+        ]:
+            self.assertTrue(BOOT <= boot[name] < PARAMS)
+            self.assertNotIn(name, NAMES)
+            self.assertNotIn(name, symbols("hello"))
 
-    def test_usb_only_reset_and_explicit_uploads_without_sd(self):
-        for name in ["FatFs", "f_mount", "d3_volume_open", "d3_volume_read"]:
-            self.assertNotIn(name, symbols("arm11-usb"))
-        m = App("hello", debug=True, disk=disk(), firm="3dos-usb.firm")
+    def test_usb_reset_and_explicit_uploads_do_not_touch_sd(self):
+        m = App("hello", debug=True, disk=disk())
         self.assertFalse(m.sd.cmds)
         # Any attempt to initialize or poll the SD controller now faults.
         m.a11.mem_unmap(0x10100000, 4096)
@@ -573,7 +565,7 @@ class SwitchTests(unittest.TestCase):
         self.assertTrue(m.pico.connected)
         self.assertFalse(m.sd.reads)
 
-    def test_usb_firm_and_debug_chain(self):
+    def test_usb_menu_and_debug_chain(self):
         m = menu(debug=True)
         self.assertFalse(m.sd.cmds)
         reentry = m.a11.reg_read(UC_ARM_REG_R0 + 4)
@@ -607,7 +599,7 @@ class SwitchTests(unittest.TestCase):
     def test_debugger_keeps_its_code_state_and_stacks_out_of_the_game(self):
         m = menu(debug=True)
         u = m.a11
-        boot = symbols("arm11-usb")
+        boot = symbols("arm11")
         (monitor,) = [addr for name, addr in boot.items() if name.endswith("MONITOR")]
         self.assertTrue(BOOT < monitor < PARAMS)
         samples = []

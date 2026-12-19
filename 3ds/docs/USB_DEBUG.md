@@ -9,7 +9,7 @@ Use a DSpico cartridge to load applications, inspect a running game or transfer 
 3. In the [3DOS browser](../../README.md#quick-start), press **START**, select **USB Debug** and press **A**. A failed probe leaves the browser available. A successful probe enters `USB WAIT`.
 4. If you use a VM, pass device `cafe:3d05` through to the guest. When the host configures the device, the loader shows `USB READY` and dims both screens.
 
-For a dedicated development setup, run `make build/3dos-usb.firm` and copy the result to `/luma/payloads/3dos-usb.firm`. Select it in Luma to skip the SD menu and go straight to USB. It can coexist with the regular payload. Both USB paths wait for a host upload on debug reset.
+`3dos.firm` also enters the USB loader if the SD menu is missing or invalid. A debug reset waits for a new upload without reading the menu again.
 
 On a Debian host or guest with a `plugdev` group, run `make install-udev` once. The rule grants group members access to USB device `cafe:3d05` with manufacturer `3DOS`. It also applies to an already connected loader. Check membership with `id -nG` and verify the connection with `python3 3ds/tools/d3ox.py status`. The separate RP2040 BOOTSEL interface is unaffected.
 
@@ -57,7 +57,7 @@ The [Rust examples](../sdk/README.md#rust-examples) and [CPU framebuffer benchma
 
 ## Transfer files to the console SD
 
-Run `make sdk` in the source tree and enter USB Debug from the browser or the dedicated payload. Each command **replaces the running app**, uploads [transfer.3dox](../sdk/examples/transfer.rs) from the host, closes the SD session and returns to USB Ready. No helper file needs to be installed on either card. Save any in-game progress before starting.
+Run `make sdk` in the source tree and choose **START → USB Debug** in the browser. Each command **replaces the running app**, uploads [transfer.3dox](../sdk/examples/transfer.rs) from the host, closes the SD session and returns to USB Ready. No helper file needs to be installed on either card. Save any in-game progress before starting.
 
 ```sh
 python3 3ds/tools/d3ox.py ls /
@@ -72,15 +72,16 @@ The host batches uploads into 16 MiB windows. Larger files span multiple launche
 
 ## Update the USB monitor
 
-Start at `USB READY` with the matching host tools and a local build of `3dos-usb.firm`. The following commands replace only the 3DOS USB payload and verify its contents after reopening the SD card.
+Start at `USB READY` with the matching host tools. These commands update the 3DOS payload and verify its contents after reopening the SD card.
 
 ```sh
-python3 3ds/tools/d3ox.py push --force build/3dos-usb.firm /luma/payloads/3dos-usb.firm
-python3 3ds/tools/d3ox.py pull /luma/payloads/3dos-usb.firm build/usb-readback.firm
-cmp build/3dos-usb.firm build/usb-readback.firm
+make build/3dos.firm
+python3 3ds/tools/d3ox.py push --force build/3dos.firm /luma/payloads/3dos.firm
+python3 3ds/tools/d3ox.py pull /luma/payloads/3dos.firm build/3dos-readback.firm
+cmp build/3dos.firm build/3dos-readback.firm
 ```
 
-After a successful comparison, power off, hold START while powering on and select `3dos-usb.firm` in Luma. USB reset and reload keep the previous monitor in RAM. Leave the root `boot.firm` untouched.
+After a successful comparison, power off, hold START while powering on and select `3dos.firm` in Luma. Choose **START → USB Debug** to reconnect. USB reset and reload keep the previous monitor in RAM. Leave the root `boot.firm` untouched.
 
 ## Standalone USB launch
 
@@ -107,7 +108,7 @@ If a debug application appears frozen, run `python3 3ds/tools/d3ox.py status`. S
 
 ### Boot error codes
 
-The upper screen shows hexadecimal results. In `3dos.firm` a missing or invalid menu leads to the DSpico path. The USB-only build skips the SD checks. Neither loader executes a rejected image.
+The upper screen shows hexadecimal results. The loader falls back to DSpico if it cannot read or verify the SD menu.
 
 | Code or message | Meaning |
 | --- | --- |
@@ -120,7 +121,7 @@ The upper screen shows hexadecimal results. In `3dos.firm` a missing or invalid 
 | `41` / `43` / `45` / `47` | ARM9 mailbox timeout at startup, power, command preparation or parking. |
 | `50` / `51` | Slot power error or waiting for a cartridge. |
 | `52` | NTR bus command timeout. |
-| `53` | Normal-mode ID check failed. The USB debugger displays `RETRY DSPICO` and keeps probing for a silent card. Other invalid IDs stop the boot. LNH firmware reports `800000C2` or `C00000C2`. |
+| `53` | Normal-mode ID check failed. The probe tries up to 40 reads for a silent card. LNH firmware reports `800000C2` or `C00000C2`. |
 | `54` / `55` | Card identification failed during or after the mode switch. |
 | `56` / `58` | Invalid USB reply length or unavailable local initialization data. |
 | `USB EVENT RETRY 57` | The DSpico USB event read returned all ones repeatedly after cartridge identification. Record `LAST EVENT`, `LAST SETUP` and `BUS ID`. |
@@ -136,6 +137,6 @@ Before USB configuration, an idle interval of 500 ms displays the last nonzero e
 
 For error `53` with ID `00000000` or `FFFFFFFF`, the slot saw no usable reply in 40 attempts. Check for `RP2 Boot` (`2e8a:0003`) or an `RPI-RP2` drive on the host. The [LNH firmware](https://github.com/LNH-team/dspico-firmware/blob/472c9d8e9957ad18df367f14b9cc337b9b887e65/src/main.cpp#L126-L160) enters BOOTSEL if it cannot mount the cartridge microSD. Fully power off the console, disconnect USB, insert a readable FAT32 microSD in the DSpico, reconnect USB and start the payload again. USB development requires no 3DOS files on the cartridge microSD. For other IDs or errors `54` and `55`, record the displayed ID and error code together.
 
-If the microSD is already readable and the debugger shows `RETRY DSPICO`, keep USB connected. On the host, identify the cartridge with `picotool info --bus BUS --address ADDR`. Substitute its USB bus and device numbers. If the program name is `DSpico`, try `picotool reboot -a --bus BUS --address ADDR` to restart the cartridge firmware. The debugger keeps probing while it waits. Never format the `RPI-RP2` firmware drive.
+If the microSD is already readable and the PC sees `RP2 Boot`, keep USB connected. On the host, identify the cartridge with `picotool info --bus BUS --address ADDR`. Substitute its USB bus and device numbers. If the program name is `DSpico`, try `picotool reboot -a --bus BUS --address ADDR` to restart the cartridge firmware. Retry **USB Debug** from the menu or restart the console after a boot error. Never format the `RPI-RP2` firmware drive.
 
 Physical unplug/replug and repeated warm boots can leave some DSpico firmware versions unresponsive. Disconnect USB and fully power off the console to let the cartridge lose power. The loader initializes USB only once per boot. See [the LNH notice](https://github.com/LNH-team/dspico-usb-examples) and [the upstream IRQ fix proposal](https://github.com/LNH-team/dspico-firmware/pull/29).

@@ -189,11 +189,10 @@ class StorageTests(unittest.TestCase):
         m.a11.mem_write(SCRATCH, b"/3dos/menu.3dox\0")
         self.assertEqual(invoke(m, "d3_exec", SCRATCH, 0, 0), -10)
 
-    def test_no_writes_in_either_firm(self):
-        for image in ("arm11", "arm11-usb"):
-            self.assertFalse(
-                {"sd_write", "disk_write", "f_write"} & symbols(image).keys()
-            )
+    def test_no_writes_in_firm(self):
+        self.assertFalse(
+            {"sd_write", "disk_write", "f_write"} & symbols("arm11").keys()
+        )
 
 
 class Image:

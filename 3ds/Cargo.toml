@@ -6,9 +6,6 @@ license = "GPL-3.0-only"
 publish = false
 autobins = false
 
-[features]
-usb-only = []
-
 [[bin]]
 name = "arm9"
 path = "boot/arm9/main.rs"
