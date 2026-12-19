@@ -1,0 +1,31 @@
+; SPDX-License-Identifier: GPL-3.0-only
+; Packed positions, color and UV. The same mesh supplies both eyes.
+.fvec camera[4], projector[3], parallax
+.constf quant(0.03125,0.00392156862745,0.000244140625,1.0)
+.out clip position
+.out rgba color
+.out uv texcoord0.st
+.out - texcoord0w uv.p
+.proc main
+    mul r0, quant.xxxx, v0
+    dp4 r3.x, camera[0], r0
+    dp4 r3.y, camera[1], r0
+    dp4 r3.z, camera[2], r0
+    dp4 r3.w, camera[3], r0
+    ; The tilted top screen uses clip Y for horizontal parallax.
+    ; Limit nearby spray and the exhaust to the same disparity as the tail.
+    min r4.x, parallax.zzzz, r3.wwww
+    mul r4.x, parallax.yyyy, r4.xxxx
+    mul r4.y, parallax.xxxx, r3.wwww
+    add r4.x, r4.xxxx, r4.yyyy
+    add r3.y, r3.yyyy, r4.xxxx
+    mov clip, r3
+    mul rgba, quant.yyyy, v1
+    mul r1, quant.zzzz, v2
+    dp4 r2.x, projector[0], r0
+    dp4 r2.y, projector[1], r0
+    dp4 r2.z, projector[2], r0
+    add uv.xy, r2, r1
+    mov uv.zw, r2.zzzz
+    end
+.end
