@@ -131,6 +131,30 @@ class GpuTests(unittest.TestCase):
         self.assertTrue(self.gpu("transfer", VRAM, dst, DIM, DIM, 0x2200))
         self.assertFalse(self.gpu("wait", COPY, 0))
 
+    def test_texture_copy_row_padding_and_shared_engine(self):
+        self.assertTrue(self.gpu("init"))
+        pitch = (16 << 16) | 240
+        dst = END - EYE - 49 * 256
+        for src, out, size, src_dim, dst_dim in (
+            (VRAM, dst, 0, 0, pitch),
+            (VRAM, dst, 24, 0, pitch),
+            (VRAM, dst, EYE, 1 << 16, 0),
+            (VRAM, dst + 8, EYE, 0, pitch),
+            (VRAM, VRAM + EYE, EYE, pitch, 0),
+            (VRAM, dst, EYE, 0, 0xFFFF0001),
+        ):
+            self.assertFalse(self.gpu("texture_copy", src, out, size, src_dim, dst_dim))
+        self.assertTrue(self.gpu("texture_copy", VRAM, dst, EYE, 0, pitch))
+        r = self.m.display.reg
+        self.assertEqual([r(i) for i in (0xC00, 0xC04, 0xC10, 0xC18, 0xC20, 0xC24, 0xC28)],
+                         [VRAM >> 3, dst >> 3, 8, 1, EYE, 0, pitch])
+        self.assertFalse(self.gpu("transfer", VRAM, dst, DIM, DIM, 0x2200))
+        self.mark(COPY)
+        self.assertTrue(self.gpu("transfer", VRAM, dst, DIM, DIM, 0x2200))
+        self.assertFalse(self.gpu("texture_copy", dst, VRAM, EYE, pitch, 0))
+        self.mark(COPY)
+        self.assertTrue(self.gpu("texture_copy", dst, VRAM, EYE, pitch, 0))
+
     def test_alternate_vram_and_cpu_scanout(self):
         self.m.mcu.model = 0
         lcd = self.m.display

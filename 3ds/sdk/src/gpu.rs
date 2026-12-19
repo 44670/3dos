@@ -160,6 +160,19 @@ fn transfer_bytes(dim: u32, format: u32, scale: u32) -> Option<usize> {
     width.checked_mul(height)?.checked_mul(bpp)
 }
 
+fn start_transfer(src: usize, dst: usize, input: usize, output: usize) -> bool {
+    if !vram(src, input)
+        || !vram(dst, output)
+        || (src < dst + output && dst < src + input)
+        || !acquire(TRANSFER, PPF + 0x18)
+    {
+        return false;
+    }
+    write32(PPF, (src >> 3) as u32);
+    write32(PPF + 4, (dst >> 3) as u32);
+    true
+}
+
 /// Start a display transfer between VRAM regions using native PPF flags.
 /// # Safety
 /// Both packed dimensions and flags must describe valid, disjoint buffers.
@@ -174,29 +187,65 @@ pub unsafe extern "C" fn transfer(
     flags: u32,
 ) -> bool {
     core0();
-    let src = src.addr();
-    let dst = dst.addr();
     let Some(input) = transfer_bytes(input_dim, flags >> 8, 0) else {
         return false;
     };
     let Some(output) = transfer_bytes(output_dim, flags >> 12, (flags >> 24) & 3) else {
         return false;
     };
-    if flags & 8 != 0
-        || !vram(src, input)
-        || !vram(dst, output)
-        || (src < dst + output && dst < src + input)
-        || !acquire(TRANSFER, PPF + 0x18)
-    {
+    if flags & 8 != 0 || !start_transfer(src.addr(), dst.addr(), input, output) {
         return false;
     }
-    write32(PPF, (src >> 3) as u32);
-    write32(PPF + 4, (dst >> 3) as u32);
     write32(PPF + 8, output_dim);
     write32(PPF + 12, input_dim);
     write32(PPF + 16, flags);
     write32(PPF + 20, 0);
     write32(PPF + 24, 1);
+    dsb();
+    true
+}
+
+fn copy_span(bytes: usize, dim: u32) -> Option<usize> {
+    let gap = (dim >> 16) as usize * 16;
+    if gap == 0 {
+        return Some(bytes);
+    }
+    let width = (dim & 0xffff) as usize * 16;
+    // A transfer ending on a row boundary never touches the trailing gap.
+    let gaps = (bytes - 1).checked_div(width)?;
+    bytes.checked_add(gaps.checked_mul(gap)?)
+}
+
+/// Copy raw bytes with independent row gaps. PPF dimensions count 16-byte blocks.
+/// # Safety
+/// Keep both disjoint VRAM spans available until TRANSFER completes.
+#[unsafe(export_name = "d3_3ds_gpu_texture_copy")]
+pub unsafe extern "C" fn texture_copy(
+    src: *const u8,
+    dst: *mut u8,
+    bytes: usize,
+    input_dim: u32,
+    output_dim: u32,
+) -> bool {
+    core0();
+    if bytes == 0 || bytes & 15 != 0 {
+        return false;
+    }
+    let Some(input) = copy_span(bytes, input_dim) else {
+        return false;
+    };
+    let Some(output) = copy_span(bytes, output_dim) else {
+        return false;
+    };
+    if !start_transfer(src.addr(), dst.addr(), input, output) {
+        return false;
+    }
+    write32(PPF + 0x10, 8);
+    write32(PPF + 0x14, 0);
+    write32(PPF + 0x20, bytes as u32);
+    write32(PPF + 0x24, input_dim);
+    write32(PPF + 0x28, output_dim);
+    write32(PPF + 0x18, 1);
     dsb();
     true
 }

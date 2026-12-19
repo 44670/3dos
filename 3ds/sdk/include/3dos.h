@@ -141,6 +141,10 @@ bool d3_3ds_gpu_fill(uint32_t channel, void *dest, uint32_t bytes, uint32_t patt
  * The caller owns the dimensions, formats and any scaling constraints. */
 bool d3_3ds_gpu_transfer(const void *src, void *dst, uint32_t input_dim,
                          uint32_t output_dim, uint32_t flags);
+/* Raw VRAM copy on D3_GPU_TRANSFER. Use a multiple of 16 bytes. Dimensions
+ * are zero for contiguous data or (gap << 16) | width in 16-byte blocks. */
+bool d3_3ds_gpu_texture_copy(const void *src, void *dst, uint32_t bytes,
+                             uint32_t input_dim, uint32_t output_dim);
 /* Present complete linear RGB565 VRAM pages. Supply right only in stereo.
  * NULL bottom uses the SDK back page. d3_present() resumes CPU scanout. */
 bool d3_3ds_gpu_present(const d3_color *top, const d3_color *right,

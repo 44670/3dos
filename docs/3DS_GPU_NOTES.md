@@ -14,6 +14,7 @@ Record the hardware, mode, workload and observed result. Keep emulator findings 
 - `0x10400034` exposes **latched completion**. On our unit bits 26, 27, 30 and 31 tracked PSC0, PSC1, PPF and P3D. Acknowledge the previous operation, observe the bit clear, submit, then wait for it to set. An initial zero alone does not establish idleness.
 - Keep the CPU away from live GPU output. Clean cached FCRAM input once for static data and after edits for dynamic data. VRAM is non-cacheable. Preserve the two loader screen pairs at `0x18300000` and `0x18400000`, each 0x7E900 bytes.
 - **New 3DS XL, 268 MHz, PL310 disabled.** Two parallel 192,000-byte VRAM fills in opposite banks took 52–53 µs. One 240 × 400 RGB565 VRAM-to-VRAM display transfer took 76 µs. These are isolated samples including polling, with endpoint and guard words checked.
+- **Reading the current frame as a texture.** On that XL, PPF raw copy of each tiled RGB565 eye with input dimension zero and output `(16 << 16) | 240` padded each eight-line strip to 256 pixels. After waiting for the copy, sampling the separate 256 × 512 texture at `((240 - y) / 256, 1 - x / 512)` reproduced a 320 × 160 rectangle exactly in both eye captures. Use screen pixel centers for x and y.
 
 ### Scanout under load
 
