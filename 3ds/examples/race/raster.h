@@ -224,7 +224,10 @@ static void sized_detail_map(u32 address, float eye, unsigned width) {
     projection(eye, address != 0, 0);
     if (address) {
         block(TEXUNIT1_BORDER_COLOR, 0, (width << 16) | 128,
-              6 | (width == 128 ? 0 : GPU_TEXTURE_WRAP_S(GPU_REPEAT)), 0, address >> 3, GPU_L8);
+              6 | (width == 128
+                       ? 0
+                       : (GPU_TEXTURE_WRAP_S(GPU_REPEAT) | GPU_TEXTURE_WRAP_T(GPU_REPEAT))),
+              0, address >> 3, GPU_L8);
         mask(TEXUNIT_CONFIG, 0xb, 0x1003);
         mask(TEXUNIT_CONFIG, 4, 0x10000);
         block(TEXENV1_SOURCE, GPU_PREVIOUS | (GPU_TEXTURE1 << 4) | (GPU_PREVIOUS << 16), 0,
@@ -248,6 +251,17 @@ static void ripple_map(const Texture *map, float eye) {
     block(TEXENV1_SOURCE,
           GPU_TEXTURE1 | (GPU_CONSTANT << 4) | (GPU_PREVIOUS << 8) | (GPU_PREVIOUS << 16),
           GPU_TEVOP_RGB_SRC_ALPHA, GPU_MULTIPLY_ADD, 0xffad893a, 0);
+}
+// Keep the reflection projective. A second texture supplies both white
+// water and per-pixel coverage of the road under the wave.
+static void foam_map(const u8 *pixels, float eye) {
+    projection(eye, true, 0);
+    block(TEXUNIT1_BORDER_COLOR, 0, (128 << 16) | 128, 6, 0, (u32)pixels >> 3, GPU_LA4);
+    mask(TEXUNIT_CONFIG, 0xb, 0x1003);
+    mask(TEXUNIT_CONFIG, 4, 0x10000);
+    block(TEXENV1_SOURCE,
+          GPU_TEXTURE1 | (GPU_CONSTANT << 4) | (GPU_PREVIOUS << 8) | (GPU_TEXTURE1 << 16), 0,
+          GPU_MULTIPLY_ADD, 0xfffff8d4, 0);
 }
 static inline void flat_uv(void) {
     C3D_Mtx p = {0};

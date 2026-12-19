@@ -18,8 +18,15 @@ typedef struct {
     float x, y, z, yaw, pitch, bank, road;
 } Pose;
 typedef struct {
+    float bank, spin, heave, rise, yaw, load, spray;
+    float contact_x, contact_z;
+    unsigned hit;
+    int bank_hit;
+} Motion;
+typedef struct {
     float distance, speed, side, velocity, steer, boost, charge, bump, immersion;
     Pose pose;
+    Motion water;
 } Craft;
 typedef struct {
     unsigned tick;
@@ -95,6 +102,8 @@ static Track sample(float d) {
     return (Track){mixf(a->x, b->x, t), mixf(a->y, b->y, t), mixf(a->z, b->z, t),
                    mixf(a->s, b->s, t), mixf(a->c, b->c, t), mixf(a->slope, b->slope, t)};
 }
+#include "surge.h"
+
 static Pose boat(float d, float x, float turn, float bob) {
     Track a = sample(d), b = sample(d - 3), c = sample(d + 3);
     float surface = a.y + x * a.slope;
@@ -107,6 +116,9 @@ static void camera_at(void) {
     for (int i = 0; i < PILOTS; i++) {
         Craft *v = &race.craft[i];
         v->pose = boat(v->distance, v->side, v->steer, 5 * race.clock + i * 2.1f);
+        v->pose.bank += v->water.bank;
+        v->pose.y += v->water.heave;
+        v->pose.yaw += v->water.yaw;
         v->immersion = immersion(v->distance, v->side);
         v->pose.y += v->immersion * (.14f + .046f * sinf(18 * race.clock + i));
     }
@@ -180,6 +192,7 @@ static void fly(int i, float input, bool accel, bool brake, bool fire) {
     // Signed curvature times speed squared gives the outside acceleration.
     float bend = (ahead.s * here.c - ahead.c * here.s) * .10f;
     float outward = clamp(bend * sq(v->speed), -89, 89);
+    wave_force(v, race.ticks);
     v->velocity += dt * ((v->steer * 15.f - v->velocity) * 8 - .34f * outward -
                          7.5f * v->side * (1 - fabsf(v->steer)));
     v->side += v->velocity * dt;

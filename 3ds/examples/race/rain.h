@@ -68,6 +68,21 @@ static void move_drops(void) {
         spatter(6, race.ticks, false);
     if (p->immersion > 0 && race.ticks % 4 == 0)
         spatter(1 + (p->immersion > .58f || race.drafting), race.ticks, true);
+    // Impact spray takes several ticks to reach the chase lens. The first
+    // drops arrive on the windward edge, followed by finer streaks.
+    unsigned age = race.ticks - p->water.hit;
+    if (p->water.hit && age >= 5 && age <= 14 && p->water.spray > .2f) {
+        int bank = p->water.bank_hit;
+        for (int i = 0; i < (age < 10 ? 2 : 1); ++i) {
+            unsigned r = hash_wave(race.ticks * 769 + i);
+            float x = 200 + bank * (166 - .39f * (r & 255));
+            float y = 57 + .68f * ((r >> 8) & 255);
+            float vx = -bank * (1.4f + .012f * ((r >> 16) & 255));
+            float size = 1.7f + 7 * sq((r >> 24) / 255.f);
+            drops[next_drop] = (Bead){x, y, vx, -.016f * (220 - y), size, 32 + size};
+            next_drop = (next_drop + 1) % BEADS;
+        }
+    }
     float speed = p->speed * (1.f / 90);
     for (int i = 0; i < BEADS; i++) {
         Bead *d = &drops[i];

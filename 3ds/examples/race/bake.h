@@ -363,6 +363,9 @@ static void light_hull(void) {
     float fire = falloff(gap(player->distance, PORT_CENTER) / 116.f);
     unsigned ice_light = 0;
     int amber = 0;
+    const Motion *water = &player->water;
+    int splash = nearest(water->spray * 85);
+    int crest = 49 - 7 * (int)(splash ? race.ticks - water->hit : 0);
     if (player->immersion > 0)
         for (int k = 0; k < BREAK_COUNT; k++) {
             if (!race.broken[k])
@@ -395,6 +398,15 @@ static void light_hull(void) {
             l.g = sat8(l.g + ice_light);
             l.b = sat8(l.b + ice_light);
             paint(&v, l);
+            if (splash) {
+                int x = water->bank_hit * v.x - crest;
+                int shine = splash - (x < 0 ? -x : x);
+                if (shine > 0) {
+                    v.g = sat8(v.g + shine);
+                    v.b = sat8(v.b + 2 * shine);
+                    v.a = sat8(v.a + (shine >> 1));
+                }
+            }
             if (amber) {
                 v.r = sat8(v.r + amber);
                 v.g = sat8(v.g + (amber >> 1));

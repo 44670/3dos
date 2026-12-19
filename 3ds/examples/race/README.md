@@ -17,6 +17,7 @@ Copy `build/race.3dox` to `/3dos/` or use `make -C 3ds/examples/race usb` with a
 - Steer with the Circle Pad or D-pad. Hold A for full power and B to brake.
 - Follow another craft to charge the meter. Cross cyan arrows for a speed burst and extra charge. R spends half a meter on a boost.
 - Follow the pale line through the 528 m flooded section. Deeper water slows the craft until you boost. The roof breaks open at different points on each lap. Watch for the flash and the wave that follows the impact.
+- On the last sea crossing, watch which side curls over the rail. Steer into the current as it hits. A rival further up the track can give you an early warning.
 - START pauses or resumes. Press Y while paused to toggle the music. X restarts with manual controls. SELECT returns to the file browser or the direct USB debug session.
 - The depth slider controls stereo. At zero the game uses 800 × 240 where available. A 2DS uses 400 × 240. The lower screen stays black.
 
@@ -29,7 +30,7 @@ Send `auto` to race three laps on autopilot or `race` to restart with manual con
 | 1,296–1,824 | Flood channel, hanging jellyfish and nine ice falls across three laps |
 | 1,900–2,650 | Two schools of luminous rays under the aurora |
 | 2,970–3,684 | Dive through the coral shelves and pass the glassback |
-| 3,904–4,416 | Breaking waves that respond to the five craft |
+| 3,904–4,416 | Alternating breakers that sweep all five craft sideways |
 | 4,610 | Sunport rail crossing |
 
 The console prints cumulative frame timings in microseconds from the green light. `render` includes input, simulation, command generation, both eyes and display transfers up to the LCD wait. `dt` includes the wait. A frame interval above 22 ms counts as a miss. Capturing screens pauses the CPU and affects the measurement.
@@ -42,6 +43,8 @@ The game targets Old 3DS at 268 MHz with L2 off. It uses the common 128 MiB of F
 
 The game also bakes 118 frames for each of nine ice falls. When a roof panel breaks, the CPU writes new colors directly to the affected vertices in VRAM. A rolling wave grid responds to the craft and falling ice.
 
-Core 1 builds 256 wave poses while core 0 prepares the rest of the course. During the race it animates the schools and computes the next wave, foam and spray while PICA draws the current frame. The wave field uses [AXI WRAM](../../docs/SDK_3DS_GUIDE.md#when-axi-helps) when mapped. FCRAM and core 0 handle the same work if scratch memory or the worker is unavailable.
+The breakers run on the race clock. Core 0 samples the bow and stern of each pontoon, even for offscreen rivals. Relative water velocity and immersion drive drag, sideways motion, roll, lift and yaw.
+
+Core 1 builds 256 wave poses while core 0 prepares the course. During the crossing it computes one tick ahead of PICA. Each impact sends a ripple through the surface and throws a sheet of spray from the center of pressure. The rolling height field, foam and particles use [AXI WRAM](../../docs/SDK_3DS_GUIDE.md#when-axi-helps) when mapped. FCRAM and core 0 can handle the same work if scratch memory or the worker is unavailable.
 
 Both eyes share one reflection pass. PICA combines that reflection with moving caustics on the water. When droplets hit the lens, each eye samples a padded copy of its own tiled color buffer. The HUD is drawn last with up to 18 pixels of crossed disparity. See the [GPU notes](../../../docs/3DS_GPU_NOTES.md) for hardware measurements.

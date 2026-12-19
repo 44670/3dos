@@ -25,12 +25,13 @@ enum Sound {
     BREACH,
     SONG,
     BUBBLE,
+    SLAM,
     SOUNDS
 };
 enum { HZ = 16384, MUSIC_VOICE = 8, SURF_VOICE = 20, SIXTEENTH = 6 };
 static const unsigned length[SOUNDS] = {HZ, HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4, HZ / 2,
                                         HZ, HZ / 4, HZ / 4, HZ / 8, HZ / 4, HZ,     HZ / 2,
-                                        HZ, HZ,     HZ,     HZ,     HZ,     HZ};
+                                        HZ, HZ,     HZ,     HZ,     HZ,     HZ,     HZ};
 _Alignas(32) static int16_t pcm[SOUNDS][HZ];
 static float oscillator[1024];
 static bool sound_ready, music = true;
@@ -71,6 +72,11 @@ static void bake_audio(void) {
                                 (.88f + .14f * wave(7 * t) + .17f * wave(3 * t + low)));
         float decay = sq(1 - t);
         float fade = saturate(t * 310) * decay;
+        // A short hull resonance under the impact, then water running aft.
+        float thud = wave(52 * t + 1.52f * t / (.012f + t)) * falloff(5.8f * t);
+        float wash = .32f + .73f * falloff(4 * (t - .21f));
+        pcm[SLAM][i] = sample16(
+            fade * (.76f * thud + 2.1f * slow + 1.65f * low + wash * (.38f * high + .46f * n)));
         pcm[BELL][i] =
             sample16(fade * (wave(768 * t) * .58f + wave(1152 * t) * .27f + wave(1923 * t) * .16f));
         pcm[GLASS][i] = sample16(
@@ -213,11 +219,28 @@ static void soundtrack(bool hold) {
     if (diving())
         water = (int)(29 * speed * depth + 85 * falloff(p->pose.y / 7));
     float along = lap_distance();
-    if (along > 3900 && along < 4420) {
-        float wall = saturate((along - 3900) / 83) * saturate((4420 - along) / 92);
-        water = (int)(wall * (61 + 14 * wave(along * .011f) + 33 * p->boost));
-    }
     int pan = water * p->steer * .48f;
+    if (along > REEF_IN && along < REEF_OUT) {
+        int bank;
+        Breaker b = nearest_front(along, race.ticks, &bank);
+        float wall = saturate((along - REEF_IN) / 83) * saturate((REEF_OUT - along) / 92);
+        float swell = falloff((b.age + 11) / 51);
+        // Leave headroom for the transient when both water voices peak.
+        float hit = p->water.hit ? falloff((race.ticks - p->water.hit) / 18.f) : 0;
+        water = (int)(wall * (32 + 59 * swell + 14 * p->boost) * (1 - .68f * hit));
+        pan = (int)(water * bank * swell * clamp(-b.age * .038f, -.47f, .60f));
+        for (int i = 0; i < PILOTS; ++i) {
+            const Craft *v = race.craft + i;
+            if (!race.ticks || v->water.hit != race.ticks)
+                continue;
+            float range = gap(v->distance, p->distance);
+            if (!i)
+                play(29, SLAM, HZ, 77 + 22 * speed, v->water.bank_hit * 72);
+            else if (fabsf(range) < 42)
+                play(30 + (i & 1), SLAM, HZ + i * 912, 38 * falloff(range / 42),
+                     (v->side - p->side) * 14);
+        }
+    }
     d3_audio_volume(SURF_VOICE, water - pan, water + pan);
     if (race.countdown % LIGHT_TICKS == LIGHT_TICKS - 1)
         play(3, LAMP, HZ, 147, 0);

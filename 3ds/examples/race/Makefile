@@ -37,5 +37,5 @@ $(D3_TARGET).elf: build/assets.o build/path.h build/meshes.h
 check: build/drive-test
 	./$<
 
-build/drive-test: tests/drive.c drive.h sound.h build/path.h
+build/drive-test: tests/drive.c drive.h surge.h sound.h build/path.h
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. -Ibuild $< -lm -o $@

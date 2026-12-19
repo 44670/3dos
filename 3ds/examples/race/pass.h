@@ -315,6 +315,13 @@ static void render(int eye, bool split) {
     uniform(projector, &gloss, 3);
     set_material(&reflection);
     draw_mesh(&hull[0], hull_mesh());
+    if (whitewater.count) {
+        project(race.yaw, race.x, race.y - 2 * player->pose.road, race.z);
+        depth(true, false);
+        foam_map(aeration, offset);
+        draw_mesh(&m, whitewater);
+        detail_map(0, offset);
+    }
     if (crossing) {
         project(race.yaw, wx, race.y, wz);
         depth(true, false);

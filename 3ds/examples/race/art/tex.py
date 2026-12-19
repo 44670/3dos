@@ -296,29 +296,47 @@ def deep_water():
     save("trench", c)
 
 
+def foam_edges(v, u, height, width):
+    """Distance to the nearest edge of a periodic jittered cell."""
+    x, y = u * width, v * height
+    ix, iy = np.floor(x).astype(int), np.floor(y).astype(int)
+    sites = rng.uniform(0.10, 0.90, (height, width, 2))
+    near = second = np.full(u.shape, 9.0)
+    for j in range(-1, 2):
+        for i in range(-1, 2):
+            offset = sites[(iy + j) % height, (ix + i) % width]
+            d = (ix + i + offset[..., 0] - x) ** 2 + (iy + j + offset[..., 1] - y) ** 2
+            second = np.minimum(second, np.maximum(near, d))
+            near = np.minimum(near, d)
+    return np.sqrt(second) - np.sqrt(near)
+
+
 def breaker():
-    # Luminance offsets on the inside of the curl. Stretch the cells
-    # with depth, then break the lip into islands of spray.
+    # Stretch the bubbles along the face. The widest bands run with the
+    # water while thinner strands break into cells around the rolling lip.
     y, x = np.mgrid[:128, :512].astype(float)
-    u = x / 512
-    h = 1 - y / 127
+    u, h = x / 512, 1 - y / 127
     f = noise(h, u, 5, 9)
-    u += 0.017 * f + 0.037 * np.sin(h * 6.28) + noise(h, u, 9, 21) * 0.006
-    v = h + f * 0.038 + 0.028 * noise(h, u, 8, 31) + 0.017 * noise(h, u, 18, 58)
-    grain = 0.5 * noise(v, u, 5, 46) + 0.25 * noise(v, u, 11, 98) + 0.17 * noise(v, u, 26, 218)
-    cloud = noise(v, u, 7, 18) + 0.56 * noise(v, u, 18, 33) + 0.35 * noise(v, u, 39, 91)
-    crest = sat(1 - abs(v - 0.675) * 10 + grain * 0.47)
-    spume = sat((cloud + 1.31 * crest + 0.56 * grain - 0.68) * 2.5)
-    roll = np.sin(6.28 * (v * 11 + grain * 0.53))
-    mist = gaussian_filter(spume, (1.2, 2.2))
+    u += 0.014 * f + 0.025 * np.sin(h * 6.28) + noise(h, u, 13, 32) * 0.003
+    v = h + f * 0.028 + 0.016 * noise(h, u, 8, 31) + 0.008 * noise(h, u, 18, 58)
+    grain = 0.53 * noise(v, u, 5, 46) + 0.3 * noise(v, u, 11, 98) + 0.18 * noise(v, u, 26, 218)
+    cloud = noise(v, u, 9, 19) + 0.61 * noise(v, u, 18, 37) + 0.31 * noise(v, u, 43, 97)
+    crest = sat(1.12 - abs(v - 0.64) * 8 + grain * 0.35)
+    film = foam_edges(v, u, 8, 43)
+    lace = sat(1.18 - film * 6.5) * sat(cloud * 1.5 + 0.11 + crest)
+    islands = sat((cloud + 0.59 * crest + 0.45 * grain - 0.91) * 3.1)
+    mist = gaussian_filter(islands, (1.4, 2.2))
+    streak = 1 - np.abs(np.sin((u + 0.0012 * grain) * (148 * np.pi)))
     l = (
-        123
-        + 39 * grain
-        + 12 * f
-        + 100 * spume
-        + 55 * mist
-        + 9 * roll
-        + 6 * rng.standard_normal(u.shape)
+        107
+        + 38 * grain
+        + 14 * f
+        + 19 * cloud
+        + 97 * lace
+        + 92 * islands
+        + 32 * mist
+        + 39 * streak**3 * sat(0.5 - cloud)
+        + 7 * rng.standard_normal(u.shape)
     )
     i = np.arange(128 * 512)
     px = (i >> 6) % 64 * 8 + ((i & 1) | ((i >> 1) & 2) | ((i >> 2) & 4))

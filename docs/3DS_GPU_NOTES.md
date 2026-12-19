@@ -77,14 +77,20 @@ A three-lap run from the SD menu at 48% depth averaged 10.10 ms with a 14.89 ms 
 
 - **Feed PICA early.** In the flooded cavern, submit the opaque landscape while core 0 builds water, spray and the HUD. Continue on the same target in a second list. Keep each list intact until its completion bit arrives. Over 380 stereo frames this split cut the mean from 14.55 to 12.58 ms and the peak from 19.28 to 16.54 ms. Intervals over 22 ms fell from 74 to zero. All 65 sampled stereo pairs matched.
 - **Precompute the broad motion.** Core 1 builds 256 poses of two breaking waves in 50.2 MiB of FCRAM while core 0 prepares the ice and other assets. Startup fell from 5.97 to 3.47 s. A large redundant BSS clear can exhaust the USB start timeout. Use `.noinit` only for buffers completely filled before use.
-- **Compute the next tick.** Render the current wave in both eyes while core 1 applies the five wakes and updates spray in a separate buffer. Waiting for same-tick results cost about 2.7 ms. Joining after the final PPF transfer took about 3 µs.
+- **Compute the next tick.** Render the current wave in both eyes while core 1 updates the water and spray in a separate buffer. Waiting for same-tick results cost about 2.7 ms. Joining after the final PPF transfer took about 3 µs.
 - **Measure both clocks.** Across 280 stereo frames, moving the 64 KiB flow map and simulation state from cached FCRAM to [AXI WRAM](../3ds/docs/SDK_3DS_GUIDE.md#when-axi-helps) cut the worker mean from 4.66 to 4.21 ms. The frame mean moved only from 10.69 to 10.63 ms because most work overlapped drawing. An 8 × 8 tiled FCRAM layout took 4.75 ms on the worker.
 
-Use the USB `auto` command and leave screen capture off while timing. Each run below covered 9,513 racing frames over three laps. Render time excludes the LCD wait. Both runs averaged 16.72 ms between presents.
+Use the USB `auto` command and leave screen capture off while timing. These runs predate the cross-track breakers. Each covered 9,513 racing frames over three laps. Render time excludes the LCD wait. Both runs averaged 16.72 ms between presents.
 
 | Top screen | Mean render | Peak | Intervals over 22 ms |
 | --- | ---: | ---: | ---: |
 | 800 × 240 wide | 8.65 ms | 13.71 ms | 0 |
 | 400 × 240 per eye, fixed 65% test depth | 10.25 ms | 15.21 ms | 0 |
+
+### Cross-track breakers
+
+- **Interpolate packed vertices.** Bake even ticks, then fill odd ticks with `SHADD16` for position and UV pairs and `UHADD8` for RGBA. Including the wrap from tick 254 to 0 keeps all 256 poses. Level preparation fell from 6.25 to 3.56 s.
+- **Share foam between eyes.** Core 1 writes a tiled 128 × 128 LA4 texture in FCRAM. TEV adds the luminance to the projected reflection and uses alpha for coverage. Clean the completed texture after joining the worker. Leave the simulation in scratch memory.
+- **Measure a close pack.** New 3DS XL, 268 MHz, L2 off, 75% stereo depth, AXI enabled. Start the five-craft grid at 3,860 m with speed 83 m/s and tick 120. Run autopilot, discard ten frames and time 320. Render averaged 12.03 ms and peaked at 15.50 ms. Core 1 averaged 5.71 ms and peaked at 9.75 ms. The join averaged 3 µs. No interval exceeded 22 ms.
 
 Register references include the libn3ds [GX layout](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gx.h), [power controls](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/pdn.h) and [PICA registers](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gpu_regs.h).

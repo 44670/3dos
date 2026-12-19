@@ -73,10 +73,33 @@ static void water(void) {
     assert(cross_water(middle, outside, 0) < cross_water(middle, lane, 0));
     assert(cross_water(middle, outside, 1) == cross_water(middle, lane, 1));
 }
+static void breakers(void) {
+    // A motionless craft is struck even with no throttle. Half a cycle
+    // later the same wave reaches the opposite pontoon from the other bank.
+    unsigned sides = 0;
+    for (unsigned t = 1; t <= SURF_FRAMES; t++) {
+        Craft a = {.distance = 4120}, b = {.distance = COURSE + 4120};
+        wave_force(&a, t);
+        wave_force(&b, t + SURF_FRAMES / 2);
+        assert(fabsf(a.water.load - b.water.load) < .001f);
+        assert(fabsf(a.velocity + b.velocity) < .001f);
+        assert(fabsf(a.water.spin + b.water.spin) < .001f);
+        if (!a.water.hit)
+            continue;
+        assert(a.speed == 0 && a.velocity * a.water.bank_hit < 0);
+        assert(a.water.spray > 0 && a.water.bank_hit == -b.water.bank_hit);
+        sides |= a.water.bank_hit > 0 ? 2 : 1;
+        Craft moving = {.distance = a.distance, .speed = 90};
+        wave_force(&moving, t);
+        assert(moving.speed < 90 && moving.water.spray > a.water.spray);
+    }
+    assert(sides == 3);
+}
 static void finish(void) {
     reset_race();
     bake_audio();
     int dives = 0, surfaces = 0;
+    unsigned impacts[PILOTS] = {0};
     float lowest = 0;
     while (race.lap < LAPS && race.ticks < COURSE * LAPS) {
         bool underwater = submerged();
@@ -96,6 +119,8 @@ static void finish(void) {
             const Craft *v = &race.craft[i];
             assert(isfinite(v->pose.yaw) && fabsf(v->side) <= 4.101f);
             assert(v->speed >= 0 && v->speed < 120 && v->charge >= 0 && v->charge <= 1);
+            if (v->water.hit && v->water.hit == race.ticks)
+                impacts[i] |= 1u << (int)(v->distance / COURSE);
         }
     }
     assert(race.lap == LAPS && race.ticks == race.splits[LAPS - 1]);
@@ -111,16 +136,21 @@ static void finish(void) {
     }
     assert(voices[25] == LAPS * 2 && voices[26] == LAPS && voices[27] == LAPS && voices[28]);
     assert(voices[7] == LAPS - 1 && voices[MUSIC_VOICE]);
+    for (int i = 0; i < PILOTS; i++)
+        assert(impacts[i] == (1u << LAPS) - 1);
     step_race(0, false, true, false);
     assert(race.ticks == race.splits[LAPS - 1]);
     reset_race();
     for (int i = 0; i < BREAK_COUNT; ++i)
         assert(!race.broken[i]);
+    for (int i = 0; i < PILOTS; i++)
+        assert(!race.craft[i].water.hit && !race.craft[i].water.load);
 }
 int main(void) {
     controls();
     water();
+    breakers();
     finish();
-    puts("Race controls, water drag, three laps and sound cues passed");
+    puts("Race controls, cross-seas, water drag, three laps and sound cues passed");
     return 0;
 }
