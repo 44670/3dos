@@ -109,7 +109,8 @@ class MenuTests(unittest.TestCase):
         self.assertEqual(m.sd.reads, reads)
         step(m, A)
         self.assertEqual(args(m.a11), [b"/3dos/Piano/Piano.3dox"])
-        self.assertEqual(m.sd.cmds.count((0x300, 0)), 3)
+        # Launch and the application's independent stick calibration lookup.
+        self.assertEqual(m.sd.cmds.count((0x300, 0)), 4)
         self.assertEqual(
             m.a11.mem_read(BASE, 32), KEYS[d3ox.HEADER_SIZE : d3ox.HEADER_SIZE + 32]
         )

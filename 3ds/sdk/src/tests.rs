@@ -49,7 +49,7 @@ fn touch_identity_and_stale_adc_across_wrap() {
     assert_eq!(a.pad[0].capabilities, capability::LEFT_STICK);
     assert_eq!(
         (point.x, point.y, a.pad[0].lx, a.pad[0].ly),
-        (160, 239, 16384, 16384)
+        (160, 239, 26213, 26213)
     );
     assert_eq!((point.raw_x, point.raw_y), (2048, 4095));
     assert!(a.touch[0].down && a.touch[0].fresh && !a.touch[0].click_down);
@@ -84,7 +84,7 @@ fn full_stick_range_and_no_dead_zone() {
     for (raw, x, y) in [
         (0, 32767, -32768),
         (2048, 0, 0),
-        (2049, -16, 16),
+        (2049, -25, 25),
         (4095, -32768, 32767),
     ] {
         let Sample::Fresh(mut bytes) = sample(0x1000, 0) else {

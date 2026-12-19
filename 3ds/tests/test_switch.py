@@ -282,8 +282,8 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(args(m.a11), [b"/3dos/menu.3dox", b"keys"])
         self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
         self.assertFalse(m.pico.commands)
-        # Three image loads and one directory scan per visit to the menu.
-        self.assertEqual(sum(cmd == 0x300 for cmd, _ in m.sd.cmds), 5)
+        # Three loads, two browser scans and one SDK stick profile lookup.
+        self.assertEqual(sum(cmd == 0x300 for cmd, _ in m.sd.cmds), 6)
 
     def test_fat_reads_directly_into_each_final_address(self):
         m = menu()
@@ -362,7 +362,7 @@ class SwitchTests(unittest.TestCase):
         m.keys(8)
         m.frame()
         m.keys(0)
-        m.spi.pen((1400, 3350))
+        m.spi.pen((1400, 2950))  # Center of the Input monitor row.
         m.frame()
         self.assertEqual(args(m.a11), [PATH, b"inputs"])
         m.spi.pen(None)

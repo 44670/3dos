@@ -51,7 +51,7 @@ static int exercise(int argc, char **argv) {
     CHECK(touch->connected && touch->down && touch->count == 1 && touch->fresh);
     CHECK(touch->width == 320 && touch->height == 240 && !touch->click_down);
     CHECK(pen->raw_x == 100 && pen->raw_y == 3000 && pen->x == 319 && pen->y == 182);
-    CHECK(pad->lx == 420 * 16 && pad->ly == -900 * 16);
+    CHECK(pad->lx == 420 * 32767 / 1280 && pad->ly == -900 * 32768 / 1280);
     CHECK(!in.pad[1].connected && !in.touch[3].connected);
     for (unsigned i = 0; i < sizeof(in.reserved); i++) CHECK(in.reserved[i] == 0);
     uint32_t id = pen->id;

@@ -10,6 +10,7 @@ use crate::{
     codec::Codec,
     events, font, hw,
     input::{Calibration, InputState},
+    sticks,
     video::{Canvas, Video},
 };
 
@@ -19,6 +20,7 @@ struct Runtime {
     image_size: u32,
     video: Video,
     input: InputState,
+    load_sticks: bool,
     extra: Option<crate::extra::Extra>,
     codec: Codec,
 }
@@ -56,6 +58,9 @@ extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32) {
         image_size: _size,
         video,
         input: InputState::new(),
+        // The browser loads the profile during its first directory scan.
+        // Direct USB tools can run even when the SD bus is unavailable.
+        load_sticks: source == 0 && hw::image_base() == crate::image::APP,
         extra: None,
         codec,
     };
@@ -119,6 +124,9 @@ pub extern "C" fn d3_process_events_and_scan_input() -> Input {
         return Input::default();
     }
     let (stamp, pad, touch) = access(|s| {
+        if s.load_sticks {
+            load_sticks(s);
+        }
         let now = hw::now();
         let keys = hw::read16(0x1014_6000);
         // Latch every controller before the final touchscreen FIFO read.
@@ -128,11 +136,54 @@ pub extern "C" fn d3_process_events_and_scan_input() -> Input {
         let adc = s.codec.sample();
         let (stamp, mut pad, touch) = s.input.scan(keys, adc, now);
         if let Some(extra) = &s.extra {
-            extra.apply(&mut pad);
+            extra.apply(&mut pad, &mut s.input.sticks);
         }
         (stamp, pad, touch)
     });
     Input::primary(stamp, pad, touch)
+}
+
+fn load_sticks(s: &mut Runtime) {
+    s.load_sticks = false;
+    s.input.sticks.reload(sticks::file::load());
+}
+
+/// Load the optional SD file early, for example during a directory scan.
+#[unsafe(no_mangle)]
+pub extern "C" fn d3_3ds_load_stick_calibration() {
+    access(load_sticks);
+}
+
+/// Return a physical sample from the last input scan without another bus read.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_3ds_stick_raw(index: usize, out: *mut [i16; 2]) -> bool {
+    access(|s| {
+        let Some(Some(raw)) = s.input.sticks.raw.get(index) else {
+            return false;
+        };
+        if out.is_null() {
+            return false;
+        }
+        unsafe { out.write(*raw) };
+        true
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_3ds_save_stick_calibration(
+    index: usize,
+    value: *const sticks::Calibration,
+) -> bool {
+    hw::core0();
+    if index > 1 || index == 1 && !hw::is_lgr2() {
+        return false;
+    }
+    let profile = unsafe { value.as_ref() }.copied();
+    if profile.is_some_and(|cal| !cal.valid(index)) || sticks::file::save(index, profile).is_err() {
+        return false;
+    }
+    access(|s| s.input.sticks.install(index, profile));
+    true
 }
 
 /// Opt in to the built-in C-stick and ZL/ZR. Old models return false.

@@ -66,7 +66,8 @@ previous = current;
 ```
 
 - A, B, X and Y follow the letters printed on the device. Use `abxy_layout` to place them in a diagram or bind actions by position.
-- Sticks use signed 16-bit values with positive right and up. Triggers range from 0 to 65535. Choose dead zones and response curves in the game.
+- Both sticks follow the [Xbox XInput axis convention](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_gamepad). Left and down reach -32768, right and up reach 32767, and the center is zero. The SDK maps each axis independently. Games choose their own dead zones, radial limits and response curves.
+- Triggers use 16 bits, from 0 to 65535.
 - A touch surface reports `down`, a separate `click_down` and up to ten contacts. Read the first `count` entries in `fingers`. Each contact has a stable ID until lift. Coordinates start at the top left of the surface. Use its `width` and `height` to scale them.
 
 ## Reuse the core

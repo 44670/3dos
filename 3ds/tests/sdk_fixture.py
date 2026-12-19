@@ -48,6 +48,9 @@ class SpiCodec:
         self.direction = 0
         self.received = 0
         self.fifo_reads = 0
+        self.startup_block = False
+        self.delay_startup = False
+        self.drained = 0
         self.stop_at = 0
         self.aborts = 0
         self.pen(None)
@@ -76,6 +79,10 @@ class SpiCodec:
                     self.writes.append((self.page, reg, bytes(self.tx[1:])))
                     if i == 0x6401:
                         self.page = 0
+                        self.startup_block = True
+                    if i == 0x6726:
+                        # The FIFO status bit cannot be latched by a read-modify-write.
+                        self.regs[i] &= ~2
                     if i == 0x6477 and self.tx[1] & 0x0C == 0x0C:
                         self.regs[0x6426] = 0xCC
                     if i == 0x6476 and self.tx[1] & 0xC0 and self.dac:
@@ -92,7 +99,15 @@ class SpiCodec:
                 self.received = self.page * 256 + (self.tx[0] >> 1)
                 if self.received == 0xFB01:
                     assert self.remaining == 52
-                    self.fifo_reads += 1
+                    if self.startup_block:
+                        # A partial pre-reset ADC block precedes the first scan.
+                        # Keep simulator sample breakpoints on complete reports.
+                        self.received = 0xFE00
+                        self.regs[0xFE00:0xFE34] = b"\x7f\xff" * 26
+                        self.startup_block = False
+                        self.drained += 1
+                    else:
+                        self.fifo_reads += 1
         elif off == 12:
             assert size == 4 and self.direction == 0xA005 and self.remaining > 0
             n = min(4, self.remaining)
@@ -116,6 +131,8 @@ class SpiCodec:
         )
         n = min(4, self.remaining)
         result = int.from_bytes(self.regs[self.received : self.received + n], "little")
+        if self.received == 0x6726 and self.delay_startup:
+            result |= 2
         self.received += n
         self.remaining -= n
         return result

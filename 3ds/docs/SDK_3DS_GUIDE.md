@@ -35,6 +35,12 @@ Use the [primary gamepad and touch surface](../../docs/SDK_GENERAL_GUIDE.md#read
 
 For the C-stick and ZL/ZR, call `d3_3ds_enable_new3ds_inputs()` in C or `three_dos::enable_new3ds_inputs()` in Rust once at startup. Old models return false without an I2C probe. Keep every essential action available on Old 3DS. See [controls and sound](../sdk/README.md#controls-and-sound) for the axis and trigger fields.
 
+### Calibrate the sticks
+
+Open **START → Calibrate sticks** in the browser. On New 3DS, choose the Circle Pad or C-stick. Press **A** and release the stick. Trace the outer edge of the Circle Pad or push the C-stick in all four directions. Once the four markers turn green, press **A** to preview and **A** again to save. **B** cancels. **X** then **A** restores defaults for the selected stick.
+
+Each SDK reads its own settings. Without a saved center, the Circle Pad looks for a stable rest position during the first second of input. The C-stick uses zero offset by default. Small idle fluctuations are expected. Set a dead zone in the game if needed.
+
 ## Handle POWER
 
 Call `d3_process_events_and_scan_input()` once per [game tick](../../docs/SDK_GENERAL_GUIDE.md#build-a-game-loop). A short POWER press runs [exit callbacks](../sdk/README.md#power-and-exit-callbacks), flushes output and unmounts the SD card on core 0. Console-only loops can use `d3_debug_readline()`. Calling `d3_present()` alone leaves the request pending.

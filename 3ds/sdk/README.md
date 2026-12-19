@@ -290,15 +290,21 @@ Run `make build/fbbench.3dox`, upload with `python3 3ds/tools/d3ox.py reload bui
 
 SD boot starts at 50. The browser and applications share the level across launches. Set both enabled panels with Rust `set_brightness(percent)` or C `d3_set_brightness(percent)`. Zero keeps the screens lit. Values above 100 fail without changing either display. Read the requested level with `brightness()` or `d3_brightness()`. The result is zero when both panels are off or the USB monitor has dimmed them.
 
-Levels 0–100 interpolate [CIE lightness](https://cie.co.at/eilvterm/17-23-076) between nominal targets of 20 and 172 cd/m². Actual luminance varies by panel. The SDK uses [built-in curves](NOTICE.md) for the upper screen in 2D and stereo and for the lower screen. At level 50 and a period of 575 ticks, the three on-times are 55, 136 and 119 ticks respectively. Duty is capped at 70%. The SDK preserves the PWM frequency and reads no calibration file.
+Levels 0–100 interpolate [CIE lightness](https://cie.co.at/eilvterm/17-23-076) between nominal targets of 20 and 172 cd/m². Actual luminance varies by panel. The SDK uses [built-in curves](NOTICE.md) for the upper screen in 2D and stereo and for the lower screen. At level 50 and a period of 575 ticks, the three on-times are 55, 136 and 119 ticks respectively. Duty is capped at 70%. The backlight driver preserves the PWM frequency and uses no external calibration.
 
 The USB monitor dims both screens to at most 13 ticks per 575 after configuration and on warm reset. Entering stereo leaves this limit in place.
 
 ## Controls and sound
 
-Share the [input snapshot](../../docs/SDK_GENERAL_GUIDE.md#read-current-input) across the tick. `pad[0].buttons` reports the 12 physical keys. A/B/X/Y match the labels, SELECT maps to `D3_BUTTON_BACK` and L/R map to `D3_BUTTON_LB` and `D3_BUTTON_RB`. The Circle Pad supplies `lx` and `ly`. Both sticks use signed 16-bit values with right and up positive. Choose a dead zone in your game.
+Share the [input snapshot](../../docs/SDK_GENERAL_GUIDE.md#read-current-input) across the tick. `pad[0].buttons` reports the 12 physical keys. A/B/X/Y match the labels, SELECT maps to `D3_BUTTON_BACK` and L/R map to `D3_BUTTON_LB` and `D3_BUTTON_RB`. The Circle Pad supplies `lx` and `ly`. Both sticks use the XInput range of -32768 to 32767 with right and up positive. Games own their dead zones.
 
 Call `d3_3ds_enable_new3ds_inputs()` or Rust `three_dos::enable_new3ds_inputs()` once at startup to enable the C-stick (`rx`, `ry`) and ZL/ZR (`lt`, `rt`, either 0 or 65535). Old systems return false without probing the device. Check `D3_CAP_RIGHT_STICK` and `D3_CAP_TRIGGERS` in the current snapshot. A failed read clears both capabilities and their values until recovery.
+
+[Calibrate each stick](../docs/SDK_3DS_GUIDE.md#calibrate-the-sticks) in the browser. The SDK reads `/3dos/sticks.bin` once on the first input scan of an SD application. A direct USB upload skips automatic SD access. Call `d3_3ds_load_stick_calibration()` or Rust `load_stick_calibration()` to load it explicitly, for example under an existing mount.
+
+A missing or invalid profile uses nominal travel of ±1280 ADC counts for the Circle Pad and ±224 projected counts for the C-stick. The Circle Pad accepts at least six stable samples near center spanning 80 ms within the first second of scans. On timeout its offset stays zero. The C-stick uses zero offset unless manually calibrated. No automatic calibration is saved. Each side scales linearly from the measured center to its endpoint.
+
+The browser uses `d3_3ds_stick_raw(index, xy)` to inspect the last scan and `d3_3ds_save_stick_calibration(index, &value)` to persist one pair of axes. Index 0 selects the Circle Pad, 1 the C-stick. Pass NULL to restore that stick's defaults. The SDK checks the file length, format, CRC and endpoint ranges. A stale `sticks.tmp` or `sticks.bak` after a power loss can prevent another save. Check the files before retrying.
 
 While `touch[0].down` is true, read `touch[0].fingers[0]`. The SDK maps the 12-bit readings to 320 × 240. Pass measured raw endpoints to `d3_3ds_touch_calibrate(left, right, top, bottom)` to correct edge error. Reversed axes are supported. Calibration lasts for the current run. The driver uses no NAND data. If `fresh` is false, the ADC can retain its last contact and Circle Pad values for up to 100 ms. An offline ADC clears `touch[0].connected` and `D3_CAP_LEFT_STICK`.
 

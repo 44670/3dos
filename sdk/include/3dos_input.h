@@ -55,7 +55,7 @@ typedef struct {
     uint8_t reserved[6];
     uint64_t capabilities;
     uint64_t buttons;
-    int16_t lx, ly, rx, ry;  /* Centered, positive right and up. */
+    int16_t lx, ly, rx, ry;  /* -32768..32767, right/up positive. No dead zone. */
     uint16_t lt, rt;         /* 0 released, 65535 fully depressed. */
     float gyro[3];           /* rad/s */
     float accel[3];          /* m/s^2 */

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! New 3DS C-stick and digital triggers. The device streams seven useful
 //! bytes on I2C3. See GBATEK, "New3DS C-Stick and ZL/ZR-Buttons".
+use crate::sticks::Sticks;
 use three_dos_core::{Gamepad, capability};
 
 #[derive(Default, Copy, Clone, Debug, PartialEq)]
@@ -16,23 +17,22 @@ impl Report {
         if status & 0xfc != 0x80 || marker != 0xff {
             return None;
         }
-        // The signed sensor axes are diagonal. Project to right/up and
-        // scale by the representable range of the pair, without a dead zone.
+        // Keep the full diagonal projection for calibration, including -256.
         let a = i16::from(a as i8);
         let b = i16::from(b as i8);
-        let scale = |v: i16| (i32::from(v) * 32767 / 255).max(-32768) as i16;
         Some(Self {
-            x: scale(a - b),
-            y: scale(a + b),
+            x: a - b,
+            y: a + b,
             zl: buttons & 4 != 0,
             zr: buttons & 2 != 0,
         })
     }
 
-    fn apply(self, pad: &mut Gamepad) {
+    fn apply(self, pad: &mut Gamepad, sticks: &mut Sticks) {
         pad.capabilities |= capability::RIGHT_STICK | capability::TRIGGERS;
-        pad.rx = self.x;
-        pad.ry = self.y;
+        let xy = [self.x, self.y];
+        sticks.raw[1] = Some(xy);
+        [pad.rx, pad.ry] = sticks.axes[1].map(xy);
         pad.lt = if self.zl { u16::MAX } else { 0 };
         pad.rt = if self.zr { u16::MAX } else { 0 };
     }
@@ -83,9 +83,10 @@ impl Extra {
         }
     }
 
-    pub fn apply(&self, pad: &mut Gamepad) {
+    pub fn apply(&self, pad: &mut Gamepad, sticks: &mut Sticks) {
+        sticks.raw[1] = None;
         if let Some(report) = self.last {
-            report.apply(pad);
+            report.apply(pad, sticks);
         }
     }
 }
@@ -131,14 +132,14 @@ mod tests {
             };
             Report::decode([0x81, bits, 0, 0, 0xff, 0, 0])
                 .unwrap()
-                .apply(&mut pad);
+                .apply(&mut pad, &mut Sticks::new());
             assert_eq!(pad.buttons, 123);
             assert_eq!(pad.lt, if bits & 4 != 0 { 65535 } else { 0 });
             assert_eq!(pad.rt, if bits & 2 != 0 { 65535 } else { 0 });
         }
         assert_eq!(
             Report::decode([0x80, 0, 0, 0, 255, 128, 128]).unwrap().y,
-            i16::MIN
+            -256
         );
         assert!(Report::decode([0xff; 7]).is_none());
         assert!(Report::decode([0x80; 7]).is_none());

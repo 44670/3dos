@@ -38,8 +38,8 @@ Luma3DS. The file browser starts in /3dos at brightness 50. A USB debug
 connection dims both screens.
 
 Use the D-pad and A or tap a row. B goes up. X refreshes. Press START for
-brightness, DSpico USB debugging or the input monitor. Only connect USB
-debugging to a trusted computer.
+brightness, DSpico USB debugging, the input monitor or stick calibration.
+Only connect USB debugging to a trusted computer.
 
 Open hello.3dox for Piano, 3D Orbit and the input monitor. Y returns to the
 demo list. SELECT returns to the file browser. In 3D Orbit, tilt with the

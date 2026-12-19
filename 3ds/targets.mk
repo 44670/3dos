@@ -138,7 +138,7 @@ $(OUT)/demo.3dox $(OUT)/irq_only.3dox: $(OUT)/%.3dox: $(OUT)/%.bin $(OUT)/%.elf 
 	$(PYTHON) 3ds/tools/d3ox.py pack $< $@ --bss-from-elf $(@:.3dox=.elf)
 
 $(OUT)/menu.elf: D3_MENU := 1
-$(OUT)/menu.elf: 3ds/examples/menu/main.c 3ds/examples/menu/subsystems.c 3ds/examples/menu/subsystems.h 3ds/examples/controls.h $(D3_FILES) $(D3_TARGET).mode $(RULES)
+$(OUT)/menu.elf: 3ds/examples/menu/main.c 3ds/examples/menu/subsystems.c 3ds/examples/menu/subsystems.h 3ds/examples/menu/sticks.c 3ds/examples/menu/sticks.h 3ds/examples/controls.h $(D3_FILES) $(D3_TARGET).mode $(RULES)
 	$(D3_LINK)
 
 $(OUT)/menu.bin: $(OUT)/menu.elf

@@ -49,7 +49,8 @@ pub mod capability {
     pub const GRIPS: u64 = 1 << 6;
 }
 
-/// Stick values span i16 with positive right/up. Triggers span 0..=65535.
+/// Sticks span -32768..=32767 per axis, with zero at center and right/up
+/// positive. Games choose their own dead zones. Triggers span 0..=65535.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Gamepad {

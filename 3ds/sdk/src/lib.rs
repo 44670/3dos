@@ -9,6 +9,7 @@ mod extra;
 mod font;
 mod input;
 pub mod pixel_font;
+mod sticks;
 #[cfg(target_arch = "arm")]
 pub use three_dos_core::{Finger, Gamepad, Input, Touch, abxy, button, button_edges, capability};
 
@@ -42,7 +43,6 @@ mod hw;
 #[cfg(target_arch = "arm")]
 #[path = "../../boot/arm11/i2c.rs"]
 mod i2c;
-#[cfg(target_arch = "arm")]
 #[path = "../../boot/arm11/image.rs"]
 #[allow(dead_code)]
 mod image;
@@ -73,6 +73,8 @@ pub mod video;
 pub use events::at_exit;
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_3ds_enable_new3ds_inputs as enable_new3ds_inputs;
+#[cfg(target_arch = "arm")]
+pub use ffi::d3_3ds_load_stick_calibration as load_stick_calibration;
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_process_events_and_scan_input as process_events_and_scan_input;
 

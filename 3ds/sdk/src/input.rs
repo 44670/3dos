@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Map the active-low HID register and the codec's big-endian ADC frame.
+use crate::sticks::Sticks;
 use three_dos_core::{Axis, Finger, Gamepad, Touch, abxy, button, capability};
 
 pub const STALE_US: u64 = 100_000;
@@ -42,24 +43,15 @@ fn buttons(pad: u16) -> u64 {
     result
 }
 
-fn stick(v: i16) -> i16 {
-    // Center the 12-bit reading at zero and saturate both end stops.
-    match v {
-        ..=-2047 => i16::MIN,
-        2047.. => i16::MAX,
-        _ => v * 16,
-    }
-}
-
 #[derive(Default)]
 struct Reading {
-    x: i16,
-    y: i16,
+    circle: Option<[i16; 2]>,
     contact: Option<(u16, u16)>,
 }
 
 pub struct InputState {
     pub cal: Calibration,
+    pub sticks: Sticks,
     time: u64,
     fresh_at: u64,
     reading: Reading,
@@ -69,6 +61,7 @@ pub struct InputState {
 impl InputState {
     pub fn new() -> Self {
         Self {
+            sticks: Sticks::new(),
             cal: Calibration::new(0, 4095, 0, 4095).unwrap(),
             time: 0,
             fresh_at: 0,
@@ -99,8 +92,10 @@ impl InputState {
                     self.contact_id = self.contact_id.wrapping_add(1).max(1);
                 }
                 self.reading = Reading {
-                    x: stick(2048 - (word(36) & 0xfff) as i16),
-                    y: stick((word(20) & 0xfff) as i16 - 2048),
+                    circle: Some([
+                        2048 - (word(36) & 0xfff) as i16,
+                        (word(20) & 0xfff) as i16 - 2048,
+                    ]),
                     contact,
                 };
             }
@@ -111,12 +106,22 @@ impl InputState {
             }
             Sample::Offline => {
                 self.reading = Reading::default();
+                self.sticks.circle(now, None);
                 return (self.time, pad, touch);
             }
         }
         pad.capabilities = capability::LEFT_STICK;
-        pad.lx = self.reading.x;
-        pad.ly = self.reading.y;
+        self.sticks.circle(
+            now,
+            if touch.fresh {
+                self.reading.circle
+            } else {
+                None
+            },
+        );
+        if let Some(raw) = self.reading.circle {
+            [pad.lx, pad.ly] = self.sticks.axes[0].map(raw);
+        }
         touch.connected = true;
         touch.width = 320;
         touch.height = 240;

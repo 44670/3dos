@@ -43,7 +43,7 @@ After a normal exit, both screens return to the USB loader. The top screen shows
 
 ### Run individual commands
 
-For separate invocations, use `reload` on the first debug launch and every USB replacement. The host verifies the running image size and CRC. Both application and menu images can be explicitly uploaded from the computer. A menu uploaded over USB waits for input before scanning the SD card. Press **X** or **A**, or tap the file list, to open `/3dos`.
+For separate invocations, use `reload` on the first debug launch and every USB replacement. The host verifies the running image size and CRC. Both application and menu images can be explicitly uploaded from the computer. A menu uploaded over USB waits for input before scanning the SD card. Press **X** or **A**, or tap the file list, to open `/3dos`. The menu command `sticks` opens stick calibration and reads the saved settings from SD.
 
 ```sh
 python3 3ds/tools/d3ox.py reload build/hello.3dox

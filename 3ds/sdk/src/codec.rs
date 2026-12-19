@@ -2,6 +2,7 @@
 // Modified 2026-12-17. Codec setup and equalizer coefficients adapted from
 // libn3ds (codec.c, hw_cal.c and spi.c). Original contributors include
 // Sergi Granell, Paul LaMendola, derrek and profi200. See 3ds/sdk/NOTICE.md.
+// Modified 2026-12-19. Drain the first conversion block after ADC startup.
 //! The single TSC device combines the touch ADC, circle pad and audio DAC.
 use crate::hw::*;
 use crate::input::Sample;
@@ -18,6 +19,7 @@ pub struct Codec {
     page: Option<u8>,
     pub audio: bool,
     pub adc: bool,
+    discard_first: bool,
     headphones: bool,
     stable_at: u32,
 }
@@ -72,6 +74,7 @@ impl Codec {
             page: None,
             audio: false,
             adc: false,
+            discard_first: true,
             headphones: false,
             stable_at: 0,
         };
@@ -81,6 +84,17 @@ impl Codec {
             chip.audio = chip.dac().is_ok();
             // A DAC lock timeout alone must not disable the ADC.
             chip.adc = chip.touch().is_ok();
+            if chip.adc {
+                // The first FIFO block after a warm start can straddle the
+                // touch and Circle Pad channels. Never publish it to a game.
+                let start = now();
+                while matches!(chip.sample(), Sample::Waiting)
+                    && chip.discard_first
+                    && !elapsed(start, 4_000)
+                {
+                    delay(100);
+                }
+            }
         }
         chip
     }
@@ -299,6 +313,10 @@ impl Codec {
             .is_err()
         {
             return Sample::Offline;
+        }
+        // A slow ADC can deliver the first block after the startup timeout.
+        if core::mem::take(&mut self.discard_first) {
+            return Sample::Waiting;
         }
         // A floating or grounded SPI line must not synthesize a pen press.
         if frame == [0; 52] || frame == [0xff; 52] {

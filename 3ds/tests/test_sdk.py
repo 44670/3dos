@@ -94,6 +94,7 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(m.frame(), pages(1))
         self.assertEqual(m.frame(), pages(0))
         self.assertEqual(m.frame(), pages(1))
+        self.assertEqual(m.spi.drained, 1)
         self.assertEqual(m.spi.fifo_reads, 3)
         self.assertFalse(m.pico.commands)
         u = m.a11

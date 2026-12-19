@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Browse the console SD and launch native images or subsystem clients. */
 #include "subsystems.h"
-#include "../controls.h"
+#include "sticks.h"
 #include <string.h>
 
 #define BG D3_RGB(19, 23, 38)
@@ -15,11 +15,11 @@
 
 #define HOME "/3dos"
 
-enum { BRIGHTNESS, USB, INPUTS, OPTION_COUNT };
+enum { BRIGHTNESS, USB, INPUTS, STICKS, OPTION_COUNT };
 enum { CAPACITY = 4096, ROWS = 5, PATH_BYTES = 256 };
 static const char *message;
 static int option, brightness;
-static bool settings, dragging, scanned, truncated;
+static bool settings, dragging, scanned, truncated, calibrating;
 static char current_dir[PATH_BYTES] = HOME;
 static const Subsystem *choices[MAX_SYSTEMS], *preferred[ROWS];
 static int choice_count, choice;
@@ -71,12 +71,19 @@ static void list_apps(void) {
     if (found > 64) d3_debug_log("Showing first 64 files\n");
 }
 
+static void open_sticks(void) {
+    if (!scanned) d3_3ds_load_stick_calibration();
+    sticks_open();
+    calibrating = true;
+}
+
 static void command(char *line) {
     if (same(line, "keys")) keys(false);
     else if (same(line, "inputs")) keys(true);
+    else if (same(line, "sticks")) open_sticks();
     else if (same(line, "wemu")) report(d3_exec(WEMU, 0, NULL));
     else if (same(line, "list")) list_apps();
-    else if (same(line, "help")) d3_debug_log("keys | wemu | inputs | list | run /path.3dox [args...]\n");
+    else if (same(line, "help")) d3_debug_log("keys | wemu | inputs | sticks | list | run /path.3dox [args...]\n");
     else if (line[0] == 'r' && line[1] == 'u' && line[2] == 'n' && line[3] == ' ') {
         const char *argv[32];
         int argc = 0;
@@ -194,6 +201,7 @@ static int32_t read_folder(void *context) {
     const struct scan_request *request = context;
     const char *path = request->path;
     if (!systems_loaded) {
+        d3_3ds_load_stick_calibration();
         int skipped = load_subsystems(entries, CAPACITY);
         if (skipped < 0) return skipped;
         if (skipped) message = "Skipped invalid or excess subsystem configurations";
@@ -475,11 +483,12 @@ static void draw_choices(void) {
 }
 
 static void draw_settings(void) {
-    static const char *const labels[] = {"Brightness", "USB Debug", "Input monitor"};
+    static const char *const labels[] = {"Brightness", "USB Debug", "Input monitor", "Calibrate sticks"};
     static const char *const details[] = {
         "Use Left and Right or drag the slider.",
         "Connect DSpico to a trusted computer, then press A.",
-        "Test the buttons, touch screen and circle pad."
+        "Test the buttons, touch screen and Circle Pad.",
+        "Set the center and range of each stick."
     };
     bool active = d3_debug_active();
     uint32_t status = d3_3ds_status();
@@ -496,14 +505,14 @@ static void draw_settings(void) {
     d3_text(D3_BOTTOM, 17, 17, 1, GRAY, "SETTINGS");
     d3_text(D3_BOTTOM, 258, 17, 1, MINT, "B  Back");
     for (int i = 0; i < OPTION_COUNT; i++) {
-        int y = i == BRIGHTNESS ? 38 : 112 + (i - 1) * 60;
-        int h = i == BRIGHTNESS ? 66 : 52;
+        int y = i == BRIGHTNESS ? 38 : 112 + (i - 1) * 42;
+        int h = i == BRIGHTNESS ? 66 : 38;
         d3_color color = i == BRIGHTNESS ? GOLD : MINT;
         d3_fill_rect(D3_BOTTOM, 16, y, 288, h, CARD);
         if (option == i) d3_fill_rect(D3_BOTTOM, 16, y, 4, h, color);
-        d3_text(D3_BOTTOM, 32, y + (i ? 19 : 12), 2, option == i ? color : TEXT, labels[i]);
-        if (i == USB && active) d3_text(D3_BOTTOM, 232, y + 22, 1, MINT, "Connected");
-        else if (i) d3_text(D3_BOTTOM, 274, y + 19, 2, GRAY, ">");
+        d3_text(D3_BOTTOM, 32, y + 12, 2, option == i ? color : TEXT, labels[i]);
+        if (i == USB && active) d3_text(D3_BOTTOM, 232, y + 16, 1, MINT, "Connected");
+        else if (i) d3_text(D3_BOTTOM, 274, y + 12, 2, GRAY, ">");
     }
     char buf[11];
     const char *level = number(buf, brightness);
@@ -519,7 +528,8 @@ static void draw(void) {
     d3_3ds_begin_frame(BG, BG);
     d3_text(D3_TOP, 19, 17, 2, TEXT, "3DOS");
     d3_text(D3_TOP, 305, 20, 1, MINT, d3_debug_active() ? "USB CONNECTED" : "CONSOLE SD");
-    if (choice_count) draw_choices();
+    if (calibrating) sticks_draw();
+    else if (choice_count) draw_choices();
     else if (settings) draw_settings();
     else draw_files();
     d3_present();
@@ -555,8 +565,8 @@ static void settings_input(const Controls *in) {
     if (touch && in->y >= 38 && in->y < 104) {
         option = BRIGHTNESS;
         dragging = in->y >= 70;
-    } else if (touch && in->y >= 112 && in->y < 224 && (in->y - 112) % 60 < 52) {
-        option = USB + (in->y - 112) / 60;
+    } else if (touch && in->y >= 112 && in->y < 234) {
+        option = USB + (in->y - 112) / 42;
         open = true;
     }
     if (old != option) message = NULL;
@@ -570,7 +580,8 @@ static void settings_input(const Controls *in) {
         if (value != brightness && d3_set_brightness(value)) brightness = value;
     } else if (open) {
         if (option == USB) enter_usb();
-        else keys(true);
+        else if (option == INPUTS) keys(true);
+        else open_sticks();
     }
 }
 
@@ -599,7 +610,9 @@ int main(int argc, char **argv) {
             char line[D3_DEBUG_LINE_SIZE];
             if (d3_debug_readline(line, sizeof(line)) > 0) command(line);
         }
-        if (choice_count) {
+        if (calibrating) {
+            calibrating = sticks_input(&in);
+        } else if (choice_count) {
             if (back(&in)) choice_count = 0;
             else if (navigate(&in, &choice, choice_count)) open_selected();
         } else if (in.pressed & D3_BUTTON_START) {

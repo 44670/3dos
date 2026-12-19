@@ -113,6 +113,14 @@ d3_color *d3_framebuffer(uint32_t screen);
  * Returns false on Old models or when the device cannot be read. */
 bool d3_3ds_enable_new3ds_inputs(void);
 
+/* Physical stick units after axis alignment, before calibration. Index 0 is
+ * the Circle Pad and 1 is the optional C-stick. Each pair is ordered X, Y. */
+typedef struct { int16_t low[2], center[2], high[2]; } d3_stick_calibration;
+void d3_3ds_load_stick_calibration(void);
+bool d3_3ds_stick_raw(uint32_t index, int16_t xy[2]);
+/* Save and apply one stick. Pass NULL to restore automatic/default settings. */
+bool d3_3ds_save_stick_calibration(uint32_t index, const d3_stick_calibration *value);
+
 /* Raw values at pixel x=0, x=319, y=0, y=239. Reversed axes are supported. */
 bool d3_3ds_touch_calibrate(uint16_t left, uint16_t right, uint16_t top, uint16_t bottom);
 
