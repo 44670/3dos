@@ -62,9 +62,9 @@ def main():
     digest = hashlib.sha256(firmware).hexdigest()
     print(f"{output}  {len(firmware)} bytes  SHA256 {digest}")
     if args.sd:
-        from kit import source_bundle
+        from kit import notices
 
-        notices = source_bundle()
+        copying = notices()
         for menu in (None, "demo", "hello", "menu"):
             filename = f"3dos-{menu}-sd.zip" if menu else "3dos-sd.zip"
             with zipfile.ZipFile(args.directory / filename, "w") as bundle:
@@ -77,10 +77,9 @@ def main():
                         zipfile.ZipInfo("3dos/hello.3dox"),
                         (args.directory / "hello.3dox").read_bytes(),
                     )
-                for name, content in notices.items():
-                    bundle.writestr(
-                        zipfile.ZipInfo(f"3dos/{name}"), content, zipfile.ZIP_DEFLATED
-                    )
+                bundle.writestr(
+                    zipfile.ZipInfo("3dos/COPYING.txt"), copying, zipfile.ZIP_DEFLATED
+                )
 
 
 if __name__ == "__main__":

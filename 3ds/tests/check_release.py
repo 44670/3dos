@@ -2,11 +2,8 @@
 """Boot the actual SD download on an empty console, with no sibling project."""
 
 import hashlib
-import io
 import struct
-import tarfile
 import tempfile
-import tomllib
 import unittest
 import zipfile
 from collections import deque
@@ -56,8 +53,6 @@ class ReleaseTests(unittest.TestCase):
                 WINMINE,
                 "3dos/README.txt",
                 "3dos/COPYING.txt",
-                "3dos/3dos-source.zip",
-                "3dos/wemu-source.zip",
                 "3dos/fonts/mono12.bin",
                 "3dos/fonts/NOTICES.txt",
             ),
@@ -84,72 +79,24 @@ class ReleaseTests(unittest.TestCase):
         for i in (0, 1):
             start, _, n, _, digest = struct.unpack_from("<4I32s", firm, 64 + i * 48)
             self.assertEqual(hashlib.sha256(firm[start : start + n]).digest(), digest)
-        with zipfile.ZipFile(io.BytesIO(files["3dos/3dos-source.zip"])) as source:
-            self.assertIsNone(source.testzip())
-            self.assertIn("3dos/3ds/tools/release.py", source.namelist())
-            self.assertIn("3dos/3ds/tests/check_release.py", source.namelist())
-            self.assertIn(
-                source.read("3dos/vendor/reactos/README.md"), files["3dos/COPYING.txt"]
-            )
+        copying = files["3dos/COPYING.txt"]
+        for name in ("LICENSES/GPL-3.0.txt", "vendor/reactos/README.md"):
+            self.assertIn(Path(name).read_bytes(), copying)
+        self.assertIn(b"GNU LESSER GENERAL PUBLIC LICENSE", copying)
+        self.assertIn(b"Apache License", copying)
+        for crate in ("encoding_rs", "typed-path", "sha2", "dlmalloc"):
+            self.assertIn(f"https://crates.io/crates/{crate}/".encode(), copying)
+        self.assertIn(
+            b"https://github.com/44670/3dos/releases", files["3dos/README.txt"]
+        )
+        self.assertIn(b"https://github.com/44670/wemu", copying)
+        for name in ("3dos-source.zip", "wemu-source.zip"):
+            self.assertNotIn(name.encode(), copying + files["3dos/README.txt"])
+        for name in ("mono12.bin", "NOTICES.txt"):
             self.assertEqual(
-                source.read("3dos/vendor/reactos/demos/winmine.exe"), files[WINMINE]
+                Path("vendor/fusion-pixel", name).read_bytes(),
+                files["3dos/fonts/" + name],
             )
-            data = source.read("3dos/vendor/reactos/source.tar.xz")
-            self.assertEqual(
-                hashlib.sha256(data).hexdigest(), release.WINMINE_SOURCE_HASH
-            )
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as guest:
-                names = set(guest.getnames())
-                self.assertIn("reactos/COPYING.LIB", names)
-                for item in (
-                    "main.c",
-                    "dialog.c",
-                    "rsrc.rc",
-                    "CMakeLists.txt",
-                    "rc/Sounds_License.txt",
-                ):
-                    self.assertIn(
-                        f"reactos/base/applications/games/winmine/{item}", names
-                    )
-            self.assertIn(
-                source.read("3dos/LICENSES/GPL-3.0.txt"), files["3dos/COPYING.txt"]
-            )
-            for path in ("mono12.bin", "NOTICES.txt"):
-                self.assertEqual(
-                    source.read("3dos/vendor/fusion-pixel/" + path),
-                    files["3dos/fonts/" + path],
-                )
-        with zipfile.ZipFile(io.BytesIO(files["3dos/wemu-source.zip"])) as source:
-            self.assertIsNone(source.testzip())
-            self.assertIn(source.read("wemu/LICENSE"), files["3dos/COPYING.txt"])
-            lock = tomllib.loads(source.read("wemu/3ds/Cargo.lock").decode())
-            hashes = {
-                f"{p['name']}-{p['version']}.crate": p["checksum"]
-                for p in lock["package"]
-                if "source" in p
-            }
-            for file in release.WEMU_INPUTS:
-                self.assertIn("wemu/" + file, source.namelist())
-            self.assertIn("wemu/src/handheld/player.rs", source.namelist())
-            for crate in ("encoding_rs", "typed-path", "sha2", "dlmalloc"):
-                package = next(p for p in lock["package"] if p["name"] == crate)
-                self.assertIn(
-                    f"wemu/3ds/crates/{crate}-{package['version']}.crate",
-                    source.namelist(),
-                )
-            for name in source.namelist():
-                self.assertFalse(
-                    set(Path(name).parts)
-                    & {"private", "tests", "web", "tmp", "target", ".git"}
-                )
-                self.assertNotIn(
-                    Path(name).suffix.lower(), (".aot", ".exe", ".3dox", ".firm")
-                )
-                if name.endswith(".crate"):
-                    self.assertEqual(
-                        hashlib.sha256(source.read(name)).hexdigest(),
-                        hashes[Path(name).name],
-                    )
 
     def test_cold_browser_piano_subsystem_and_usb(self):
         # Use the archive's exact files, including ignored distribution materials.

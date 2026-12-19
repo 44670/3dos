@@ -4,7 +4,7 @@ Use a DSpico cartridge to load applications, inspect a running game or transfer 
 
 ## Test the USB route
 
-1. On Linux, install the libusb 1.0 shared library. Use a checkout or extract `/3dos/3dos-source.zip` on the computer and open the extracted `3dos` directory. The Python host tools need no additional packages. Run `make` with the [build dependencies](BUILD_AND_TEST.md#building) to build the examples, or use an existing v3 image.
+1. On Linux, install the libusb 1.0 shared library. Open your [3DOS checkout](https://github.com/44670/3dos) or the source linked in the release notes. The Python host tools need no additional packages. Run `make` with the [build dependencies](BUILD_AND_TEST.md#building) to build the examples, or use an existing v3 image.
 2. Insert a DSpico with a USB data port, a readable FAT32 microSD and LNH-compatible firmware with USB commands. Plug it into a trusted computer with a data cable. The loader accepts privileged native code without authentication.
 3. In the [3DOS browser](../../README.md#quick-start), press **START**, select **USB Debug** and press **A**. A failed probe leaves the browser available. A successful probe enters `USB WAIT`.
 4. If you use a VM, pass device `cafe:3d05` through to the guest. When the host configures the device, the loader shows `USB READY` and dims both screens.

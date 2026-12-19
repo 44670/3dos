@@ -131,39 +131,35 @@ def portable_files():
     return files
 
 
+def read_source(src):
+    if src.is_symlink() or not src.resolve().is_relative_to(Path.cwd()):
+        raise ValueError(f"External package input: {src}")
+    return src.read_bytes()
+
+
 def archive(root, files):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as out:
         for name, src in sorted(files.items()):
-            if src.is_symlink() or not src.resolve().is_relative_to(Path.cwd()):
-                raise ValueError(f"External package input: {src}")
             entry = zipfile.ZipInfo(f"{root}/{name}")
             entry.compress_type = zipfile.ZIP_DEFLATED
             mode = 0o100755 if name.endswith(("/d3ox.py", "/firm.py")) else 0o100644
             entry.external_attr = mode << 16
-            out.writestr(entry, src.read_bytes())
+            out.writestr(entry, read_source(src))
     return buf.getvalue()
 
 
-def source_bundle(*, include_winmine=False):
-    """Use the same notices and buildable source in every binary distribution."""
-    copying = (
-        b"3DOS source and attribution are in the accompanying 3dos-source.zip.\n\n"
-        + Path("LICENSE").read_bytes()
-        + b"\n"
-        + Path("LICENSES/GPL-3.0.txt").read_bytes()
-        + b"\nOptional 12px font notices\n\n"
-        + Path("vendor/fusion-pixel/NOTICES.txt").read_bytes()
+def notices():
+    """License text shared by the SDK and the source-free SD packages."""
+    return b"\n\n".join(
+        [
+            b"3DOS project and build instructions\nhttps://github.com/44670/3dos",
+            Path("LICENSE").read_bytes(),
+            *(p.read_bytes() for p in sorted(Path("LICENSES").glob("*.txt"))),
+            Path("3ds/sdk/NOTICE.md").read_bytes(),
+            Path("vendor/fusion-pixel/NOTICES.txt").read_bytes(),
+        ]
     )
-    files = source_files()
-    if include_winmine:
-        # The two release source ZIPs must suffice to rebuild the SD image.
-        for name in (
-            "vendor/reactos/demos/winmine.exe",
-            "vendor/reactos/source.tar.xz",
-        ):
-            files[name] = Path(name)
-    return {"3dos-source.zip": archive("3dos", files), "COPYING.txt": copying}
 
 
 def sdk_guide(guide):
@@ -188,7 +184,10 @@ def main():
     out = args.directory
     out.mkdir(exist_ok=True, parents=True)
     if args.source:
-        bundle = source_bundle()
+        bundle = {
+            "3dos-source.zip": archive("3dos", source_files()),
+            "COPYING.txt": notices(),
+        }
         (out / "sdk").mkdir(exist_ok=True)
         for name, data in bundle.items():
             (out / "sdk" / name).write_bytes(data)

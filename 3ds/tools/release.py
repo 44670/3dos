@@ -7,6 +7,7 @@ import io
 import json
 import os
 import subprocess
+import tarfile
 import tempfile
 import tomllib
 import zipfile
@@ -32,7 +33,7 @@ WEMU_INPUTS = (
 )
 INSTALL = b"""3DOS for Nintendo 3DS
 
-Extract the outer ZIP at the root of the console SD card. Merge folders and
+Extract the ZIP at the root of the console SD card. Merge folders and
 keep the existing boot.firm. Hold START at power-on and choose 3dos.firm in
 Luma3DS. The file browser starts in /3dos at brightness 50. A USB debug
 connection dims both screens.
@@ -64,9 +65,9 @@ If several match, choose a subsystem or press B to cancel.
 See games/windows/README.txt. No commercial games or native AOT modules
 are included. Use only trusted programs, modules and SD cards.
 
-Keep 3dos.firm and the 3DOX v3 files together when upgrading. To rebuild,
-extract 3dos-source.zip and wemu-source.zip into the same empty folder on
-a computer. See 3dos/3ds/RELEASING.md and run make release in 3dos/.
+Keep 3dos.firm and the 3DOX v3 files together when upgrading.
+For matching 3DOS and wemu sources, open this version's release notes at
+https://github.com/44670/3dos/releases
 See COPYING.txt for licensing and credits.
 """
 GAMES = b"""Windows games for wemu
@@ -172,8 +173,8 @@ def player_sources(root, rev):
     return files
 
 
-def dependencies(player, nightly):
-    """Keep the ARM dependency sources and notices with the player."""
+def dependency_notices(player, nightly):
+    """Verify locked crates and collect their licenses without bundling code."""
     cargo = player / "3ds"
     lock = tomllib.loads((cargo / "Cargo.lock").read_text())
     hashes = {
@@ -196,7 +197,6 @@ def dependencies(player, nightly):
             cwd=cargo,
         )
     )
-    files = {}
     notices = []
     for package in metadata["packages"]:
         if not package["source"]:
@@ -208,14 +208,16 @@ def dependencies(player, nightly):
         blob = (registry.parents[1] / "cache" / registry.name / filename).read_bytes()
         if hashlib.sha256(blob).hexdigest() != hashes[name, version]:
             raise ValueError(f"Crate checksum mismatch for {filename}")
-        files[f"3ds/crates/{filename}"] = blob
-        notices.append(f"{name} {version}    {package['license']}\n".encode())
+        notices.append(
+            f"{name} {version}    {package['license']}\n"
+            f"https://crates.io/crates/{name}/{version}\n".encode()
+        )
         for path in sorted(folder.iterdir()):
             if path.is_file() and path.name.upper().startswith(
                 ("LICENSE", "NOTICE", "COPYRIGHT")
             ):
-                files[f"3ds/notices/{name}-{version}/{path.name}"] = path.read_bytes()
-    return files, b"".join(notices)
+                notices.append(path.read_bytes())
+    return b"\n".join(notices)
 
 
 def player_workspace(stage, sources):
@@ -236,18 +238,21 @@ def player_workspace(stage, sources):
 
 
 def build(root, rev, nightly):
-    bundle = kit.source_bundle(include_winmine=True)
+    game = kit.read_source(Path("vendor/reactos/demos/winmine.exe"))
+    if hashlib.sha256(game).hexdigest() != WINMINE_HASH:
+        raise ValueError("ReactOS WineMine checksum mismatch")
+    source = kit.read_source(Path("vendor/reactos/source.tar.xz"))
+    if hashlib.sha256(source).hexdigest() != WINMINE_SOURCE_HASH:
+        raise ValueError("ReactOS WineMine source checksum mismatch")
+    with tarfile.open(fileobj=io.BytesIO(source), mode="r:xz") as archive_file:
+        lgpl = archive_file.extractfile("reactos/COPYING.LIB").read()
     sources = player_sources(root, rev)
     with tempfile.TemporaryDirectory(prefix="release-", dir="tmp") as tmp:
         stage = Path(tmp).resolve()
-        with zipfile.ZipFile(io.BytesIO(bundle["3dos-source.zip"])) as project:
-            game = project.read("3dos/vendor/reactos/demos/winmine.exe")
-            if hashlib.sha256(game).hexdigest() != WINMINE_HASH:
-                raise ValueError("ReactOS WineMine checksum mismatch")
-            source = project.read("3dos/vendor/reactos/source.tar.xz")
-            if hashlib.sha256(source).hexdigest() != WINMINE_SOURCE_HASH:
-                raise ValueError("ReactOS WineMine source checksum mismatch")
-            project.extractall(stage)
+        for name, src in kit.source_files().items():
+            target = stage / "3dos" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(kit.read_source(src))
         player = stage / "wemu"
         for name, data in sources.items():
             target = player / name
@@ -278,19 +283,19 @@ def build(root, rev, nightly):
             env=env,
             check=True,
         )
-        crates, notices = dependencies(player, nightly)
-        sources.update(crates)
-        copying = (
-            bundle["COPYING.txt"]
-            + b"\n\n"
-            + (stage / "3dos/vendor/reactos/README.md").read_bytes()
-            + b"\n\nwemu for Nintendo 3DS\n\n"
-            + b"The linked player is distributed under GPL-3.0-only. The wemu source\n"
-            + b"retains its Apache 2.0 license. See wemu-source.zip for sources,\n"
-            + b"wemu/3ds/crates for dependency archives and wemu/3ds/notices for notices.\n\n"
-            + notices
-            + b"\n"
-            + sources["LICENSE"]
+        copying = b"\n\n".join(
+            [
+                kit.notices(),
+                (stage / "3dos/vendor/reactos/README.md").read_bytes(),
+                lgpl,
+                (
+                    b"wemu for Nintendo 3DS\nhttps://github.com/44670/wemu\n"
+                    b"The linked player is distributed under GPL-3.0-only. "
+                    b"The wemu source retains its Apache 2.0 license."
+                ),
+                sources["LICENSE"],
+                dependency_notices(player, nightly),
+            ]
         )
         base = stage / "3dos"
         out = base / "build"
@@ -306,10 +311,6 @@ def build(root, rev, nightly):
             "3dos/README.txt": INSTALL,
             "3dos/games/windows/README.txt": GAMES,
             "3dos/COPYING.txt": copying,
-            "3dos/3dos-source.zip": bundle["3dos-source.zip"],
-            "3dos/wemu-source.zip": archive(
-                {f"wemu/{k}": v for k, v in sources.items()}
-            ),
         }
         for name, image in files.items():
             if name.endswith(".3dox"):
@@ -321,9 +322,8 @@ def build(root, rev, nightly):
 
 
 def main():
-    # Extracted source bundles always use their accompanying wemu directory.
     sibling = Path("../wemu-public-git")
-    if not Path(".git").exists() or not (sibling / ".git").exists():
+    if not sibling.is_dir():
         sibling = Path("../wemu")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wemu", type=Path, default=sibling)

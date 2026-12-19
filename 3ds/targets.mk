@@ -153,7 +153,7 @@ sd: all
 kit: sd sdk portable $(OUT)/read.3dox $(OUT)/display.3dox
 	$(PYTHON) 3ds/tools/kit.py $(OUT)
 
-# Build the sole player download from the sources that will accompany it.
+# Build the installable SD package in a fresh directory.
 release: | $(OUT)
 	$(PYTHON) 3ds/tools/release.py $(if $(WEMU),--wemu "$(WEMU)") --rev "$(WEMU_REV)" --nightly "$(NIGHTLY)"
 

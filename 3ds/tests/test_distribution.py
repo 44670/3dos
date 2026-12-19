@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Check the two source distributions and the packages a recipient can copy."""
 
-import hashlib
 import json
 import os
 import subprocess
@@ -124,7 +123,7 @@ class DistributionTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "dual license"):
                         kit.portable_files()
 
-    def test_3ds_archives_include_matching_sources(self):
+    def test_sdk_has_matching_source_and_sd_archives_omit_it(self):
         source = BUILD / "3dos-source.zip"
         copying = (BUILD / "sdk/COPYING.txt").read_bytes()
         self.assertIn(Path("LICENSES/GPL-3.0.txt").read_bytes(), copying)
@@ -216,12 +215,9 @@ class DistributionTests(unittest.TestCase):
                     set(name.parts) & {"build", "tmp", "target", "refs", ".git"}
                 )
                 self.assertEqual(archive.read(entry), name.read_bytes(), str(name))
-        expected = hashlib.sha256(source.read_bytes()).digest()
         for variant in ("", "-hello", "-demo", "-menu"):
             with zipfile.ZipFile(BUILD / f"3dos{variant}-sd.zip") as sd:
-                self.assertEqual(
-                    hashlib.sha256(sd.read("3dos/3dos-source.zip")).digest(), expected
-                )
+                self.assertFalse(any(n.endswith(".zip") for n in sd.namelist()))
                 self.assertEqual(sd.read("3dos/COPYING.txt"), copying)
                 self.assertEqual(
                     [name for name in sd.namelist() if name.endswith(".firm")],

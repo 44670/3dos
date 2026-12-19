@@ -13,8 +13,8 @@ Its SHA-256 is `a5fc91839cd7e78859383169425db3b58caed54aa971ef8073b3061eab383441
 
 ## Source and rebuild
 
-The SD release includes `3dos/vendor/reactos/source.tar.xz` inside
-`3dos/3dos-source.zip`. Extract it to find `reactos/COPYING.LIB`, the
+The 3DOS source linked in the release notes contains
+`vendor/reactos/source.tar.xz`. Extract it to find `reactos/COPYING.LIB`, the
 WineMine sources and resources, headers, runtime sources and build rules.
 Original notices apply to the supporting files. The archive omits unrelated
 operating system modules.

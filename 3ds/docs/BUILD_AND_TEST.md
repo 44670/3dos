@@ -14,7 +14,7 @@ make -j2 3ds
 make sdk
 ```
 
-To build the installable ZIP, clone [wemu](https://github.com/44670/wemu) into `../wemu-public-git` and run `make release` with Python 3.11 or later. You can also [build and publish on GitHub](../RELEASING.md#build-on-github) or [rebuild from the download](../RELEASING.md#rebuild-from-the-download).
+To build the installable ZIP, clone [wemu](https://github.com/44670/wemu) into `../wemu-public-git` and run `make release` with Python 3.11 or later. You can also [build and publish on GitHub](../RELEASING.md#build-on-github) or [rebuild a release](../RELEASING.md#rebuild-a-release).
 
 Run `make build/3dos.firm` to build the Luma payload alone. It includes the [USB debugger](USB_DEBUG.md#test-the-usb-route).
 
@@ -49,4 +49,4 @@ make check-release
 
 The tests include native Rust tests and the ARM946E-S and ARM11 MPCore binaries from the FIRM sections. They run Rust and C applications through the loader. The harness maps the shared FCRAM mailbox and leaves AXI WRAM unmapped. It models SD reads and writes, DSpico transfers, USB, the touch ADC, CSND, display counters, model probes, clock acknowledgement and PL310 register operations. Tests trace direct load addresses, inject storage failures, deliver IRQ and abort exceptions and exercise the host transport. With `dosfstools` installed the suite also formats disposable FAT16 and FAT32 images and checks them with `fsck.fat -n`. The models omit physical cache contents, electrical timing, analog signals, the full RP2040 firmware, the USB host controller and the console boot ROMs.
 
-`make test` also builds local SDK, SD and portable test archives. The single release download is `build/3dos-3ds-copy-to-sd.zip`. `make check-release` checks its layout, source archives and notices, then boots the packaged FIRM and applications in the ARM model.
+`make test` also builds local SDK, SD and portable test archives. The single release download is `build/3dos-3ds-copy-to-sd.zip`. `make check-release` checks its exact file list, binaries and notices, then boots the packaged FIRM and applications in the ARM model.

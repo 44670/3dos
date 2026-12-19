@@ -12,8 +12,14 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.package.outputs.tag }}
+      wemu: ${{ steps.package.outputs.wemu }}
     env:
       NIGHTLY: nightly-2026-05-27
+      DEVKITARM_SHA256: 4debd5b33cf4361a557b6bf3be5ff823804868125ce1429912f1a4e773e7ac5d
+      UNICORN_VERSION: 2.1.4
+      DEVKITARM: ${{ github.workspace }}/devkitARM
+      RUSTUP_HOME: ${{ github.workspace }}/.rustup
+      CARGO_HOME: ${{ github.workspace }}/.cargo
     steps:
       - name: Check out 3DOS
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,21 +35,41 @@ jobs:
           path: wemu-public-git
           persist-credentials: false
 
+      - name: Cache devkitARM, Rust with rust-src and Unicorn
+        id: tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            devkitARM
+            .rustup
+            3dos/tmp/test-tools
+          key: 3ds-tools-ubuntu24-${{ runner.arch }}-${{ env.DEVKITARM_SHA256 }}-${{ env.NIGHTLY }}-${{ env.UNICORN_VERSION }}
+
       - name: Install the ARM toolchain and simulator
+        if: steps.tools.outputs.cache-hit != 'true'
         run: |
           # Extract devkitARM from the devkitPro 20260221 image.
-          docker create --name dkp devkitpro/devkitarm@sha256:4debd5b33cf4361a557b6bf3be5ff823804868125ce1429912f1a4e773e7ac5d
-          docker cp dkp:/opt/devkitpro/devkitARM "$RUNNER_TEMP/devkitARM"
+          docker create --name dkp "devkitpro/devkitarm@sha256:$DEVKITARM_SHA256"
+          docker cp dkp:/opt/devkitpro/devkitARM "$DEVKITARM"
           docker rm dkp
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
-          python3 -m pip install --target 3dos/tmp/test-tools unicorn==2.1.4
+          python3 -m pip install --target 3dos/tmp/test-tools "unicorn==$UNICORN_VERSION"
+
+      - name: Cache Cargo index and crate archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cargo/registry/index
+            .cargo/registry/cache
+          key: 3ds-crates-${{ env.NIGHTLY }}-${{ hashFiles('3dos/Cargo.lock', '3dos/3ds/Cargo.lock', 'wemu-public-git/3ds/Cargo.lock') }}
+          restore-keys: |
+            3ds-crates-${{ env.NIGHTLY }}-
 
       - name: Build and boot the SD package in the ARM simulator
         id: package
-        env:
-          DEVKITARM: ${{ runner.temp }}/devkitARM
         run: |
           make -C 3dos check-release
+          echo "wemu=$(git -C wemu-public-git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           month=$(date -u -d "@$(git -C 3dos show -s --format=%ct HEAD)" +%y.%m)
           echo "tag=v${month}-${GITHUB_SHA:0:8}" >> "$GITHUB_OUTPUT"
           sha256sum 3dos/build/3dos-3ds-copy-to-sd.zip >> "$GITHUB_STEP_SUMMARY"
@@ -72,6 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
+          WEMU_SHA: ${{ needs.build.outputs.wemu }}
         run: |
           zip=3dos-3ds-copy-to-sd.zip
           if url=$(gh release view "$TAG" --json url,isDraft --jq 'select(.isDraft == false) | .url' 2>/dev/null) && [[ -n "$url" ]]; then
@@ -85,6 +112,8 @@ jobs:
           Keep your existing **boot.firm**. Hold **START** at power-on and select **3dos.firm** in Luma3DS.
 
           [Quick start]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md#quick-start)
+
+          Source for this build · [3DOS and WineMine]($GITHUB_SERVER_URL/$GH_REPO/archive/$GITHUB_SHA.zip) · [wemu]($GITHUB_SERVER_URL/44670/wemu/archive/$WEMU_SHA.zip) · [Build instructions]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/3ds/RELEASING.md#rebuild-a-release)
 
           SHA-256 \`$sha\`
           EOF
