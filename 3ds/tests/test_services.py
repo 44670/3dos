@@ -57,6 +57,14 @@ class ServiceTests(unittest.TestCase):
                     m.request(d3ox.PAUSE)
                     self.assertEqual(m.status()[0], d3ox.PAUSED)
                     self.assertEqual(m.expander.outputs[-2:], [0x11F0, 0])
+                    # Simulate minutes at a breakpoint and a USB reconnection.
+                    # Neither port may drive a fixed polarity while paused.
+                    writes = len(m.expander.outputs)
+                    m.ticks += 180_000_000
+                    m.enumerate()
+                    self.assertEqual(m.status()[0], d3ox.PAUSED)
+                    self.assertEqual(len(m.expander.outputs), writes)
+                    self.assertEqual(m.expander.outputs[-1], 0)
                     self.assertEqual(d3ox.reset(m)[0], 0)
                 else:
                     m.keys(2)

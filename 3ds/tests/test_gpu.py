@@ -9,6 +9,7 @@ from sdk_fixture import pages
 from test_files import disk, invoke, start
 from test_switch import SCRATCH
 from unicorn import UC_HOOK_MEM_WRITE
+from unicorn.arm_const import UC_ARM_REG_PC
 
 POWER = 0x10141200
 GX = 0x10400000
@@ -135,6 +136,7 @@ class GpuTests(unittest.TestCase):
         self.assertFalse(self.gpu("present", VRAM, right, 0))
         self.assertFalse(self.gpu("present", END - EYE + 8, 0, 0))
         self.assertTrue(invoke(self.m, "d3_3ds_set_top_mode", 2))
+        self.assertFalse(self.m.expander.outputs)
         self.assertFalse(self.gpu("present", VRAM, 0, 0))
         self.assertTrue(self.gpu("present", VRAM, right, bottom))
         self.assertEqual(lcd.frames[-1], [VRAM, bottom])
@@ -149,3 +151,22 @@ class GpuTests(unittest.TestCase):
         self.assertFalse(self.gpu("present", END - EYE, 0, bottom))
         self.assertTrue(self.gpu("present", END - 2 * EYE, 0, bottom))
         self.assertEqual(lcd.last_width, 800)
+
+    def test_new_panel_failure_keeps_the_left_vram_page_visible(self):
+        m = self.m
+        m.mcu.model = 4
+        self.assertTrue(invoke(m, "d3_3ds_set_top_mode", 2))
+        self.assertEqual(m.expander.outputs, [0, 0x0E0F])
+        self.assertTrue(self.gpu("present", VRAM, VRAM + EYE, 0))
+        m.expander.nack = True
+        self.arm.reg_write(UC_ARM_REG_PC, SCRATCH)
+        m.timer_irq()
+        self.arm.emu_start(m.pc(), SCRATCH, count=100_000)
+        self.assertEqual(m.pc(), SCRATCH)
+        left = VRAM + 2 * EYE
+        self.assertTrue(self.gpu("present", left, left + EYE, 0))
+        self.assertEqual(invoke(m, "d3_3ds_top_mode"), 0)
+        self.assertFalse(m.display.last_stereo)
+        self.assertEqual(m.display.frames[-1][0], left)
+        self.assertEqual(m.display.reg(0x494), left)
+        self.assertTrue(self.gpu("present", VRAM, 0, 0))
