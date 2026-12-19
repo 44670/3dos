@@ -106,8 +106,22 @@ fn finish(power_off: bool) -> ! {
     if !monitor {
         hw::force_mono();
     }
-    if first && !cleanup() {
-        crate::debug_log(format_args!("File flush or SD teardown failed\n"));
+    if first {
+        let clean = cleanup();
+        if !clean {
+            crate::debug_log(format_args!("File flush or SD teardown failed\n"));
+        }
+        let focus = ffi::menu_focus();
+        if focus[0] != 0 {
+            if clean {
+                let path = core::ffi::CStr::from_bytes_until_nul(&focus).unwrap();
+                let error = exec::resume_menu(path);
+                crate::debug_log(format_args!("Menu load failed ({error})\n"));
+            }
+            if !monitor {
+                crate::display::exit_error(clean);
+            }
+        }
     }
     // The monitor retains the final display and memory until a USB reload.
     hw::finish_caches();

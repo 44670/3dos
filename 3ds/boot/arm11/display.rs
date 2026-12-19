@@ -160,6 +160,20 @@ pub fn restore() {
 }
 
 pub fn power_message(failed: bool) {
+    let error = failed.then_some(b"SD sync unconfirmed".as_slice());
+    status_message(error);
+}
+
+#[allow(dead_code)]
+pub fn exit_error(clean: bool) {
+    status_message(Some(if clean {
+        b"Cannot load menu.3dox"
+    } else {
+        b"SD sync unconfirmed"
+    }));
+}
+
+fn status_message(error: Option<&[u8]>) {
     for (slots, width) in [
         ([mail::TOP_A, mail::TOP_B], 400),
         ([mail::BOTTOM_A, mail::BOTTOM_B], 320),
@@ -168,8 +182,8 @@ pub fn power_message(failed: bool) {
             unsafe { core::ptr::write_bytes(fb as *mut u8, 0, width * 240 * 3) };
             let centered =
                 |y, msg: &[u8], color| text(fb, (width - 12 * msg.len()) / 2, y, msg, color);
-            if failed {
-                centered(99, b"SD sync unconfirmed", [85, 120, 255]);
+            if let Some(message) = error {
+                centered(99, message, [85, 120, 255]);
                 centered(127, b"Press POWER to turn off", [255; 3]);
             } else {
                 centered(113, b"Shutting down...", [255; 3]);

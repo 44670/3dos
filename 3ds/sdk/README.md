@@ -1,6 +1,6 @@
 # 3DOS Rust and C SDK
 
-The SDK links the ARM11 startup code and a Rust `no_std` runtime into one fixed-address 3DOX v3 application. A C program supplies `int main(int argc, char **argv)` or `int main(void)`. The loader verifies the payload and clears the declared BSS. The program owns the console until it halts, launches another image or returns to the USB loader.
+The SDK links the ARM11 startup code and a Rust `no_std` runtime into one fixed-address 3DOX v3 application. A C program supplies `int main(int argc, char **argv)` or `int main(void)`. The loader verifies the payload and clears the declared BSS. Return from `main` to go back to the file browser or USB debugger.
 
 The [Rust file reader](examples/read.rs) and [RGB565 display test](examples/display.rs) run without a heap or libc. The [C header](include/3dos.h) defines the C interface. [Hello 3DOS](../examples/keys/main.c) is a complete C application with a touch piano, stereo software renderer and input monitor. See the [source notices](NOTICE.md) before distributing a linked binary.
 
@@ -101,7 +101,7 @@ Console loops can use `d3_debug_readline()` or `three_dos::debug_readline()` alo
 
 Register an `extern "C" fn()` with Rust `three_dos::at_exit` (true on success), or a `void (*)(void)` with C `d3_atexit` or `atexit` (zero on success). The 32 slots run in reverse registration order on normal return and cooperative shutdown. Keep callbacks short. They can write files before the runtime flushes stdio and detaches SD. They cannot register more callbacks or launch another image.
 
-An SD image switch, USB reset or reload, fault or forced power-off bypasses these callbacks. Save explicitly before switching images.
+Returning from `main` runs the callbacks, flushes and closes files, stops audio and restores 2D. A browser launch reloads `/3dos/menu.3dox` from SD and restores the selection. A direct USB debug launch returns to the monitor. An explicit `d3_exec` or `d3_return_to_menu`, USB reset or reload, fault or forced power-off bypasses the callbacks.
 
 ### Subsystem associations
 
@@ -115,7 +115,7 @@ The menu accepts up to 31 third-party bindings. Its TOML subset supports two req
 
 Extension and folder matching ignore ASCII case. The longest matching folder prefix ending at a directory boundary ranks first. Ties use the subsystem name. Users choose whenever several subsystem names match, even in a preferred folder. The browser uses the preferred subsystem's icon. A visible same-named 3DOX next to the selected file overrides that subsystem for the current directory only. Trust the local binary before opening a game.
 
-The child receives its image path in `argv[0]` and the selected file's full path in `argv[1]`, including spaces. To restore the selection, save the latter in `const char *focus = argv[1]` and call `d3_return_to_menu(1, &focus)`. A direct launch of the subsystem may provide no data path.
+The child receives its image path in `argv[0]` and the selected file's full path in `argv[1]`, including spaces. The SDK saves the first extra argument if it is an absolute SD path, otherwise the image path. The browser selects that file when the child returns.
 
 ### Guest memory
 
@@ -204,7 +204,7 @@ stdout and stderr go to the USB log in a debug session. Use `fflush(stdout)` for
 
 ## Switching applications
 
-Build the launcher as a menu using [the example Makefile](../examples/menu/Makefile) and install it at `/3dos/menu.3dox`. The loader is part of that image. Make these calls from normal foreground code on core 0. The first function belongs to a menu, the second to a game.
+Build the launcher as a menu using [the example Makefile](../examples/menu/Makefile) and install it at `/3dos/menu.3dox`. The loader is part of that image. Make these calls from normal foreground code on core 0. The menu can start an application. An application can explicitly return to a particular menu screen.
 
 ```c
 #include <3dos.h>
@@ -214,14 +214,15 @@ int start_monitor(void) {
     return d3_exec("/3dos/hello.3dox", 2, args);
 }
 
-int return_to_menu(void) {
-    return d3_return_to_menu(0, 0);
+int return_to_input_settings(void) {
+    const char *screen = "inputs";
+    return d3_return_to_menu(1, &screen);
 }
 ```
 
 The first call opens the Hello 3DOS input monitor with `argc == 3`. Its `argv` contains the absolute path, `inputs`, `example with spaces` and a null pointer. The SDK copies the strings before starting I/O. Supply up to 31 extra NUL-terminated strings. Allow 3932 bytes total for the path and all strings, including their terminators. The path must be absolute, printable ASCII and at most 255 bytes with components of 1–32 bytes. Use forward slashes and a case-insensitive `.3dox` suffix. Relative components, empty components, reserved FAT characters, trailing spaces and trailing periods are rejected.
 
-The argument block remains valid while the application runs. Direct SD and USB launches start with `argc == 0` and `argv[0] == NULL`. A successful switch never returns. The replacement reports `D3_BOOT_SD` even if it inherits a live debug session. Returning from `main` does not automatically launch the menu.
+The argument block remains valid while the application runs. Direct SD and USB launches start with `argc == 0` and `argv[0] == NULL` and have no parent browser. A successful switch never returns. The replacement reports `D3_BOOT_SD` even if it inherits a live debug session.
 
 `d3_list_apps(out, capacity)` scans only `/3dos`. Each `d3_app` contains a 39-byte `path` ready for `d3_exec`. The result counts all visible matching files except the menu in directory order, with at most `capacity` records written. Pass a null pointer and zero capacity to count. The scan checks names only. The loader verifies the executable on launch. The USB console's `list` command uses this flat scan. The interactive browser uses `d3_read_dir` to descend into folders.
 

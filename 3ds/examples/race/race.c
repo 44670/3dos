@@ -255,8 +255,5 @@ int main(void) {
             previous = d3_time_us();
         }
     }
-    if (sound_ready)
-        d3_audio_stop_all();
-    (void)d3_3ds_set_top_mode(D3_TOP_2D);
     return 0;
 }

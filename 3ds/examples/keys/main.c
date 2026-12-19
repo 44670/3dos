@@ -605,8 +605,8 @@ int main(int argc, char **argv) {
         if (carry_touch) in.down = in.tapped = false;
         if (d3_debug_active()) console_input(&in);
         if (in.pressed & D3_BUTTON_BACK) {
-            if (launched) open_menu();
-            else if (d3_debug_active()) return 0;
+            if (input_shortcut) open_menu();
+            else if (launched || d3_debug_active()) return 0;
         }
         enum Demo before = demo;
         update(&in);

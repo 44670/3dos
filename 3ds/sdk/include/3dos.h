@@ -11,7 +11,8 @@ extern "C" {
 
 /* All SDK functions must be called from core 0. Use int main(int argc, char **argv)
  * or int main(void). Direct SD and USB launches have argc == 0.
- * Up to 32 exit callbacks run before stdio and SD teardown.
+ * Returning from main runs up to 32 exit callbacks before stdio and SD teardown.
+ * Browser launches then reload the browser. Direct USB debug launches stop in the monitor.
  * USB console I/O requires a debug build and an active monitor. */
 enum { D3_BOOT_SD = 0, D3_BOOT_USB = 1 };
 enum {
@@ -34,7 +35,8 @@ bool d3_3ds_set_cpu_mode(uint32_t mode);
  * A zero size does nothing. Nonempty ranges outside FCRAM return false. */
 bool d3_3ds_clean_data_cache(const void *data, uint32_t size);
 
-/* The menu may start an application. Applications may return to the menu.
+/* The menu may start an application. Return from main for a normal exit.
+ * Use d3_return_to_menu for an explicit handoff with custom arguments.
  * Paths are absolute on the console SD card.
  * Pass 0..31 extra strings. The child receives the path as argv[0].
  * Success never returns. The current program remains active on error. */

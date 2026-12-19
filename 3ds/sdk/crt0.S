@@ -34,20 +34,23 @@ _start:
     ldr sp, =__d3_stack
     mov r0, r4              @ Debug call table, zero outside a debug launch.
     mov r3, r5              @ CRC of the loaded bytes.
-    bl __d3_init
-    @ r6-r8 are callee-saved. Cold and USB launches have no argument block.
-    mov r0, #0
-    adr r1, .Lempty
-    ldr r2, =0x52413344
-    cmp r6, r2
+    @ Only a menu handoff has a live argument block. Pass the validated
+    @ count to the runtime before main can edit its argument strings.
+    mov r4, #0
+    adr r5, .Lempty
+    ldr r12, =0x52413344
+    cmp r6, r12
     bne 2f
-    ldr r2, =0x200e0020
-    cmp r8, r2
+    ldr r12, =0x200e0020
+    cmp r8, r12
     bne 2f
     cmp r7, #32
-    movls r0, r7
-    movls r1, r8
+    movls r4, r7
+    movls r5, r8
 2:
+    push {r4, r5}
+    bl __d3_init
+    pop {r0, r1}
     bl main
     bl __d3_exit
 .Lpark:

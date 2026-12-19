@@ -13,7 +13,7 @@ use core::{
 
 /// Concurrent game files, excluding the loader's own file and directory.
 pub const MAX_FILES: usize = 16;
-const MAX_PATH: usize = 255;
+pub(crate) const MAX_PATH: usize = 255;
 // FatFs access and creation bits. The adapter handles append on every write.
 const READ: u32 = 1;
 const WRITE: u32 = 2;

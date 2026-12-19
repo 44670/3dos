@@ -50,4 +50,4 @@ The menu passes the absolute file path as `argv[1]`. See the [manifest limits an
 
 ## Launch and return
 
-The menu loads an application directly at `0x20100000`. The return path loads the menu directly at `0x20000000`. The SDK flushes stdio, checks the target range, verifies the payload, closes all files, unmounts the volume and stops the SD controller before jumping. Failure leaves the caller running. To switch between applications on SD, go through the menu. The [SDK guide](../sdk/README.md#switching-applications) describes both calls. [USB `reload`](USB_DEBUG.md#test-the-usb-route) can replace either image from the host.
+Return from `main` to restore the browser with the selected file highlighted. The SDK runs exit callbacks, flushes stdio and detaches the SD card before loading a fresh menu. Use [an explicit handoff](../sdk/README.md#switching-applications) to pass custom menu arguments or handle a launch failure in the application. [USB `reload`](USB_DEBUG.md#test-the-usb-route) can replace either image from the host.

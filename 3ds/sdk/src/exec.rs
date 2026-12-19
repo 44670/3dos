@@ -72,6 +72,32 @@ impl Parameters {
     }
 }
 
+/// Remember the selected data file for a subsystem, or the application itself.
+/// Only a validated handoff to the application slot has a parent browser.
+pub(crate) fn menu_focus(argc: usize) -> [u8; fs::MAX_PATH + 1] {
+    let mut focus = [0; fs::MAX_PATH + 1];
+    if argc == 0 || hw::image_base() != APP {
+        return focus;
+    }
+    // The argument block is live only for this launch. Bound all reads to
+    // its text area and save a copy before handing mutable argv to C.
+    let params = unsafe { &*(PARAMS as *const Parameters) };
+    let base = PARAMS + core::mem::offset_of!(Parameters, text);
+    for &ptr in params.argv[..argc.min(2)].iter().rev() {
+        let offset = (ptr as usize).wrapping_sub(base);
+        if let Some(bytes) = params.text.get(offset..)
+            && let Ok(arg) = CStr::from_bytes_until_nul(bytes)
+            && arg.to_bytes().starts_with(b"/")
+            && fs::valid_path(arg.to_bytes())
+        {
+            let path = arg.to_bytes();
+            focus[..path.len()].copy_from_slice(path);
+            break;
+        }
+    }
+    focus
+}
+
 fn valid_path(path: &CStr) -> bool {
     let bytes = path.to_bytes();
     bytes.starts_with(b"/")
@@ -300,9 +326,6 @@ fn commit(params: &Parameters) -> ! {
 }
 
 fn switch(path: &CStr, params: &mut Parameters) -> i32 {
-    if crate::events::exiting() {
-        return BUSY;
-    }
     let menu_path = path.to_bytes().eq_ignore_ascii_case(MENU_PATH.to_bytes());
     let target = match (hw::image_base(), menu_path) {
         (MENU, false) => APP,
@@ -311,7 +334,8 @@ fn switch(path: &CStr, params: &mut Parameters) -> i32 {
     };
     // newlib writes through the same SD guard. Flush before acquiring it
     // and before a successful handoff invalidates the descriptors.
-    if !crate::ffi::flush_output() {
+    // The automatic return has already flushed and closed every stream.
+    if !crate::events::exiting() && !crate::ffi::flush_output() {
         return error_code(tmio::CLOSE_FAILED);
     }
     let Some(mut guard) = acquire(false) else {
@@ -341,9 +365,14 @@ fn switch(path: &CStr, params: &mut Parameters) -> i32 {
     }
 }
 
+// Keep one public launch entry for both C callers and the menu shortcut.
+#[inline(never)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn d3_exec(path: *const c_char, argc: i32, args: *const *const c_char) -> i32 {
     hw::core0();
+    if crate::events::exiting() {
+        return BUSY;
+    }
     if path.is_null() {
         return BAD_PATH;
     }
@@ -354,6 +383,15 @@ unsafe extern "C" fn d3_exec(path: *const c_char, argc: i32, args: *const *const
     if !(0..MAX_ARGS as i32).contains(&argc) || (argc != 0 && args.is_null()) {
         return BAD_ARGS;
     }
+    unsafe { launch(path, argc, args) }
+}
+
+/// Only the runtime may launch an image after exit callbacks have begun.
+pub(crate) fn resume_menu(focus: &CStr) -> i32 {
+    unsafe { launch(MENU_PATH, 1, &focus.as_ptr()) }
+}
+
+unsafe fn launch(path: &CStr, argc: i32, args: *const *const c_char) -> i32 {
     let mut params: Parameters = unsafe { core::mem::zeroed() };
     params.magic = u32::from_le_bytes(*b"D3AR");
     let Ok(mut used) = params.push(path, 0) else {

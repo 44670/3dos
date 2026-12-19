@@ -16,6 +16,7 @@ use crate::{
 
 struct Runtime {
     source: u32,
+    menu_focus: [u8; crate::fs::MAX_PATH + 1],
     #[cfg(feature = "usb-debug")]
     image_size: u32,
     video: Video,
@@ -39,7 +40,7 @@ fn access<T>(call: impl FnOnce(&mut Runtime) -> T) -> T {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32) {
+extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32, argc: usize) {
     hw::core0();
     crate::performance::init();
     unsafe { hw::enable_mmu(entry != 0) };
@@ -54,6 +55,7 @@ extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32) {
     }
     let state = Runtime {
         source,
+        menu_focus: crate::exec::menu_focus(argc),
         #[cfg(feature = "usb-debug")]
         image_size: _size,
         video,
@@ -65,6 +67,10 @@ extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32) {
         codec,
     };
     unsafe { (&raw mut STATE).write(MaybeUninit::new(state)) };
+}
+
+pub(crate) fn menu_focus() -> [u8; crate::fs::MAX_PATH + 1] {
+    access(|s| s.menu_focus)
 }
 
 pub(crate) fn flush_output() -> bool {

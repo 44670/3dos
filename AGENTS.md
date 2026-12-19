@@ -28,6 +28,7 @@ Always write source code, comments, documentation, tests and commit messages in 
 - Use signed XInput stick axes with right and up positive. Keep dead zones and response curves in applications.
 - Keep `d3_time_us()` on the free-running private counter. Share core 0 PPI 30 at 10 ms between USB debugging and the New 3DS barrier. Keep IRQ work bounded and leave application callbacks to the foreground.
 - Process foreground events in `d3_process_events_and_scan_input()` and `d3_debug_readline()`. Only the former advances input. Keep `d3_present()` free of application callbacks.
+- Let applications return from `main`. The SDK runs exit callbacks and restores the parent browser or direct USB debug session.
 
 ## wemu
 

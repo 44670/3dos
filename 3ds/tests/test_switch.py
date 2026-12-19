@@ -284,11 +284,32 @@ class SwitchTests(unittest.TestCase):
             m.a11.mem_read(MENU_BASE, 64),
             MENU[d3ox.HEADER_SIZE : d3ox.HEADER_SIZE + 64],
         )
-        self.assertEqual(args(m.a11), [b"/3dos/menu.3dox", b"keys"])
+        self.assertEqual(args(m.a11), [b"/3dos/menu.3dox", PATH])
         self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
         self.assertFalse(m.pico.commands)
         # Three loads, two browser scans and one SDK stick profile lookup.
         self.assertEqual(sum(cmd == 0x300 for cmd, _ in m.sd.cmds), 6)
+
+    def test_return_from_main_preserves_browser_selection_and_debug_session(self):
+        for debug, extra, focus in [
+            (False, [b"unrelated"], PATH),
+            (True, [b"/3dos/games/Space Race.cue"], b"/3dos/games/Space Race.cue"),
+        ]:
+            with self.subTest(debug=debug):
+                m = menu(debug=debug)
+                m.frame()
+                execute(m, extra=extra, success=True)
+                m.frame()
+                # C owns argv. Changing it must not change the launch context.
+                m.a11.mem_write(PARAMS + 32, bytes(8))
+                m.a11.mem_write(PARAMS + 164, bytes(64))
+                m.keys(4)
+                m.frame()
+                self.assertEqual(args(m.a11), [b"/3dos/menu.3dox", focus])
+                self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
+                if debug:
+                    self.assertEqual(m.status()[3:], d3ox.check(MENU))
+                    self.assertEqual(d3ox.reset(m)[0], 0)
 
     def test_fat_reads_directly_into_each_final_address(self):
         m = menu()

@@ -6,12 +6,12 @@ import struct
 import unittest
 
 import d3ox
-from fixture import BOTTOM, SCREEN, Console, fat_card, word
+from fixture import BOTTOM, BUILD, SCREEN, Console, fat_card, word
 from power_fixture import CTRL, FLUSH, Power
 from sdk_fixture import App, half, symbols
 from test_files import BODY, invoke, open_file, start
 from test_storage import CREATE_NEW, SAVE, load, save
-from test_switch import MENU, SCRATCH, call, menu
+from test_switch import MENU, PARAMS, PATH, SCRATCH, args, call, execute, menu
 from unicorn import UC_HOOK_MEM_WRITE
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
@@ -252,3 +252,33 @@ class ShutdownTests(unittest.TestCase):
         writes = m.sd.writes.copy()
         self.check_power(m)
         self.assertEqual(m.sd.writes, writes)
+
+    def test_menu_launch_cleans_up_before_return_or_reports_failure(self):
+        for failure in (None, "menu", "flush"):
+            with self.subTest(failure=failure):
+                m = menu(app=(BUILD / "stdio.3dox").read_bytes())
+                m.frame()
+                execute(m, success=True)
+                names = symbols("stdio")
+                m.a11.emu_start(m.pc(), names["main"], timeout=5_000_000)
+                self.assertEqual(m.pc(), names["main"])
+                if failure == "menu":
+                    m.sd.disk = fat_card()
+                self.assertEqual(invoke(m, "prepare_exit"), 0)
+                if failure == "flush":
+                    m.sd.write_status = 0x900 | (1 << 19)
+                m.a11.reg_write(UC_ARM_REG_PC, names["__d3_exit"])
+                if failure:
+                    run(m, 8_000_000)
+                    self.assertEqual(word(m.a11, PARAMS + 28), 1)
+                    self.assertIn(
+                        b"\x55\x78\xff", m.a11.mem_read(SCREEN, 400 * 240 * 3)
+                    )
+                    self.check_power(m)
+                else:
+                    m.frame()
+                    self.assertEqual(args(m.a11), [b"/3dos/menu.3dox", PATH])
+                    self.assertEqual(
+                        load(start(m.sd.disk), b"/exit.dat", 10), b"bufferedBA"
+                    )
+                self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))

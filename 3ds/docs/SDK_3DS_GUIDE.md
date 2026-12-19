@@ -47,6 +47,8 @@ Each SDK reads its own settings. Without a saved center, the Circle Pad looks fo
 
 Call `d3_process_events_and_scan_input()` once per [game tick](../../docs/SDK_GENERAL_GUIDE.md#build-a-game-loop). A short POWER press runs [exit callbacks](../sdk/README.md#power-and-exit-callbacks), flushes output and unmounts the SD card on core 0. Console-only loops can use `d3_debug_readline()`. Calling `d3_present()` alone leaves the request pending.
 
+Return from `main` to leave a game. The SDK performs cleanup and reloads the browser with the original selection. A direct USB debug launch returns to the monitor.
+
 ## Frame budget
 
 The SDK runs on ARM11 core 0 by default. On supported New 3DS hardware it requests 804 MHz and enables L2. Use `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` to profile at 268 MHz with L2 off. Verify the [actual clock and cache settings](../sdk/README.md#application-contract) before comparing results. This keeps the New 3DS memory configuration.
