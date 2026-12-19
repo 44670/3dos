@@ -185,6 +185,13 @@ class Display:
     def write(self, uc, off, size, value, ctx):
         assert size == 4
         struct.pack_into("<I", self.regs, off, value)
+        # The DMA size is shared by both slots, even before the next swap.
+        # Publishing an FCRAM address with size 3 can black out that LCD.
+        if off & 0xF00 in (0x400, 0x500) and off & 255 in (0x68, 0x6C, 0x70, 0x94, 0x98):
+            port = off & 0xF00
+            if self.reg(port + 0x70) & 0x300 == 0x300:
+                slots = (0x68, 0x6C, 0x94, 0x98) if port == 0x400 else (0x68, 0x6C)
+                assert all(self.reg(port + slot) < 0x20000000 for slot in slots)
         # CPU drawing must never start a PICA memory fill.
         if not self.gpu:
             assert not (off in (0x1C, 0x2C) and value & 1)
@@ -193,8 +200,7 @@ class Display:
             pages = []
             for port in (0x400, 0x500):
                 addr = self.reg(port + 0x68 + (value & 1) * 4)
-                local = self.gpu and 0x18000000 <= addr < 0x18600000
-                assert self.reg(port + 0x70) & 0x307 == (0x302 if local else 0x102)
+                assert self.reg(port + 0x70) & 0x307 == 0x102
                 assert self.reg(port + 0x90) == 480
                 pages.append(addr)
             # The monitor can restore its own LCD mode after main returns.

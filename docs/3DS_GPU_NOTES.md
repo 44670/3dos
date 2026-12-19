@@ -20,7 +20,7 @@ Record the hardware, mode, workload and observed result. Keep emulator findings 
 On the same XL, a fixed stereo view of Tidelock produced identical RGB565 pixels in both alternating page pairs. The top display counter at `0x104000a0` advanced by 51,200 per refresh with P3D idle. With the inherited PSC priorities (`0x1111ef00`, `0x112`) and rendering enabled it advanced by only 50,944–51,008 for 40 consecutive refreshes.
 
 - The [libn3ds DMA priorities](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/source/arm11/drivers/gfx.c#L154-L165) at `0x10400050/54` (`0x22221200`, `0xff2`) restored the idle average. Reverting reproduced the drop. Cost at the starting line was about 0.05 ms per pair.
-- Compare a run against its own idle baseline. These undocumented counters sometimes stayed at zero after switching modes or memory types. A USB screenshot samples memory before the panel scans it. Confirm visible artifacts on the LCD.
+- **Use DMA size 1 for RGB565 on both memory types.** [Size 3 is incompatible with FCRAM](https://docs.mikage.app/GPU/External_Registers/#framebuffer-format). Switching it per swap left the XL with a black LCD, zero display reads and intact VRAM screenshots. Set size 1 before publishing any FCRAM address. Ten switches between stereo, wide and mono then kept both counters advancing. Compare against an idle baseline using the same DMA size.
 
 ## Stereo
 

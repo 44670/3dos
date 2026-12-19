@@ -12,7 +12,9 @@ const PDC: [usize; 2] = [0x1040_0400, 0x1040_0500];
 const BOTTOM_BYTES: usize = BOTTOM_WIDTH * HEIGHT * 2;
 const EYE_BYTES: usize = 400 * HEIGHT * 2;
 const PAGE: usize = BOTTOM_BYTES + 2 * EYE_BYTES;
-const FCRAM_BURST: u32 = 1 << 8;
+// DMA size 3 is VRAM-only. The format belongs to the controller, so it
+// must also work with the outgoing page during an FCRAM/VRAM handoff.
+const LCD_BURST: u32 = 1 << 8;
 const FORMAT_MASK: u32 = 0x377;
 const BLANK: [usize; 2] = [0x1020_2204, 0x1020_2a04];
 const RGB565: u32 = 2;
@@ -80,14 +82,14 @@ impl TopMode {
             Self::Stereo => INTERLEAVE_AB,
         };
         top_timing(self == Self::Wide, self == Self::Stereo);
+        let format = (read32(pdc + 0x70) & !FORMAT_MASK) | LCD_BURST | RGB565 | mode;
+        write32(pdc + 0x70, format);
+        write32(pdc + 0x90, (HEIGHT * 2) as u32);
         for page in 0..2 {
             let second = if self == Self::Stereo { RIGHT } else { TOP };
             write32(pdc + 0x68 + page * 4, self.address(TOP, page) as u32);
             write32(pdc + 0x94 + page * 4, self.address(second, page) as u32);
         }
-        let format = (read32(pdc + 0x70) & !FORMAT_MASK) | FCRAM_BURST | RGB565 | mode;
-        write32(pdc + 0x90, (HEIGHT * 2) as u32);
-        write32(pdc + 0x70, format);
         dsb();
     }
 }
@@ -130,13 +132,13 @@ impl Video {
         }
         self.mode.apply();
         let port = PDC[1];
-        write32(port + 0x68, self.mode.address(BOTTOM, 0) as u32);
-        write32(port + 0x6c, self.mode.address(BOTTOM, 1) as u32);
         write32(
             port + 0x70,
-            (read32(port + 0x70) & !FORMAT_MASK) | FCRAM_BURST | RGB565,
+            (read32(port + 0x70) & !FORMAT_MASK) | LCD_BURST | RGB565,
         );
         write32(port + 0x90, (HEIGHT * 2) as u32);
+        write32(port + 0x68, self.mode.address(BOTTOM, 0) as u32);
+        write32(port + 0x6c, self.mode.address(BOTTOM, 1) as u32);
         for pdc in PDC {
             write32(pdc + 0x78, (self.back ^ 1) as u32);
         }
@@ -308,13 +310,6 @@ impl Video {
             ] {
                 if read32(reg) != addr as u32 {
                     write32(reg, addr as u32);
-                }
-            }
-            for (port, local) in [(PDC[0], pages.is_some()), (PDC[1], bottom != 0)] {
-                let burst = if local { 3 << 8 } else { FCRAM_BURST };
-                let format = read32(port + 0x70);
-                if format & 0x300 != burst {
-                    write32(port + 0x70, (format & !0x300) | burst);
                 }
             }
             self.vram_pages &= !(1 << self.back);

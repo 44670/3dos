@@ -190,5 +190,5 @@ class GpuTests(unittest.TestCase):
         self.assertEqual(writes, [0x478, 0x578])
         self.assertTrue(invoke(self.m, "d3_3ds_set_top_mode", 1))
         self.assertTrue(self.gpu("present", VRAM + 2 * EYE, 0, bottom))
-        self.assertEqual(self.m.display.reg(0x470) & 0x377, 0x302)
+        self.assertEqual(self.m.display.reg(0x470) & 0x377, 0x102)
         self.assertEqual(self.m.display.reg(0x494), VRAM + 2 * EYE)
