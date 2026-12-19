@@ -22,6 +22,12 @@ _start:
     mrc p15, 0, r12, c0, c0, 5
     tst r12, #3
     bne .Lpark
+    @ A USB reload can inherit an unhandled VFP11 exception. Clear EX
+    @ before any FP operation, then select RunFast (DN, FZ, nearest).
+    mov r12, #0x40000000
+    vmsr fpexc, r12
+    mov r12, #0x03000000
+    vmsr fpscr, r12
     cps #0x12
     ldr sp, =0x200f0000
     cps #0x13

@@ -13,6 +13,8 @@ from sdk_fixture import FB_BASE, App, half, pages, symbols
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
+    UC_ARM_REG_FPEXC,
+    UC_ARM_REG_FPSCR,
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
     UC_ARM_REG_R0,
@@ -58,6 +60,19 @@ def open_piano(m):
 class SdkTests(unittest.TestCase):
     def tearDown(self):
         gc.collect()
+
+    def test_runfast_at_sdk_entry(self):
+        for name, debug in (("api", False), ("hello", True)):
+            with self.subTest(name=name):
+                app = App(name, debug=debug)
+                # Simulate a previous image leaving non-default VFP state.
+                cpu = app.a11
+                cpu.reg_write(UC_ARM_REG_FPSCR, 0x00C0001F)
+                cpu.reg_write(UC_ARM_REG_FPEXC, 0)
+                cpu.emu_start(app.pc(), symbols(name)["__d3_init"], count=100)
+                self.assertEqual(app.pc(), symbols(name)["__d3_init"])
+                self.assertEqual(cpu.reg_read(UC_ARM_REG_FPEXC), 0x40000000)
+                self.assertEqual(cpu.reg_read(UC_ARM_REG_FPSCR), 0x03000000)
 
     def test_c_release_abi(self):
         m = App("api")
