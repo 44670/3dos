@@ -57,6 +57,7 @@ def source_files():
             "sdk/Cargo.lock",
             "sdk/README.md",
             *GUIDES,
+            "docs/3DS_GPU_NOTES.md",
             "tools/pack_font.py",
             "vendor/fusion-pixel/README.md",
             "vendor/fusion-pixel/NOTICES.txt",

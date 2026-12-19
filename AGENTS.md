@@ -24,6 +24,7 @@ Always write source code, comments, documentation, tests and commit messages in 
 - Allocate only from FCRAM. Leave cache replacement to hardware. See [scratchpad memory](3ds/docs/SDK_3DS_GUIDE.md#scratchpad-memory) for measured latency and bandwidth.
 - SD blocks core 0. Use sequential 16 KiB reads, group writes and reuse a mount for batches. Check sync and close errors before a handoff.
 - Verify pixels with [fbbench](3ds/tests/fbbench.c). Time copies and synchronization on hardware. Separate display waits, dependent-load latency and streaming bandwidth.
+- Keep [GPU notes](docs/3DS_GPU_NOTES.md) concise. Record reproducible PICA findings, including the machine and workload. Distinguish emulator behavior from console results.
 - Use signed XInput stick axes with right and up positive. Keep dead zones and response curves in applications.
 - Keep `d3_time_us()` on the free-running private counter. Share core 0 PPI 30 at 10 ms between USB debugging and the New 3DS barrier. Keep IRQ work bounded and leave application callbacks to the foreground.
 - Process foreground events in `d3_process_events_and_scan_input()` and `d3_debug_readline()`. Only the former advances input. Keep `d3_present()` free of application callbacks.

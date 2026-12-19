@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! CPU rendering and direct RGB565 scanout in write-back FCRAM.
+//! RGB565 scanout from CPU pages in FCRAM or application pages in VRAM.
 use crate::{ffi, hw::*, panel};
 pub(crate) use three_dos_core::RotatedCanvas as Canvas;
 
@@ -97,6 +97,7 @@ pub(crate) struct Video {
     mode: TopMode,
     panel: Option<panel::Panel>,
     borrowed: bool,
+    vram_pages: u8,
 }
 
 impl Video {
@@ -106,12 +107,14 @@ impl Video {
             mode: TopMode::Mono,
             panel: None,
             borrowed: false,
+            vram_pages: 0,
         };
         v.bind();
         v
     }
 
     fn bind(&mut self) {
+        self.vram_pages = 0;
         for port in BLANK {
             write32(port, 1 << 24);
         }
@@ -232,6 +235,22 @@ impl Video {
     }
 
     pub fn present(&mut self) -> bool {
+        self.swap(None)
+    }
+
+    pub(crate) fn present_vram(&mut self, top: usize, right: usize, bottom: usize) -> bool {
+        use crate::gpu::vram;
+        if !vram(top, self.mode.width() * HEIGHT * 2)
+            || (self.mode == TopMode::Stereo && !vram(right, EYE_BYTES))
+            || (self.mode != TopMode::Stereo && right != 0)
+            || (bottom != 0 && !vram(bottom, BOTTOM_BYTES))
+        {
+            return false;
+        }
+        self.swap(Some([top, right, bottom]))
+    }
+
+    fn swap(&mut self, pages: Option<[usize; 3]>) -> bool {
         if self.borrowed {
             return false;
         }
@@ -241,9 +260,42 @@ impl Video {
             self.mode = TopMode::Mono;
             self.mode.apply();
         }
-        // LCD DMA does not snoop the CPU caches. Publish the complete back
-        // page, including direct stores through the C and Rust interfaces.
-        clean(page_base(self.back), BOTTOM_BYTES + self.mode.top_bytes());
+        // Only publish CPU-owned pages. Both displays swap together and only
+        // the inactive slot may change addresses before the next latch.
+        if pages.is_none() {
+            clean(page_base(self.back), BOTTOM_BYTES + self.mode.top_bytes());
+        } else if pages.is_some_and(|p| p[2] == 0) {
+            clean(page_base(self.back), BOTTOM_BYTES);
+        }
+        if pages.is_some() || self.vram_pages != 0 {
+            let i = self.back * 4;
+            let [top, right, bottom] = pages.unwrap_or_else(|| {
+                [
+                    self.mode.address(TOP, self.back),
+                    self.mode.address(RIGHT, self.back),
+                    0,
+                ]
+            });
+            let second = if self.mode == TopMode::Stereo {
+                right
+            } else {
+                top
+            };
+            write32(PDC[0] + 0x68 + i, top as u32);
+            write32(PDC[0] + 0x94 + i, second as u32);
+            let lower = if bottom != 0 {
+                bottom
+            } else {
+                page_base(self.back)
+            };
+            write32(PDC[1] + 0x68 + i, lower as u32);
+            for (port, local) in [(PDC[0], pages.is_some()), (PDC[1], bottom != 0)] {
+                let burst = if local { 3 << 8 } else { FCRAM_BURST };
+                write32(port + 0x70, (read32(port + 0x70) & !0x300) | burst);
+            }
+            self.vram_pages &= !(1 << self.back);
+            self.vram_pages |= u8::from(pages.is_some()) << self.back;
+        }
         for port in PDC {
             write32(port + 0x78, 0x70000 | self.back as u32);
         }
@@ -372,6 +424,19 @@ pub fn present() -> bool {
 
 fn wait_scanout() -> bool {
     let start = now();
+    if wait_for_wrap(start) {
+        return true;
+    }
+    // A USB screenshot may suspend us across many refreshes, with the
+    // resumed scanline beyond the last sample. Observe one new period.
+    #[cfg(feature = "usb-debug")]
+    if crate::debug::active() && elapsed(start, 36_000) {
+        return wait_for_wrap(now());
+    }
+    false
+}
+
+fn wait_for_wrap(start: u32) -> bool {
     let mut previous = PDC.map(|p| read32(p + 0x54));
     let mut crossed = 0;
     loop {

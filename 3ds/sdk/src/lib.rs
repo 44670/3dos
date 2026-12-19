@@ -39,6 +39,8 @@ mod ffi;
 #[cfg(target_arch = "arm")]
 pub mod fs;
 #[cfg(target_arch = "arm")]
+pub mod gpu;
+#[cfg(target_arch = "arm")]
 mod hw;
 #[cfg(target_arch = "arm")]
 #[path = "../../boot/arm11/i2c.rs"]

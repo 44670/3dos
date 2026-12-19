@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise the ARM11 submission and LCD contracts without emulating PICA draws."""
+
+import gc
+import unittest
+
+from fixture import u32, word
+from sdk_fixture import pages
+from test_files import disk, invoke, start
+from test_switch import SCRATCH
+from unicorn import UC_HOOK_MEM_WRITE
+
+POWER = 0x10141200
+GX = 0x10400000
+P3D = GX + 0x1000
+VRAM = 0x18000000
+END = 0x18600000
+FILL0, FILL1, COPY, DRAW = (1 << bit for bit in (26, 27, 30, 31))
+DIM = (400 << 16) | 240
+EYE = 240 * 400 * 2
+
+
+class GpuTests(unittest.TestCase):
+    def setUp(self):
+        self.m = start(disk())
+        self.m.display.gpu = True
+        self.arm = self.m.a11
+        self.arm.mem_map(P3D, 4096)
+        self.arm.mem_write(POWER, u32(0x1007F))
+        self.arm.hook_add(UC_HOOK_MEM_WRITE, self.ack, None, GX, P3D)
+
+    def tearDown(self):
+        del self.m, self.arm
+        gc.collect()
+
+    def ack(self, uc, access, addr, size, value, ctx):
+        # A zero to one channel clears only its own completion bit.
+        if not value:
+            channel = {0x1C: FILL0, 0x2C: FILL1, 0xC18: COPY, 0x1000: DRAW}
+            self.mark(self.m.display.reg(0x34) & ~channel.get(addr - GX, 0))
+
+    def mark(self, bits):
+        self.m.display.regs[0x34:0x38] = u32(bits)
+
+    def gpu(self, op, *args):
+        return invoke(self.m, "d3_3ds_gpu_" + op, *args)
+
+    def test_submission_and_latched_completion(self):
+        self.mark(DRAW | FILL1)
+        self.assertFalse(self.gpu("submit", SCRATCH, 16))
+        self.assertFalse(self.gpu("wait", DRAW, 0))
+        self.arm.mem_write(POWER, u32(0))
+        self.assertFalse(self.gpu("init"))
+        self.arm.mem_write(POWER, u32(0x1007F))
+        self.assertTrue(self.gpu("init"))
+        self.assertEqual(word(self.arm, POWER), 0x1007F)
+        self.assertEqual(word(self.arm, P3D + 0x80), 0x12345678)
+        for base, size in (
+            (SCRATCH, 8),
+            (SCRATCH + 4, 16),
+            (END - 8, 16),
+            (0, 16),
+            (0x27FFFFF8, 16),
+        ):
+            self.assertFalse(self.gpu("submit", base, size))
+        self.assertTrue(self.gpu("submit", SCRATCH, 32))
+        self.assertEqual(word(self.arm, P3D + 0x8E0), 4)
+        self.assertEqual(word(self.arm, P3D + 0x8E8), SCRATCH >> 3)
+        self.assertEqual(word(self.arm, P3D + 0x8F0), 1)
+        self.assertFalse(self.gpu("wait", DRAW, 50))
+        self.assertFalse(self.gpu("submit", VRAM, 16))
+        self.mark(DRAW | FILL1)
+        self.assertTrue(self.gpu("wait", DRAW, 0))
+        self.assertFalse(self.gpu("wait", DRAW | FILL1, 0))
+        self.assertFalse(self.gpu("wait", DRAW | 1, 0))
+        self.assertFalse(self.gpu("wait", 0, 0))
+        self.assertTrue(self.gpu("submit", VRAM, 16))
+        self.assertEqual(self.m.display.reg(0x34), FILL1)
+        self.assertFalse(self.gpu("wait", DRAW, 0))
+
+    def test_parallel_fill(self):
+        self.assertTrue(self.gpu("init"))
+        for channel, base, size in (
+            (2, VRAM, 16),
+            (0, VRAM, 12),
+            (0, VRAM, 0),
+            (1, END - 8, 16),
+        ):
+            self.assertFalse(self.gpu("fill", channel, base, size, 0))
+        self.assertTrue(self.gpu("fill", 0, VRAM, EYE, 0x12345678))
+        self.assertTrue(self.gpu("fill", 1, END - EYE, EYE, 0))
+        r = self.m.display.reg
+        self.assertEqual(
+            [r(i) for i in range(0x10, 0x20, 4)],
+            [VRAM >> 3, (VRAM + EYE) >> 3, 0x12345678, 0x201],
+        )
+        self.assertEqual(r(0x24), END >> 3)
+        self.assertFalse(self.gpu("init"))
+        self.mark(FILL1)
+        self.assertFalse(self.gpu("wait", FILL0 | FILL1, 0))
+        self.assertFalse(self.gpu("fill", 0, VRAM, EYE, 0))
+        self.mark(FILL0 | FILL1)
+        self.assertTrue(self.gpu("wait", FILL0 | FILL1, 0))
+        self.assertTrue(self.gpu("fill", 0, VRAM, EYE, 0))
+        self.assertEqual(r(0x34), FILL1)
+
+    def test_display_transfer(self):
+        self.assertTrue(self.gpu("init"))
+        dst = END - EYE
+        for output, flags in (
+            (VRAM, 0x2200),
+            (dst + 8, 0x2200),
+            (dst, 0x2208),
+            (dst, 0x6200),
+            (dst, 0x03002200),
+            (SCRATCH, 0x2200),
+        ):
+            self.assertFalse(self.gpu("transfer", VRAM, output, DIM, DIM, flags))
+        # PPF dimensions describe the unscaled image, including on output.
+        big = DIM * 2
+        self.assertTrue(self.gpu("transfer", VRAM, dst, big, big, 0x02002200))
+        self.assertEqual(
+            [self.m.display.reg(i) for i in range(0xC00, 0xC1C, 4)],
+            [VRAM >> 3, dst >> 3, big, big, 0x02002200, 0, 1],
+        )
+        self.assertFalse(self.gpu("transfer", VRAM, dst, DIM, DIM, 0x2200))
+        self.mark(COPY)
+        self.assertTrue(self.gpu("transfer", VRAM, dst, DIM, DIM, 0x2200))
+        self.assertFalse(self.gpu("wait", COPY, 0))
+
+    def test_alternate_vram_and_cpu_scanout(self):
+        self.m.mcu.model = 0
+        lcd = self.m.display
+        right, bottom = VRAM + EYE, VRAM + 2 * EYE
+        self.assertFalse(self.gpu("present", VRAM, right, 0))
+        self.assertFalse(self.gpu("present", END - EYE + 8, 0, 0))
+        self.assertTrue(invoke(self.m, "d3_3ds_set_top_mode", 2))
+        self.assertFalse(self.gpu("present", VRAM, 0, 0))
+        self.assertTrue(self.gpu("present", VRAM, right, bottom))
+        self.assertEqual(lcd.frames[-1], [VRAM, bottom])
+        self.assertEqual(lcd.reg(0x498), right)
+        self.assertTrue(self.gpu("present", VRAM + 3 * EYE, VRAM + 4 * EYE, 0))
+        self.assertEqual(lcd.frames[-1], [VRAM + 3 * EYE, pages(0)[1]])
+        for page in (1, 0, 1):
+            self.assertTrue(invoke(self.m, "d3_present"))
+            self.assertEqual(lcd.frames[-1], pages(page))
+            self.assertEqual(lcd.reg(0x494 + 4 * page), pages(page)[0] + EYE)
+        self.assertTrue(invoke(self.m, "d3_3ds_set_top_mode", 1))
+        self.assertFalse(self.gpu("present", END - EYE, 0, bottom))
+        self.assertTrue(self.gpu("present", END - 2 * EYE, 0, bottom))
+        self.assertEqual(lcd.last_width, 800)

@@ -115,6 +115,29 @@ bool d3_present(void);
  * required. Offset = x * 240 + (239 - y). Unavailable screens return NULL. */
 d3_color *d3_framebuffer(uint32_t screen);
 
+/* Bare PICA. The application owns VRAM and all register lists. Initialization
+ * resets P3D state. Jobs start asynchronously. Wait before reusing an engine
+ * or its buffers. A zero timeout polls the latched completion bits once. */
+#define D3_GPU_FILL0    (UINT32_C(1) << 26)
+#define D3_GPU_FILL1    (UINT32_C(1) << 27)
+#define D3_GPU_TRANSFER (UINT32_C(1) << 30)
+#define D3_GPU_DRAW     (UINT32_C(1) << 31)
+bool d3_3ds_gpu_init(void);
+bool d3_3ds_gpu_wait(uint32_t engines, uint32_t timeout_us);
+/* Submit an 8-byte-aligned list of 16-byte multiples ending in FINALIZE.
+ * The SDK cleans the list. Clean referenced FCRAM resources separately. */
+bool d3_3ds_gpu_submit(const uint32_t *commands, uint32_t bytes);
+/* Fill a VRAM interval in 8-byte units with a repeated word on channel 0 or 1. */
+bool d3_3ds_gpu_fill(uint32_t channel, void *dest, uint32_t bytes, uint32_t pattern);
+/* Disjoint VRAM buffers. Use native PPF flags and (height << 16) | width.
+ * The caller owns the dimensions, formats and any scaling constraints. */
+bool d3_3ds_gpu_transfer(const void *src, void *dst, uint32_t input_dim,
+                         uint32_t output_dim, uint32_t flags);
+/* Present complete linear RGB565 VRAM pages. Supply right only in stereo.
+ * NULL bottom uses the SDK back page. d3_present() resumes CPU scanout. */
+bool d3_3ds_gpu_present(const d3_color *top, const d3_color *right,
+                        const d3_color *bottom);
+
 /* Optional C-stick and ZL/ZR as pad[0].rx/ry and lt/rt. Idempotent.
  * Returns false on Old models or when the device cannot be read. */
 bool d3_3ds_enable_new3ds_inputs(void);

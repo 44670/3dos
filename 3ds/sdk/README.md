@@ -274,6 +274,17 @@ The back page is cached FCRAM. Read and blend pixels in place. Presentation hand
 
 When other hardware reads a CPU-written FCRAM buffer directly, Rust `clean_data_cache(&slice)` or C `d3_3ds_clean_data_cache(ptr, bytes)` writes back L1 and any enabled L2 and waits for completion. The calls leave cache lines valid. They do not implement invalidation after a DMA write.
 
+### PICA submission
+
+The [C header](include/3dos.h) and Rust [`gpu` module](src/gpu.rs) expose the same six operations on core 0. The caller owns the register stream and VRAM layout. Check every result. See the [GPU notes](../../docs/3DS_GPU_NOTES.md) for tested buffer layouts and timings.
+
+1. Call `d3_3ds_gpu_init()` once before drawing. It resets geometry and raster state. Reissue all state after another init.
+2. Use `d3_3ds_gpu_fill` for 32-bit patterns in aligned VRAM. Channels 0 and 1 can clear separate color and depth targets in parallel.
+3. Use `d3_3ds_gpu_wait(mask, timeout_us)` for all prior writers before reading or reusing memory. Combine engine bits with OR. Zero polls once. An unsubmitted engine, timeout or invalid mask returns false.
+4. Call `d3_3ds_gpu_submit` with a native, 8-byte-aligned list ending in FINALIZE. Size in bytes must be a multiple of 16. The SDK cleans the list. Publish referenced FCRAM data separately. Keep inputs unchanged through `D3_GPU_DRAW`.
+5. Call `d3_3ds_gpu_transfer` for disjoint VRAM pages. A native tiled RGB565 eye to linear RGB565 uses `(400u << 16) | 240u` for both dimensions and flags `0x2200`. Wait for `D3_GPU_TRANSFER`.
+6. Pass linear RGB565 pages to `d3_3ds_gpu_present(top, right, bottom)`. Use NULL for right outside stereo. NULL bottom selects the CPU back page. Keep displayed pages intact until another successful swap. A CPU `d3_present()` switches back to FCRAM.
+
 ### Optional UTF-8 text
 
 Use Rust `pixel_font::draw(screen, x, y, scale, color, text)` or C `d3_text_utf8(screen, x, y, scale, color, text)` for [3DOS Mono 12](../../vendor/fusion-pixel/README.md). Half-width cells are 6 × 12 and full-width cells are 12 × 12. The renderer clips, honors newlines, accepts scales 1–32 and draws a box for missing glyphs. Invalid UTF-8 in C returns false before drawing. The library also exposes `pixel_font::glyph(ch)` for game-owned surfaces. A glyph has twelve rows with bit 11 on the left and an advance of 6 or 12.

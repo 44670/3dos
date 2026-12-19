@@ -65,8 +65,13 @@ def call(m, fn, *registers, success=False, owner="menu"):
     u = m.a11
     context = u.context_save()
     m.pico.stop_on_idle = False
-    for i, value in enumerate(registers):
+    for i, value in enumerate(registers[:4]):
         u.reg_write(UC_ARM_REG_R0 + i, value & 0xFFFFFFFF)
+    if len(registers) > 4:
+        stack = b"".join(u32(value & 0xFFFFFFFF) for value in registers[4:])
+        sp = (u.reg_read(UC_ARM_REG_SP) - len(stack)) & ~7
+        u.reg_write(UC_ARM_REG_SP, sp)
+        u.mem_write(sp, stack)
     target = BASE if owner == "menu" else MENU_BASE
     end = target if success else SCRATCH + 0x8000
     u.reg_write(UC_ARM_REG_LR, SCRATCH + 0x8000)

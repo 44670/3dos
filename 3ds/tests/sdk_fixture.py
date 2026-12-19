@@ -153,6 +153,7 @@ class Display:
         self.regs = bytearray(4096)
         self.stalled = stalled
         self.frames = []
+        self.gpu = False
         self.last_width = 0
         self.last_stereo = False
         self.stop_at = 0
@@ -185,14 +186,17 @@ class Display:
         assert size == 4
         struct.pack_into("<I", self.regs, off, value)
         # CPU drawing must never start a PICA memory fill.
-        assert not (off in (0x1C, 0x2C) and value & 1)
+        if not self.gpu:
+            assert not (off in (0x1C, 0x2C) and value & 1)
         if off == 0x578 and value & 0x70000:
             assert value == self.reg(0x478)
             pages = []
             for port in (0x400, 0x500):
-                assert self.reg(port + 0x70) & 0x307 == 0x102
+                addr = self.reg(port + 0x68 + (value & 1) * 4)
+                local = self.gpu and 0x18000000 <= addr < 0x18600000
+                assert self.reg(port + 0x70) & 0x307 == (0x302 if local else 0x102)
                 assert self.reg(port + 0x90) == 480
-                pages.append(self.reg(port + 0x68 + (value & 1) * 4))
+                pages.append(addr)
             # The monitor can restore its own LCD mode after main returns.
             self.last_width = self.reg(0x45C) & 0xFFFF
             self.last_stereo = bool(self.reg(0x470) & 0x20)

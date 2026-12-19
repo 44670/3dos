@@ -63,6 +63,10 @@ At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the up
 - **For row-major games**, rotate once with `video::copy_rgb565` or an opaque full-screen `d3_blit` at (0, 0). Use a separate, 4-byte-aligned source. Same-core reads need no source clean.
 - **Avoid per-pixel blending in uncached VRAM.** An uncached load waits for the [ARM11 store buffer](https://documentation-service.arm.com/static/5e8e1e0388295d1e18d368b2#page=285) to drain. Interleaving a load with every store repeats the wait.
 
+## Draw with PICA
+
+Use the [raw GPU calls](../sdk/README.md#pica-submission) for hardware rendering. The application controls the shaders, PICA registers and VRAM layout. Keep render targets and linear LCD pages in VRAM. Bake reusable geometry in FCRAM, clean it once and share it between the eyes. See the [GPU notes](../../docs/3DS_GPU_NOTES.md) for timings and hardware pitfalls.
+
 ## Scratchpad memory
 
 **The allocator uses FCRAM only.** QTM RAM had the lowest latency and highest read bandwidth. AXI WRAM and DSP RAM are present on both models. All three scratchpad candidates are currently unmapped by the SDK.
