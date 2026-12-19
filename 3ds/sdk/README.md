@@ -254,6 +254,10 @@ The origin is at the upper left. Positive Y points down. Colors are RGB565 with 
 
 Changing modes clears both top pages. A 2DS, New 2DS XL or failed model probe keeps the default mode and returns false for wide or stereo. The application generates the two views and their disparity. The SDK controls the LCD barrier. Query `d3_3ds_top_mode()` and `d3_screen_width(screen)` for the active layout.
 
+Use `d3_3ds_is_800_240_supported()` or Rust `video::is_800_240_supported()` to check the panel without switching modes. The result follows the physical model even at a different CPU clock.
+
+`d3_3ds_get_3d_slider()` and Rust `video::get_3d_slider()` return depth in percent, with zero on both 2DS models. On an MCU error they return -1 and `None`, respectively. Keep the previous depth on a failed read. The SDK reads [MCU register 0x08](https://www.3dbrew.org/wiki/I2C_Registers) on demand. Raw values at or below 32 turn depth off. Values at or above 48 turn it on. Between those limits the previous on/off state persists, initially off. The nominal scale saturates at 232 and uses no [per-unit calibration](https://www.3dbrew.org/wiki/Hardware_calibration#MCU). The caller chooses when to switch modes.
+
 Old 3DS and 3DS XL use LCD PWM. New 3DS and New 3DS XL also use the I2C1 expander. Each entry into stereo starts at the fixed viewing position. While stereo is active, pass a position from 0 through 11 in QTM order to `d3_3ds_set_barrier_position` or Rust `video::set_barrier_position`. Restore the default with `D3_BARRIER_FIXED` or `video::BARRIER_FIXED`. Unsupported hardware, inactive stereo and invalid positions return false. The next complete polarity pair uses the most recent request. There is no head tracking.
 
 Open the [interactive barrier diagram](../docs/new3ds-barrier.html) locally to compare positions 5 and 6 with **Fixed**. The fixed slit covers their five shared transparent segments. Switch between phases A and B to see how the drive bits change while the slit stays in place. **Follow** illustrates automatic tracking in the browser.

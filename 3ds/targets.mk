@@ -173,6 +173,7 @@ $(OUT)/api.3dox: $(OUT)/api.bin $(OUT)/api.elf $(D3_PACK)
 
 $(OUT)/stdio.elf: D3_LDLIBS := -Wl,-u,d3_3ds_set_cpu_mode,-u,d3_exec,-u,d3_list_apps,-u,d3_3ds_set_top_mode,-u,d3_3ds_top_mode,-u,d3_screen_width,-u,d3_framebuffer,-u,d3_3ds_begin_frame,-u,exercise_writes,-u,buffer_save,-u,prepare_exit
 $(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,d3_present $(foreach op,init submit wait fill transfer present,-Wl,-u,d3_3ds_gpu_$(op))
+$(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,d3_3ds_is_800_240_supported,-u,d3_3ds_get_3d_slider
 $(OUT)/stdio.elf: 3ds/tests/stdio.c $(D3_FILES) $(RULES)
 	$(D3_LINK)
 

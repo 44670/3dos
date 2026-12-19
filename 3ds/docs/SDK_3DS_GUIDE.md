@@ -35,6 +35,8 @@ Use the [primary gamepad and touch surface](../../docs/SDK_GENERAL_GUIDE.md#read
 
 For the C-stick and ZL/ZR, call `d3_3ds_enable_new3ds_inputs()` in C or `three_dos::enable_new3ds_inputs()` in Rust once at startup. Old models return false without an I2C probe. Keep every essential action available on Old 3DS. See [controls and sound](../sdk/README.md#controls-and-sound) for the axis and trigger fields.
 
+For [slider-driven stereo](../sdk/README.md#drawing), check `d3_3ds_is_800_240_supported()` first. Sample `d3_3ds_get_3d_slider()` every few frames. Use wide 2D at 0 and a stereo pair at 1–100. Ignore -1. Keep the same physical aspect ratio in both modes.
+
 ### Calibrate the sticks
 
 Open **START → Calibrate sticks** in the browser. On New 3DS, choose the Circle Pad or C-stick. Press **A** and release the stick. Trace the outer edge of the Circle Pad or push the C-stick in all four directions. Once the four markers turn green, press **A** to preview and **A** again to save. **B** cancels. **X** then **A** restores defaults for the selected stick.

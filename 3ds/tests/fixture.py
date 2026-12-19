@@ -480,6 +480,7 @@ class Mcu:
         self.events = 0
         self.event_reads = 0
         self.raw_bytes = 0
+        self.slider = None
         self.writes = []
         self.nacks = 0
         self.data = 0
@@ -519,6 +520,9 @@ class Mcu:
                 self.raw_bytes += 1
                 self.data = self.model if index == 9 else 0
                 assert value == (0xA1 if index == 18 else 0xB0)
+            elif reg == 0x08:
+                assert value == 0xA1 and self.slider is not None
+                self.data = self.slider
             else:
                 assert value == 0xA1 and reg in (0x10, 0x18)
                 if reg == 0x10:

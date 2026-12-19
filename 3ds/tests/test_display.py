@@ -126,6 +126,41 @@ class DisplayTests(unittest.TestCase):
                     self.assertNotEqual(half(u, right + (230 * 240 + 119) * 2), 0xFDA6)
         self.assertEqual(m.mcu.raw_bytes, 19)
 
+    def test_panel_capability_and_depth_without_a_mode_change(self):
+        for model in (0, 1, 2, 3, 4, 5):
+            with self.subTest(model=model):
+                m = start(disk())
+                m.mcu.model = model
+                wide = model not in (3, 5)
+                before = m.display.regs[:]
+                self.assertEqual(invoke(m, "d3_3ds_is_800_240_supported"), wide)
+                for raw, percent in ((14, 0), (47, 0), (48, 8), (132, 50), (240, 100)):
+                    m.mcu.slider = raw if wide else None
+                    self.assertEqual(
+                        invoke(m, "d3_3ds_get_3d_slider"), percent if wide else 0
+                    )
+                self.assertEqual(m.mcu.raw_bytes, 19)
+                self.assertEqual(m.display.regs, before)
+                self.assertFalse(m.expander.outputs)
+                self.assertEqual(word(m.a11, BARRIER), 0)
+
+    def test_slider_read_failure_is_distinct_from_zero_depth(self):
+        m = start(disk())
+        m.mcu.nacks = 1
+        self.assertFalse(invoke(m, "d3_3ds_is_800_240_supported"))
+        self.assertTrue(invoke(m, "d3_3ds_is_800_240_supported"))
+        for raw, percent in (
+            (48, 8),
+            (None, -1),
+            (33, 1),
+            (32, 0),
+            (47, 0),
+            (255, 100),
+        ):
+            m.mcu.slider = raw
+            m.mcu.nacks = int(raw is None)
+            self.assertEqual(invoke(m, "d3_3ds_get_3d_slider"), percent)
+
     def test_2ds_and_unresponsive_mcu_keep_mono(self):
         for model in (3, 5, None):
             m = start(disk())

@@ -96,6 +96,7 @@ pub(crate) struct Video {
     back: usize,
     mode: TopMode,
     panel: Option<panel::Panel>,
+    slider_on: bool,
     borrowed: bool,
     vram_pages: u8,
 }
@@ -106,6 +107,7 @@ impl Video {
             back: 1,
             mode: TopMode::Mono,
             panel: None,
+            slider_on: false,
             borrowed: false,
             vram_pages: 0,
         };
@@ -154,6 +156,20 @@ impl Video {
         self.panel.is_some_and(panel::enable)
     }
 
+    fn panel_kind(&mut self) -> Option<panel::Panel> {
+        if self.panel.is_none() {
+            self.panel = panel::probe();
+        }
+        self.panel
+    }
+
+    fn supports_wide(&mut self) -> bool {
+        matches!(
+            self.panel_kind(),
+            Some(panel::Panel::Old | panel::Panel::New)
+        )
+    }
+
     fn set_mode(&mut self, mode: TopMode) -> bool {
         if self.borrowed || crate::events::exiting() {
             return false;
@@ -161,11 +177,8 @@ impl Video {
         if self.mode == mode {
             return true;
         }
-        if mode != TopMode::Mono && self.panel.is_none() {
-            self.panel = panel::probe();
-            if self.panel.is_none() {
-                return false;
-            }
+        if mode != TopMode::Mono && !self.supports_wide() {
+            return false;
         }
         write32(BLANK[0], 1 << 24);
         let old = self.mode;
@@ -369,6 +382,40 @@ pub fn set_top_mode(mode: TopMode) -> bool {
 
 pub fn top_mode() -> TopMode {
     ffi::video(|v| v.mode)
+}
+
+/// Query the physical panel without switching modes or enabling the barrier.
+#[unsafe(export_name = "d3_3ds_is_800_240_supported")]
+pub extern "C" fn is_800_240_supported() -> bool {
+    ffi::video(Video::supports_wide)
+}
+
+/// Depth in percent with nominal endpoints. A 2DS has a fixed value of zero.
+/// A failed MCU read leaves the decision to the caller.
+pub fn get_3d_slider() -> Option<u8> {
+    ffi::video(|v| {
+        if v.panel_kind()? == panel::Panel::Mono {
+            return Some(0);
+        }
+        let raw = panel::slider()?;
+        // Preserve the last state across the mechanical detent. Keep a
+        // positive depth down to 33 on the return trip.
+        if raw <= 32 {
+            v.slider_on = false;
+        } else if raw >= 48 {
+            v.slider_on = true;
+        }
+        Some(if v.slider_on {
+            (raw - 32).div_ceil(2).min(100)
+        } else {
+            0
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn d3_3ds_get_3d_slider() -> i32 {
+    get_3d_slider().map_or(-1, i32::from)
 }
 
 /// New 3DS stereo starts at this narrower, fixed viewing position.

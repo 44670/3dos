@@ -93,6 +93,12 @@ uint32_t d3_brightness(void);
 /* Physical screens and modes. */
 enum { D3_TOP = 0, D3_BOTTOM = 1, D3_TOP_RIGHT = 2 };
 enum { D3_TOP_2D = 0, D3_TOP_WIDE = 1, D3_TOP_3D = 2 };
+/* Query the panel without switching modes. Both 2DS models return false. */
+bool d3_3ds_is_800_240_supported(void);
+/* Depth in percent (0..100). Zero on 2DS. Returns -1 on MCU read failure.
+ * Raw <=32 turns depth off and >=48 turns it on. The display mode is
+ * unchanged. Sample on core 0 when the application wants to follow it. */
+int32_t d3_3ds_get_3d_slider(void);
 /* The top screen starts in 400-column 2D. A mode change clears both top
  * pages. D3_TOP is the left eye in stereo. 2DS supports only D3_TOP_2D. */
 bool d3_3ds_set_top_mode(uint32_t mode);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Probe only on a request for wide or stereo output.
+//! Probe lazily for wide output, stereo or the physical depth slider.
 use crate::{barrier, hw, i2c::MCU, service};
 #[cfg(feature = "usb-debug")]
 use crate::{debug, debug_abi::*};
@@ -9,6 +9,7 @@ use core::arch::asm;
 pub enum Panel {
     Old,
     New,
+    Mono,
 }
 
 pub fn probe() -> Option<Panel> {
@@ -18,8 +19,14 @@ pub fn probe() -> Option<Panel> {
     match bytes[9] {
         0 | 1 => Some(Panel::Old),
         2 | 4 => Some(Panel::New),
+        3 | 5 => Some(Panel::Mono),
         _ => None,
     }
+}
+
+pub fn slider() -> Option<u8> {
+    // MCU 0x08 is a raw ADC byte. Read it only on request, in the foreground.
+    hw::without_irq(|| MCU.read::<1>(0x08)).map(|v| v[0])
 }
 
 fn start() -> bool {
@@ -43,6 +50,9 @@ fn status() -> i32 {
 }
 
 pub fn enable(panel: Panel) -> bool {
+    if panel == Panel::Mono {
+        return false;
+    }
     // PWM for the top LCD is common to both families.
     hw::write32(0x1020_2004, 0x0a39_0a39);
     hw::write32(0x1020_2000, 0x0001_0001);
