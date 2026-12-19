@@ -332,6 +332,7 @@ fn switch(path: &CStr, params: &mut Parameters) -> i32 {
         (APP, true) => MENU,
         _ => return error_code(WRONG_TARGET),
     };
+    crate::mp::shutdown();
     // newlib writes through the same SD guard. Flush before acquiring it
     // and before a successful handoff invalidates the descriptors.
     // The automatic return has already flushed and closed every stream.

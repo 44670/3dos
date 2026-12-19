@@ -52,7 +52,7 @@ All end addresses are exclusive. The first 1 MiB of the common 128 MiB FCRAM reg
 
 The active SDK uses `[0x27EF9800, 0x28000000)` for two 525 KiB RGB565 pages. Each holds the bottom screen, then the top screen and space for the other eye or wide columns. The LCD reads FCRAM directly. The SDK application stack starts at `0x27EF9800`. The menu borrows the same pages while running. A custom 3DOX can still use the full slot. If its payload or BSS reaches these pages, the menu switches to the boot displays before loading and reinitializes its pages on failure.
 
-[Luma's FIRM checker](https://github.com/LumaTeam/Luma3DS/blob/c7790ee1d79574471f948e1078bb6f2c5c620e9b/arm9/source/firm.c#L40-L113) rejects overlap with its input at `0x20001000`. The packer checks that the complete source file ends below `0x200C0000`. After the FIRM takes control the menu may overwrite the old input. [Luma's launch code](https://github.com/LumaTeam/Luma3DS/blob/c7790ee1d79574471f948e1078bb6f2c5c620e9b/arm9/source/start.s#L146-L148) writes the ARM11 entry word at `0x1FFFFFFC` before handoff. 3DOS itself allocates no AXI WRAM and leaves it unmapped.
+[Luma's FIRM checker](https://github.com/LumaTeam/Luma3DS/blob/c7790ee1d79574471f948e1078bb6f2c5c620e9b/arm9/source/firm.c#L40-L113) rejects overlap with its input at `0x20001000`. The packer checks that the complete source file ends below `0x200C0000`. After the FIRM takes control the menu may overwrite the old input. [Luma's launch code](https://github.com/LumaTeam/Luma3DS/blob/c7790ee1d79574471f948e1078bb6f2c5c620e9b/arm9/source/start.s#L146-L148) writes the ARM11 entry word at `0x1FFFFFFC` before handoff. Applications may map [AXI WRAM](docs/SDK_3DS_GUIDE.md#scratchpad-memory) at `[0x1FF80000, 0x1FFFF000)`. The final page remains reserved for boot.
 
 ## 3DOX file
 
@@ -112,11 +112,24 @@ The entry must be an ARM instruction. The initial CPU is core 0 in SVC mode with
 
 Application images may opt into [small-page mappings](sdk/src/mmu.rs) for guest data. The virtual ranges are `0x00010000..0x10000000` and `0x30000000..0x80000000`. A static coarse table maps 256 pages in one section. The SDK rejects unaligned addresses and occupied entries, cleans table writes and invalidates the MVA before returning. The caller must exclusively own and initialize the chosen FCRAM page. These mappings do not survive a new SDK startup.
 
-Only ARM11 core 0 initializes shared state. Secondary entry paths park in WFI before touching the stack. The SDK leaves core 1 parked and does not release cores 2 or 3 from reset. On retail LGR2, when the extra cores are powered down, the SDK requests SoC mode 5 before enabling the MMU. The transition uses WFI, interrupt 88 and a private timer deadline. Failure restores the previous settings. A recognized PL310 is initialized with invalidated ways. The SDK keeps the common FCRAM map on both generations.
+Only ARM11 core 0 initializes shared state. The SDK wakes core 1 on demand and leaves cores 2 and 3 in reset. On retail LGR2, when the extra cores are powered down, the SDK requests SoC mode 5 before enabling the MMU. The transition uses WFI, interrupt 88 and a private timer deadline. Failure restores the previous settings. A recognized PL310 is initialized with invalidated ways. The SDK keeps the common FCRAM map on both generations.
 
 The private timer counts once per approximate microsecond at 268 MHz and twice at 804 MHz. This free-running counter drives `d3_time_us()` independently of interrupt delivery. A warm return keeps the selected clock. Cacheable FCRAM uses write-back mappings. VRAM is non-cacheable and peripheral registers are Device memory. For CSND and other hardware reads the SDK cleans the affected L1 data, issues a DSB, then cleans and synchronizes any enabled PL310. An entire-cache operation masks IRQs to exclude competing monitor maintenance.
 
 The [ARM11 physical map](https://www.3dbrew.org/wiki/Memory_layout) lists one 6 MiB VRAM range at `[0x18000000, 0x18600000)`. The [FW37 mapping](https://www.3dbrew.org/wiki/Virtual_address_mapping_FW37) uses a virtual address of `0xD8000000` with inner write-back and outer non-cacheable attributes on a single mapping. 3DOS uses an identity mapping. Keep cache attributes consistent across aliases of any physical page, as required by the [ARM11 MPCore manual](https://support.arm.com/documentation/ddi0360/f/memory-management-unit/memory-attributes-and-types).
+
+### Core 1 handoff
+
+At cold boot, core 0 saves the [core 1 release word](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/source/arm11/drivers/pdn.c#L161-L163) at `0x1FFFFFDC` and points it to the [FIRM idle loop](boot/arm11/park.S). The first SGI 1 wakes core 1 from boot ROM. It restores the word and reports readiness. The handshake and the job occupy separate 32-byte lines.
+
+| Address | Words |
+| --- | --- |
+| `0x200C0080` | State (`0x30574649` cold, `0x31574649` online), saved release word |
+| `0x200C00A0` | Entry or zero, result, callback, arg0, arg1 |
+
+For each [job](sdk/README.md#compute-jobs), core 0 publishes the request and sends SGI 1. Core 1 uses private vectors, a 16 KiB stack and shared write-back memory. It cleans L1 and leaves the application mapping before FIRM stores the result, clears the entry and waits in WFI. An idle core holds no application stack or code reference needed to resume.
+
+Before cleanup or image replacement, core 0 allows a running job 17 ms to finish, then sends SGI 2 to cancel it. It waits for FIRM to clear the entry before reusing memory. This covers exit callbacks, power-off, SD handoff, faults and USB reset. A callback that masks IRQs can block cancellation.
 
 ### Periodic services
 

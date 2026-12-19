@@ -51,7 +51,7 @@ Return from `main` to leave a game. The SDK performs cleanup and reloads the bro
 
 ## Frame budget
 
-The SDK runs on ARM11 core 0 by default. On supported New 3DS hardware it requests 804 MHz and enables L2. Use `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` to profile at 268 MHz with L2 off. Verify the [actual clock and cache settings](../sdk/README.md#application-contract) before comparing results. This keeps the New 3DS memory configuration.
+The SDK runs on ARM11 core 0. Use [core 1](../sdk/README.md#compute-jobs) for independent batches. On supported New 3DS hardware the SDK requests 804 MHz and enables L2. Use `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` to profile at 268 MHz with L2 off. Verify the [actual clock and cache settings](../sdk/README.md#application-contract). The extra RAM stays powered on New 3DS. Both profiles map only the first 128 MiB of FCRAM.
 
 The SDK starts each C or Rust image in VFP11 RunFast mode. Small values can flush to zero and NaNs use the default payload. See the [floating-point startup settings](../sdk/README.md#application-contract) before porting numerical code.
 
@@ -77,7 +77,9 @@ Build [Exozone Racing](../examples/race/README.md) with `make race` for a comple
 
 ## Scratchpad memory
 
-**The allocator uses FCRAM only.** QTM RAM had the lowest latency and highest read bandwidth. AXI WRAM and DSP RAM are present on both models. All three scratchpad candidates are currently unmapped by the SDK.
+**The allocator uses FCRAM only.** For a CPU scratchpad on either model, call `d3_3ds_map_axi_wram()` on core 0 before submitting a job. It returns the same 508 KiB write-back region until exit, or null if unavailable or a job still needs a join. Initialize it before reading. The final 4 KiB holds the core 1 boot word. DSP and QTM RAM remain unmapped.
+
+C exposes `D3_3DS_AXI_WRAM_SIZE`. Rust exposes `mmu::map_axi_wram()` and `mmu::AXI_SIZE`. Keep hardware buffers in FCRAM or VRAM.
 
 | [Physical memory](https://3dbrew.org/wiki/Memory_layout) | Old 3DS | New 3DS | Random read | Sequential read |
 | --- | ---: | ---: | ---: | ---: |
@@ -87,6 +89,22 @@ Build [Exozone Racing](../examples/race/README.md) with `make race` for a comple
 | FCRAM | 128 MiB | 256 MiB | 167 ns | 174 MiB/s |
 
 Measured on one New 3DS XL at 804 MHz with a 32 KiB working set, MMU and data caches off. Old 3DS timings are unmeasured. The SDK maps the first 128 MiB of FCRAM on both models.
+
+### When AXI helps
+
+On a New 3DS XL at 268 MHz with L2 off, [scratch.3dox](../tests/README.md#core-1-and-axi-wram) alternated two write-back buffers on core 1. Each median covers 21 jobs, including dispatch and join. The 401,424-byte working buffers and all outputs matched.
+
+| Work per job | FCRAM | AXI WRAM |
+| --- | ---: | ---: |
+| 512 neighborhood queries among 8,192 particles | 3.485 ms | 2.464 ms |
+| 4,096 bilinear samples, scattered | 2.754 ms | 1.852 ms |
+| Same, near adjacent cells | 1.014 ms | 0.947 ms |
+| 4,096 light lookups, scattered | 1.454 ms | 1.011 ms |
+| Same, grouped in 4 × 4 tiles | 0.757 ms | 0.668 ms |
+| 4,096 four-cell light deposits, scattered | 2.872 ms | 1.792 ms |
+| Same, near adjacent cells | 0.867 ms | 0.798 ms |
+
+Improve locality first. A grouped FCRAM lookup beat a scattered AXI lookup. Use AXI for irregular access that remains, such as particle lists and flow maps. Check the [whole frame](../../docs/3DS_GPU_NOTES.md#tidelock) when a second core runs alongside the GPU.
 
 ## SD paths
 

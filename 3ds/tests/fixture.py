@@ -630,6 +630,8 @@ class Console:
         self.sync()
 
     def timer(self, uc, off, size, ctx):
+        if off == 4 and size == 4:
+            return 0  # One emulated ARM11. No secondary boot mailbox.
         assert off == 0x604 and size == 4
         if self.mailbox[56] and not self.stopped_on_error:
             # The terminal error screen now waits for POWER.

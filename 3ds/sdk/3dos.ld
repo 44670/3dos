@@ -32,7 +32,7 @@ SECTIONS {
         . += 16384;
         __d3_vectors_l2 = .;
         . += 1024;
-        *(.bss.d3_private)
+        *(.bss.d3_private .bss.d3_private.*)
         __d3_private_end = .;
         *(.bss .bss.* COMMON)
         . = ALIGN(8);

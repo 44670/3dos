@@ -22,7 +22,7 @@ FAT := 3ds/vendor/fatfs
 FAT_OBJS := $(OUT)/ff.o $(OUT)/menu.o
 SDK_FAT_OBJS := $(OUT)/sdk-ff.o $(OUT)/sdk-menu.o
 ARM11_INPUTS := $(COMMON) $(wildcard 3ds/boot/arm11/*.rs 3ds/boot/arm11/*.S 3ds/boot/arm11/*.ld 3ds/boot/arm11/debug/*) 3ds/sdk/src/audio.rs 3ds/sdk/src/font.rs
-SDK_SHARED := 3ds/boot/mail.rs $(addprefix 3ds/boot/arm11/,image.rs tmio.rs debug_abi.rs hw.rs backlight.rs i2c.rs barrier.rs service.rs power.rs display.rs)
+SDK_SHARED := 3ds/boot/mail.rs $(addprefix 3ds/boot/arm11/,image.rs tmio.rs debug_abi.rs hw.rs backlight.rs i2c.rs barrier.rs service.rs worker.rs power.rs display.rs)
 ARM11_FLAGS := -Ctarget-cpu=mpcore -Clink-arg=-T$(abspath 3ds/boot/arm11/link.ld) -Cpanic=abort
 # File locations from build-std can survive stripping in static libraries.
 SDK_RUSTFLAGS = -Ctarget-cpu=mpcore -Cpanic=abort -Cdebuginfo=0 \
@@ -66,7 +66,7 @@ source: | $(OUT)
 	$(PYTHON) 3ds/tools/kit.py $(OUT) --source
 
 $(SDK_DEBUG_LIB): | $(SDK_LIB)
-$(SDK_LIB) $(SDK_DEBUG_LIB): 3ds/sdk/Cargo.toml $(wildcard 3ds/sdk/src/*.rs) vendor/fusion-pixel/mono12.bin $(CORE_INPUTS) $(SDK_SHARED) $(SDK_FAT_OBJS) $(OUT)/newlib.o $(RULES) | $(OUT)
+$(SDK_LIB) $(SDK_DEBUG_LIB): 3ds/sdk/Cargo.toml $(wildcard 3ds/sdk/src/*.rs 3ds/sdk/src/*.S) vendor/fusion-pixel/mono12.bin $(CORE_INPUTS) $(SDK_SHARED) $(SDK_FAT_OBJS) $(OUT)/newlib.o $(RULES) | $(OUT)
 	mkdir -p $(@D)
 	RUSTFLAGS="$(SDK_RUSTFLAGS)" \
 	$(CARGO) $(CARGO_OPTS) --manifest-path 3ds/sdk/Cargo.toml --target $(ARM11) $(if $(filter $(SDK_DEBUG_LIB),$@),--features usb-debug)
@@ -182,7 +182,8 @@ $(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,d3_3ds_is_800_240_supported,-u,d3_3ds_get_
 $(OUT)/stdio.elf: 3ds/tests/stdio.c $(D3_FILES) $(RULES)
 	$(D3_LINK)
 
-$(OUT)/fbbench.elf: 3ds/tests/fbbench.c $(D3_FILES) $(RULES)
+$(OUT)/scratch.elf: D3_CFLAGS += -O3
+$(OUT)/fbbench.elf $(OUT)/mp.elf $(OUT)/scratch.elf: $(OUT)/%.elf: 3ds/tests/%.c $(D3_FILES) $(RULES)
 	$(D3_LINK)
 
 # Link a Rust game directly with crt0 and the FatFs boundary. No libc.
@@ -198,15 +199,16 @@ $(addsuffix .elf,$(RUST_EXAMPLES)): $(OUT)/%.elf: $(D3_FILES) $(SDK_FAT_OBJS) $(
 	    $(D3_START) -Wl,--start-group $(CARGO_TARGET_DIR)/$(ARM11)/release/examples/lib$*.a \
 	    $(SDK_FAT_OBJS) -lgcc -Wl,--end-group -o $@
 
-$(OUT)/stdio.bin $(OUT)/fbbench.bin $(addsuffix .bin,$(RUST_EXAMPLES)): $(OUT)/%.bin: $(OUT)/%.elf
+C_TESTS := $(OUT)/stdio $(OUT)/fbbench $(OUT)/mp $(OUT)/scratch
+$(addsuffix .bin,$(C_TESTS) $(RUST_EXAMPLES)): $(OUT)/%.bin: $(OUT)/%.elf
 	$(CROSS)objcopy -O binary $< $@
 
-$(OUT)/stdio.3dox $(OUT)/fbbench.3dox $(addsuffix .3dox,$(RUST_EXAMPLES)): $(OUT)/%.3dox: $(OUT)/%.bin $(OUT)/%.elf $(D3_PACK)
+$(addsuffix .3dox,$(C_TESTS) $(RUST_EXAMPLES)): $(OUT)/%.3dox: $(OUT)/%.bin $(OUT)/%.elf $(D3_PACK)
 	$(PYTHON) $(D3_PACK) pack $< $@ --bss-from-elf $(@:.3dox=.elf)
 
 # Set UNICORN_PATH to the directory containing the Python unicorn package if needed.
 UNICORN_PATH ?= $(abspath tmp/test-tools)
-test check: kit $(OUT)/irq_only.3dox $(OUT)/sdk_memory.3dox $(OUT)/api.3dox $(OUT)/stdio.3dox $(OUT)/fbbench.3dox
+test check: kit $(OUT)/irq_only.3dox $(OUT)/sdk_memory.3dox $(OUT)/api.3dox $(addsuffix .3dox,$(C_TESTS))
 	cargo test --locked --offline
 	$(CARGO) test --manifest-path 3ds/sdk/Cargo.toml --lib
 	PYTHONPATH=3ds/tools:$(UNICORN_PATH):$$PYTHONPATH $(PYTHON) -m unittest discover -s 3ds/tests -v

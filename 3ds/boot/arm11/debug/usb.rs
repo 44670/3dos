@@ -291,7 +291,13 @@ impl Session {
                 }
                 return self.reply(&buf, n);
             }
-            (0x40, 0x59) if self.paused && valid_region(&self.config, address, n, true) => {
+            // Pause freezes core 0. A bounded worker may still be finishing
+            // the current batch, so wait for its release before patching.
+            (0x40, 0x59)
+                if self.paused
+                    && !crate::worker::busy()
+                    && valid_region(&self.config, address, n, true) =>
+            {
                 self.pending = Pending::Write(address, n);
                 return command(0x10, 0, 0, n as u32);
             }
@@ -385,6 +391,7 @@ impl Session {
                     self.paused = false;
                 }
                 Pending::Reset if n == 0 => {
+                    crate::worker::stop();
                     crate::service::stop_barrier();
                     force_mono();
                     audio::mute();

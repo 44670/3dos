@@ -84,14 +84,38 @@ Every [3DOX v3 file](../BOOT.md#3dox-file) has a 64 KiB header. Keep the descrip
 
 ## Application contract
 
-- The boot core is ARM11 core 0. Each exported function checks the MPIDR core ID, including release builds. An illegal secondary-core call records the offending core and halts it. This release brings up only core 0.
+- ARM11 core 0 runs the application and all SDK calls. The core check stays enabled in release builds. Applications can submit [compute jobs](#compute-jobs) to core 1.
 - The C ABI is little-endian ARMv6K, ARM state, hard-float VFP. An application starts at `0x20100000`. A menu built with `D3_MENU := 1` starts at `0x20000000`. Both use the same 1,050 KiB display area at the top of common FCRAM. The descending stack starts at `0x27EF9800` for applications and `0x200C0000` for the menu. The linker reserves at least 64 KiB for each stack. Use the link map symbols `__d3_static_end` and `__d3_stack` to plan free space. Padding, free memory and `.noinit` have unspecified contents.
 - C and Rust startup clear pending VFP exceptions and select [VFP11 RunFast](https://documentation-service.arm.com/static/5e8e227c88295d1e18d377ac#page=127) before SDK initialization. `FPSCR = 0x03000000` selects round-to-nearest, default NaNs and flush-to-zero. Account for this when porting software that relies on subnormals or NaN payloads. There is no software VFP exception handler.
-- The runtime sets up identity mappings with 1 MiB sections, write-back FCRAM, non-cacheable VRAM and device mappings for registers. AXI WRAM, DSP RAM and QTM RAM are unmapped. See [scratchpad memory by model](../docs/SDK_3DS_GUIDE.md#scratchpad-memory). A single 4 KiB executable alias at `0xFFFF0000` selects the active program's vectors for standalone execution and the FIRM monitor's vectors for USB debugging.
+- The runtime sets up identity mappings with 1 MiB sections, write-back FCRAM, non-cacheable VRAM and device mappings for registers. [AXI WRAM](../docs/SDK_3DS_GUIDE.md#scratchpad-memory) is opt-in. DSP RAM and QTM RAM stay unmapped. A single 4 KiB executable alias at `0xFFFF0000` selects the active program's vectors for standalone execution and the FIRM monitor's vectors for USB debugging.
 - On a retail New 3DS the SDK requests 804 MHz and enables the PL310 L2 cache before enabling the MMU. It leaves the secondary cores parked or powered down. On older hardware it keeps the original clock. Check `d3_3ds_status()` for `D3_CPU_804MHZ` and `D3_L2_ENABLED` separately, alongside the video, audio and ADC flags. Buttons and video work even if the codec times out.
-- Switch profiles between frames with DMA idle. C `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` or Rust `set_cpu_mode(CpuMode::Old)` requests 268 MHz without L2. Use `D3_CPU_MODE_NEW` or `CpuMode::New` for 804 MHz with L2. Check the return value. Old hardware accepts only Old. The New profile requires a successful New 3DS clock setup at launch. Each application boots with its own defaults.
+- Switch profiles between frames with DMA idle and all jobs joined. C `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` or Rust `set_cpu_mode(CpuMode::Old)` requests 268 MHz without L2. Use `D3_CPU_MODE_NEW` or `CpuMode::New` for 804 MHz with L2. Check the return value. Old hardware accepts only Old. The New profile requires a successful New 3DS clock setup at launch. Each application boots with its own defaults.
 - Rust `time_us()` and C `d3_time_us()` return approximate microseconds in a wrapping u32. Use unsigned differences or `wrapping_sub`. Applications started at 804 MHz keep a half-microsecond counter across profile changes. Sample at least once every 35 minutes to avoid losing a wrap. Normal frame presentation already samples this clock.
 - Returning from main runs exit callbacks, flushes C output streams, closes files, stops sound and writes back the caches. A standalone image waits for POWER. The USB monitor restores the loader screen, displays `APP EXITED` and reports stop code 5. The log, memory and final RGB565 frame remain available until reset or replacement. A red screen indicates a CPU exception and magenta indicates a runtime panic.
+
+### Compute jobs
+
+Both models support one job on core 1. Call from core 0. A null callback, another outstanding job, an unsupported core ID or an older FIRM returns `false` without starting work.
+
+```c
+static void build_table(uintptr_t address, uintptr_t count) {
+    uint32_t *out = (uint32_t *)address;
+    for (uint32_t i = 0; i < count; ++i)
+        out[i] = i * i;
+}
+
+static void prepare(uint32_t *table, size_t count) {
+    bool started = d3_mp_start_excore(1, build_table, (uintptr_t)table, count);
+    // Core 0 can prepare unrelated data here.
+    if (!started || !d3_mp_join_excore(1))
+        build_table((uintptr_t)table, count);
+}
+```
+
+- Keep inputs alive and read-only. Give the job exclusive output until join. The SDK synchronizes CPU access to shared memory. Clean FCRAM before giving the results to hardware.
+- Join once per successful start, even if the job has already finished. A missing job or an exception returns `false`. Rebuild the full output on failure. Rust exposes [`mp::start_excore` and `mp::join_excore`](src/mp.rs) with the same contract.
+- Use at most 16 KiB of stack. Return promptly. Keep interrupts enabled and avoid SDK calls, allocation, I/O and locks. An SDK call from a worker fails the job. Handoff can interrupt a job without cleanup.
+- Exit, power-off, image switches and USB reset stop outstanding work before the image can be reused. USB pause freezes core 0. The monitor rejects memory writes until core 1 finishes.
 
 ### Power and exit callbacks
 

@@ -182,6 +182,9 @@ fn switch(mode: CpuMode, irq_enabled: bool) -> bool {
 /// The default is the fastest supported profile at application startup.
 pub fn set_cpu_mode(mode: CpuMode) -> bool {
     core0();
+    if crate::worker::busy() {
+        return false;
+    }
     if !is_lgr2() {
         return mode == CpuMode::Old;
     }

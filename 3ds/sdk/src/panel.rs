@@ -110,6 +110,7 @@ pub fn stop() {
 #[unsafe(no_mangle)]
 pub extern "C" fn __d3_panel_fault() {
     unsafe { asm!("cpsid aif", options(nostack, preserves_flags)) };
+    crate::mp::shutdown();
     stop();
     hw::force_mono();
 }

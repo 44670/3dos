@@ -50,6 +50,8 @@ Run `cargo run --offline`. The assertion checks the pixel at (8, 4) in memory. N
 
 The application chooses when to run [exit callbacks](../3ds/sdk/README.md#power-and-exit-callbacks) by processing events at a safe point. A console loop can process events with `d3_debug_readline()` without taking another input sample. Returning from `main` also runs exit callbacks.
 
+For a bounded calculation, try `d3_mp_start_excore(core_id, callback, arg0, arg1)`. Give the job immutable input and its own output buffer. Work on the current frame while it prepares the next. Join each accepted job once with `d3_mp_join_excore(core_id)` before using its output. Keep a local fallback for unavailable cores and failed jobs. The callback cannot use SDK services.
+
 ## Read current input
 
 The [C snapshot](../sdk/include/3dos_input.h) and [Rust snapshot](../sdk/src/pad.rs) have the same layout. Each scan returns a timestamp in microseconds, four gamepads and four touch surfaces. `pad[0]` and `touch[0]` are primary. Check `connected` before using a slot and `capabilities` for optional pad features. Unused slots and reserved bytes are zero.

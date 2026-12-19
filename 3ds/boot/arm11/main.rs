@@ -22,14 +22,17 @@ mod sd;
 mod service;
 mod tmio;
 mod usb;
+mod worker;
 
 core::arch::global_asm!(
     include_str!("start.S"),
+    include_str!("park.S"),
     include_str!("debug/vectors.S"),
     options(raw)
 );
 
 unsafe extern "C" {
+    fn park_cpu1();
     fn enter_image(
         top: u32,
         source: u32,
@@ -237,6 +240,15 @@ extern "C" fn boot11_resume(warm: u32) -> ! {
 #[unsafe(no_mangle)]
 extern "C" fn boot11() -> ! {
     hw::start_timer();
+    // Prime only the documented CPU1 release word while the MMU is off.
+    // CPU1 stays in boot ROM until an application sends its first SGI.
+    if hw::read32(hw::MPCORE + 4) & 3 != 0 {
+        let slot = 0x1fff_ffdc;
+        hw::write32(worker::STATE + 4, hw::read32(slot));
+        hw::write32(slot, park_cpu1 as *const () as u32);
+        hw::write32(worker::STATE, worker::COLD);
+        hw::dsb();
+    }
     match run() {
         Err(code) => stop(code),
         Ok(never) => match never {},

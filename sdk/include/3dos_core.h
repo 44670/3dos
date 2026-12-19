@@ -15,6 +15,13 @@ uint32_t d3_time_us(void); /* Wrapping clock. Subtract unsigned timestamps. */
 /* Run callbacks in reverse order on normal exit. Return 0 on success. */
 int d3_atexit(void (*callback)(void));
 
+/* Core 0 dispatches one compute job and joins it before consuming its output.
+ * The callback must return and must not call the SDK. Keep any referenced
+ * data alive and exclusively owned until join. Unsupported IDs return false. */
+typedef void (*d3_mp_callback)(uintptr_t arg0, uintptr_t arg1);
+bool d3_mp_start_excore(uint32_t core_id, d3_mp_callback callback, uintptr_t arg0, uintptr_t arg1);
+bool d3_mp_join_excore(uint32_t core_id);
+
 /* Nonblocking debug console. */
 bool d3_debug_active(void);
 void d3_debug_log(const char *text); /* Appends exact bytes, including newlines. */

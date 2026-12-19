@@ -314,7 +314,11 @@ pub fn stop_aux_timer() {
     write32(GICD + 0x180, 1 << TIMER_IRQ);
     write32(GICD + 0x280, 1 << TIMER_IRQ);
     write32(GICC, 0);
-    write32(GICD, 0);
+    // The distributor is shared. A standalone 3D to 2D switch must
+    // leave a just-issued wakeup deliverable on CPU1.
+    if !crate::worker::busy() {
+        write32(GICD, 0);
+    }
     dsb();
 }
 

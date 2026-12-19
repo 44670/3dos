@@ -106,6 +106,7 @@ fn reset() -> ! {
 
 fn shutdown() {
     unsafe { asm!("cpsid aif", options(nostack)) };
+    crate::worker::stop();
     ACTIVE.store(false, Ordering::Release);
     service::stop_barrier();
     service::disable(service::USB);
@@ -249,6 +250,7 @@ pub fn fault(cause: u32) {
 
 #[unsafe(no_mangle)]
 extern "C" fn __d3_fault(frame: &Frame) -> ! {
+    crate::worker::stop();
     audio::mute();
     write32(0x1020_2204, 0x0100_00cc);
     write32(0x1020_2a04, 0x0100_00cc);

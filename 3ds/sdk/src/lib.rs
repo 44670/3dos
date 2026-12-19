@@ -55,6 +55,8 @@ mod mail;
 #[cfg(target_arch = "arm")]
 pub mod mmu;
 #[cfg(target_arch = "arm")]
+pub mod mp;
+#[cfg(target_arch = "arm")]
 mod panel;
 #[cfg(target_arch = "arm")]
 mod performance;
@@ -70,17 +72,20 @@ mod service;
 mod tmio;
 #[cfg(target_arch = "arm")]
 pub mod video;
+#[cfg(target_arch = "arm")]
+#[path = "../../boot/arm11/worker.rs"]
+mod worker;
 
 #[cfg(target_arch = "arm")]
 pub use events::at_exit;
-#[cfg(target_arch = "arm")]
-pub use performance::{CpuMode, set_cpu_mode};
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_3ds_enable_new3ds_inputs as enable_new3ds_inputs;
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_3ds_load_stick_calibration as load_stick_calibration;
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_process_events_and_scan_input as process_events_and_scan_input;
+#[cfg(target_arch = "arm")]
+pub use performance::{CpuMode, set_cpu_mode};
 
 #[cfg(all(target_arch = "arm", feature = "usb-debug"))]
 pub use ffi::usb_image_size;
@@ -101,6 +106,10 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 
     let core = hw::core_id();
     D3_PANIC[core].store(1, Ordering::Release);
+    if core == 1 && mp::running() {
+        // A worker-side SDK misuse fails this job through its private vectors.
+        unsafe { core::arch::asm!("udf #1", options(noreturn)) };
+    }
     if core == 0 {
         panel::__d3_panel_fault();
         audio::mute();

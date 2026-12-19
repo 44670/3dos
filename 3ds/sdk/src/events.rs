@@ -90,6 +90,7 @@ extern "C" fn __d3_exit() -> ! {
 fn finish(power_off: bool) -> ! {
     unsafe { core::arch::asm!("cpsid aif", options(nostack)) };
     let first = !EXITING.swap(true, Ordering::Relaxed);
+    crate::mp::shutdown();
     panel::stop();
     if power_off {
         #[cfg(feature = "usb-debug")]

@@ -13,6 +13,53 @@ pub const PAGE_SIZE: usize = 4096;
 const MASK: usize = PAGE_SIZE - 1;
 const DATA: u32 = (1 << 10) | (1 << 6) | (1 << 4) | 0xf; // Shared WB, privileged RW, XN.
 
+const AXI: usize = 0x1ff8_0000;
+pub const AXI_SIZE: usize = 508 * 1024;
+
+pub(crate) fn axi_table() -> u32 {
+    unsafe {
+        (&raw const __d3_l1)
+            .cast::<u32>()
+            .add(AXI >> 20)
+            .read_volatile()
+    }
+}
+
+/// Map a CPU scratchpad at its physical address until image exit. Both cores
+/// use the same write-back pages. Leave DSP RAM and the final AXI page alone.
+/// The latter holds the boot ROM's lazy CPU1 release word at 0x1fffffdc.
+/// Returns null while a job is outstanding or the slot is already occupied.
+/// Initialize the bytes before reading them.
+#[unsafe(export_name = "d3_3ds_map_axi_wram")]
+pub extern "C" fn map_axi_wram() -> *mut u8 {
+    #[unsafe(link_section = ".bss.d3_private.axi")]
+    static mut TABLE: PageTable = PageTable::EMPTY;
+    hw::core0();
+    if crate::mp::running() {
+        return core::ptr::null_mut();
+    }
+    hw::without_irq(|| {
+        let table = &raw mut TABLE;
+        let descriptor = table.addr() as u32 | 1;
+        match axi_table() {
+            0 => unsafe {
+                for offset in (0..AXI_SIZE).step_by(PAGE_SIZE) {
+                    let address = AXI + offset;
+                    (*table).0[(address >> 12) & 255] = address as u32 | DATA;
+                }
+                hw::clean(table.addr(), 1024);
+                let slot = (&raw mut __d3_l1).cast::<u32>().add(AXI >> 20);
+                slot.write_volatile(descriptor);
+                hw::clean(slot.addr(), 4);
+                invalidate(AXI);
+            },
+            current if current == descriptor => (),
+            _ => return core::ptr::null_mut(),
+        }
+        AXI as *mut u8
+    })
+}
+
 /// A coarse table covers one 1 MiB virtual range. Keep it in identity-mapped
 /// FCRAM at a fixed address for the entire lifetime of the application.
 #[repr(C, align(1024))]

@@ -365,6 +365,9 @@ class App(Console):
         self.spi = SpiCodec(stalled=spi_stall, dac=dac)
         self.display = Display(self, stalled=video_stall)
         uc = self.a11
+        # Back the optional SDK scratch region only after boot. Keep the
+        # final page inaccessible. test_mp checks the actual MMU descriptors.
+        uc.mem_map(0x1FF80000, 508 * 1024)
         uc.mem_map(0x10103000, 4096)
         uc.mem_map(0x10145000, 0x3000)
         uc.mmio_map(0x10142000, 4096, self.spi_read, None, self.spi_write, None)

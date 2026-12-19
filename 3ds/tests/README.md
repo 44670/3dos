@@ -22,6 +22,20 @@ Run `make test` for the SDK, both boot paths and the browser. The [shutdown test
 
 To check the FIRM monitor with a client that never polls, build `make build/irq_only.3dox`. The [assembly program](irq_only.S) installs its vectors, calls INIT and spins. In a USB debug session use `:pause`, `:regs` and `:reset`. A standalone launch has no exit path.
 
+## Core 1 and AXI WRAM
+
+Boot the current `3dos.firm` and enter USB Debug. Run each test to completion before reloading.
+
+```sh
+make -j2 build/mp.3dox build/scratch.3dox
+python3 3ds/tools/d3ox.py reload build/mp.3dox
+python3 3ds/tools/d3ox.py logs
+python3 3ds/tools/d3ox.py reload build/scratch.3dox
+python3 3ds/tools/d3ox.py logs
+```
+
+[mp.c](mp.c) checks both cache directions, the full scratch range, worker exceptions and a stuck job at exit. [scratch.c](scratch.c) alternates bank order for 21 pairs per workload at 268 MHz with L2 off. It prints medians and 10th to 90th percentiles in microseconds. A completed run ends with `PASS` and the application exit message. [Simulator tests](test_mp.py) run both ARM11 paths serially and inject interrupts to check the page tables, cancellation and reuse. Cache coherence and timing require hardware.
+
 ## Scripted tests
 
 Run with `PYTHONPATH=3ds/tools python3` from the project root. Each input call replaces the complete held state. `keys` uses the physical HID order, active high. Bits 0–11 are A, B, SELECT, START, Right, Left, Up, Down, R, L, X and Y. The SDK maps these to the portable button mask. Touch uses unrotated lower LCD pixels and Circle Pad axes range from -2047 to 2047.
