@@ -17,7 +17,10 @@ jobs:
       NIGHTLY: nightly-2026-05-27
       DEVKITARM_SHA256: 4debd5b33cf4361a557b6bf3be5ff823804868125ce1429912f1a4e773e7ac5d
       UNICORN_VERSION: 2.1.4
-      DEVKITARM: ${{ github.workspace }}/devkitARM
+      NUMPY_VERSION: 2.2.4
+      SCIPY_VERSION: 1.15.3
+      DEVKITPRO: ${{ github.workspace }}/devkitpro
+      DEVKITARM: ${{ github.workspace }}/devkitpro/devkitARM
       RUSTUP_HOME: ${{ github.workspace }}/.rustup
       CARGO_HOME: ${{ github.workspace }}/.cargo
     steps:
@@ -35,25 +38,29 @@ jobs:
           path: wemu-public-git
           persist-credentials: false
 
-      - name: Cache devkitARM, Rust with rust-src and Unicorn
+      - name: Cache the 3DS toolchain, Rust, Unicorn and race asset tools
         id: tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            devkitARM
+            devkitpro
             .rustup
             3dos/tmp/test-tools
-          key: 3ds-tools-ubuntu24-${{ runner.arch }}-${{ env.DEVKITARM_SHA256 }}-${{ env.NIGHTLY }}-${{ env.UNICORN_VERSION }}
+          key: 3ds-tools-ubuntu24-${{ runner.arch }}-${{ env.DEVKITARM_SHA256 }}-${{ env.NIGHTLY }}-${{ env.UNICORN_VERSION }}-${{ env.NUMPY_VERSION }}-${{ env.SCIPY_VERSION }}
 
-      - name: Install the ARM toolchain and simulator
+      - name: Install the ARM toolchain, PICA libraries, shader assembler and Python tools
         if: steps.tools.outputs.cache-hit != 'true'
         run: |
-          # Extract devkitARM from the devkitPro 20260221 image.
+          # Extract the compiler, libctru, citro3d, picasso and 3DS zlib from the same image.
           docker create --name dkp "devkitpro/devkitarm@sha256:$DEVKITARM_SHA256"
-          docker cp dkp:/opt/devkitpro/devkitARM "$DEVKITARM"
+          for item in devkitARM libctru tools/bin/picasso portlibs/3ds/{include/{zlib,zconf}.h,lib/libz.a}; do
+            mkdir -p "$(dirname "$DEVKITPRO/$item")"
+            docker cp "dkp:/opt/devkitpro/$item" "$DEVKITPRO/$item"
+          done
           docker rm dkp
           rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
-          python3 -m pip install --target 3dos/tmp/test-tools "unicorn==$UNICORN_VERSION"
+          python3 -m pip install --target 3dos/tmp/test-tools --only-binary=:all: \
+            "unicorn==$UNICORN_VERSION" "numpy==$NUMPY_VERSION" "scipy==$SCIPY_VERSION"
 
       - name: Cache Cargo index and crate archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -65,8 +72,10 @@ jobs:
           restore-keys: |
             3ds-crates-${{ env.NIGHTLY }}-
 
-      - name: Build and boot the SD package in the ARM simulator
+      - name: Build race.3dox and the SD package, then boot it in the ARM simulator
         id: package
+        env:
+          PYTHONPATH: ${{ github.workspace }}/3dos/tmp/test-tools
         run: |
           make -C 3dos check-release
           echo "wemu=$(git -C wemu-public-git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -110,6 +119,7 @@ jobs:
             --title "3DOS $TAG" --notes-file - >> "$GITHUB_STEP_SUMMARY" <<EOF
           Download **$zip** and extract it to the root of your Nintendo 3DS SD card.
           Keep your existing **boot.firm**. Hold **START** at power-on and select **3dos.firm** in Luma3DS.
+          Open **race.3dox** for Exozone Racing. Hold **A** to accelerate and press **SELECT** to return to the browser.
 
           [Quick start]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md#quick-start)
 

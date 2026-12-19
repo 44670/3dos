@@ -14,6 +14,8 @@ make -j2 3ds
 make sdk
 ```
 
+Run `make race` to build [Exozone Racing](../examples/race/README.md). The game and SD ZIP builds also need devkitPro's `3ds-dev` and `3ds-zlib` packages, NumPy and SciPy. Set `DEVKITPRO` for a custom installation.
+
 To build the installable ZIP, clone [wemu](https://github.com/44670/wemu) into `../wemu-public-git` and run `make release` with Python 3.11 or later. You can also [build and publish on GitHub](../RELEASING.md#build-on-github) or [rebuild a release](../RELEASING.md#rebuild-a-release).
 
 Run `make build/3dos.firm` to build the Luma payload alone. It includes the [USB debugger](USB_DEBUG.md#test-the-usb-route).

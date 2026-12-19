@@ -49,6 +49,10 @@ In stereo, START or X toggles the left/right eye chart. On New 3DS and
 New 3DS XL use the lower slider or Left/Right for barrier positions 0-11.
 Tap Fixed to restore the default. A 2DS shows the scene in 2D.
 
+Open race.3dox for Exozone Racing. Steer with the Circle Pad or D-pad.
+Hold A to accelerate, B to brake and press R to boost. START pauses,
+X restarts and SELECT returns to the browser. Adjust 3D with the slider.
+
 Press POWER briefly to shut down. Keep the SD card inserted while the
 screens show "Shutting down..." and wait for the power light to go out.
 If "SD sync unconfirmed" appears, a save may be incomplete. Press POWER
@@ -271,7 +275,7 @@ def build(root, rev, nightly):
             env.pop(var, None)
         make = ["make", "-s", "-j2", "NIGHTLY=" + nightly]
         subprocess.run(
-            [*make, "build/3dos.firm", "build/menu.3dox", "build/hello.3dox"],
+            [*make, "build/3dos.firm", "build/menu.3dox", "build/hello.3dox", "race"],
             cwd=stage / "3dos",
             env=env,
             check=True,
@@ -286,6 +290,12 @@ def build(root, rev, nightly):
         copying = b"\n\n".join(
             [
                 kit.notices(),
+                (
+                    b"Exozone Racing for Nintendo 3DS (GPL-3.0-only)\n"
+                    b"libctru contributors: https://github.com/devkitPro/libctru\n"
+                    b"citro3d by fincs: https://github.com/devkitPro/citro3d\n"
+                    b"zlib by Jean-loup Gailly and Mark Adler: https://zlib.net/"
+                ),
                 (stage / "3dos/vendor/reactos/README.md").read_bytes(),
                 lgpl,
                 (
@@ -305,6 +315,7 @@ def build(root, rev, nightly):
             "luma/payloads/3dos.firm": (out / "3dos.firm").read_bytes(),
             "3dos/menu.3dox": (out / "menu.3dox").read_bytes(),
             "3dos/hello.3dox": (out / "hello.3dox").read_bytes(),
+            "3dos/race.3dox": (out / "race.3dox").read_bytes(),
             PLAYER: (player / "3ds/build/wemu.3dox").read_bytes(),
             "3dos/fonts/mono12.bin": (font / "mono12.bin").read_bytes(),
             "3dos/fonts/NOTICES.txt": (font / "NOTICES.txt").read_bytes(),

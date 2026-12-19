@@ -11,13 +11,15 @@ from pathlib import Path
 
 import d3ox
 import release
-from fixture import BASE, BOOT, MENU_BASE, fat_card, word
+from fixture import BASE, BOOT, MENU_BASE, fat_card, u32, word
 from power_fixture import Power
-from sdk_fixture import App
+from sdk_fixture import App, pages
+from unicorn import UC_HOOK_MEM_WRITE
 
 FIRM = "luma/payloads/3dos.firm"
 MENU = "3dos/menu.3dox"
 KEYS = "3dos/hello.3dox"
+RACE = "3dos/race.3dox"
 PLAYER = "3dos/subsystems/wemu.3dox"
 GAMES = "3dos/games/windows/README.txt"
 WINMINE = "3dos/games/windows/demos/winmine.exe"
@@ -48,6 +50,7 @@ class ReleaseTests(unittest.TestCase):
                 FIRM,
                 MENU,
                 KEYS,
+                RACE,
                 PLAYER,
                 GAMES,
                 WINMINE,
@@ -63,7 +66,8 @@ class ReleaseTests(unittest.TestCase):
             hashlib.sha256(files[WINMINE]).hexdigest(), release.WINMINE_HASH
         )
         self.assertIn(b"winmine.exe", files[GAMES])
-        for name in (MENU, KEYS, PLAYER):
+        self.assertIn(b"race.3dox", files["3dos/README.txt"])
+        for name in (MENU, KEYS, RACE, PLAYER):
             image = files[name]
             d3ox.check(image)
             self.assertEqual(
@@ -80,6 +84,7 @@ class ReleaseTests(unittest.TestCase):
             start, _, n, _, digest = struct.unpack_from("<4I32s", firm, 64 + i * 48)
             self.assertEqual(hashlib.sha256(firm[start : start + n]).digest(), digest)
         copying = files["3dos/COPYING.txt"]
+        self.assertIn(b"Exozone Racing", copying)
         for name in ("LICENSES/GPL-3.0.txt", "vendor/reactos/README.md"):
             self.assertIn(Path(name).read_bytes(), copying)
         self.assertIn(b"GNU LESSER GENERAL PUBLIC LICENSE", copying)
@@ -98,7 +103,7 @@ class ReleaseTests(unittest.TestCase):
                 files["3dos/fonts/" + name],
             )
 
-    def test_cold_browser_piano_subsystem_and_usb(self):
+    def boot(self):
         # Use the archive's exact files, including ignored distribution materials.
         files = self.files
         tree = {}
@@ -113,7 +118,48 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir="tmp") as tmp:
             firm = Path(tmp).resolve() / "3dos.firm"
             firm.write_bytes(files[FIRM])
-            m = App("menu", image=files[MENU], disk=fat_card(files=tree), firm=firm)
+            return App("menu", image=files[MENU], disk=fat_card(files=tree), firm=firm)
+
+    def test_browser_race_and_return(self):
+        m = self.boot()
+        m.mcu.slider = 180
+        m.display.gpu = True
+        m.a11.mem_map(0x10401000, 4096)
+        m.a11.mem_write(0x10141200, u32(0x1007F))
+
+        # Complete fills, transfers and command lists immediately. The ARM
+        # model verifies launch and scanout ownership, without drawing pixels.
+        engines = {0x1C: 26, 0x2C: 27, 0xC18: 30, 0x1000: 31, 0x18F0: 31}
+
+        def complete(uc, access, addr, size, value, ctx):
+            engine = engines.get(addr - 0x10400000)
+            if engine is not None:
+                mask = 1 << engine
+                pending = m.display.reg(0x34)
+                m.display.regs[0x34:0x38] = u32(
+                    pending | mask if value else pending & ~mask
+                )
+
+        m.a11.hook_add(UC_HOOK_MEM_WRITE, complete, None, 0x1040001C, 0x104018F0)
+        # Move past games, subsystems and hello to race.
+        for key in (0, 128, 0, 128, 0, 128, 1, 0):
+            frame(m, key)
+        self.assertEqual(m.a11.mem_read(BASE, 64), self.files[RACE][0x10000:0x10040])
+        self.assertTrue(m.display.last_stereo)
+        self.assertTrue(
+            all(0x18000000 <= page < 0x18600000 for page in m.display.frames[-1])
+        )
+        frame(m, 4)  # SELECT returns through the SDK.
+        self.assertFalse(m.display.last_stereo)
+        self.assertEqual(m.display.frames[-1], pages(1))
+        self.assertEqual(word(m.a11, 0x200E001C), 2)
+        focus = word(m.a11, 0x200E0024)
+        self.assertEqual(m.a11.mem_read(focus, 16), b"/3dos/race.3dox\0")
+        self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
+
+    def test_cold_browser_piano_subsystem_and_usb(self):
+        files = self.files
+        m = self.boot()
         m.mcu.model = 4
         power = Power(m, image=files[MENU])
         power.writes = deque(maxlen=0)
