@@ -1,24 +1,64 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Arc-length track authoring and samples shared with the runtime chase camera."""
 
-from math import cos, exp, hypot, pi, sin
+from bisect import bisect_right
+from math import cos, exp, hypot, pi, radians, sin, tanh
 from pathlib import Path
 
-LENGTH = 2048
+LENGTH = 3072
+SECTORS = LENGTH // 128
 STEP = 4
-FALLS = (1, 4, 9, 13)
-PADS = (0, -2.35, 2.35, 0, 2.35, 0, -2.35, 2.35)
-RAILS = ((1293, 34, 22), (1518, -48, 21), (1595, -36, 24))
-CORE = (1446, 36, 37)
+FALLS = (1, 4, 8, 16, 21)
+FLOOD_IN, FLOOD_OUT = 1296, 1824
+SKYLIGHTS = (1344, 1440, 1584, 1680)
+PADS = tuple(
+    2.35 * lane
+    for lane in (0, -1, 1, 0, 1, 0, -1, 1, 0, -1, -1, 1, 0, 1, -1, 1, 0, -1, 0, 1, -1, 0, 1, -1)
+)
+assert len(PADS) == SECTORS
+RAILS = ((2317, 34, 22), (2492, -48, 21), (2568, -36, 27))
+CORE = (2410, 38, 38)
 
 
 def gate_radius(sector):
     return 18 if sector % 4 == 0 else 11 + sector % 6
 
 
+# Interpolate the bearing rather than XYZ to preserve speed through bends.
+# Opposite headings half a lap apart close the loop exactly.
+BEARINGS = [
+    (0, -2),
+    (96, 24),
+    (236, 88),
+    (314, 106),
+    (438, 62),
+    (550, 99),
+    (674, 122),
+    (777, 99),
+    (905, 94),
+    (1030, 117),
+    (1140, 165),
+    (1236, 147),
+    (1330, 119),
+    (1448, 137),
+]
+
+
+def bearing(i):
+    turn, k = divmod(i, len(BEARINGS))
+    distance, angle = BEARINGS[k]
+    return distance + turn * (LENGTH // 2), angle + turn * 180
+
+
 def heading(s):
-    a = (s - 8) * 2 * pi / LENGTH
-    return a + 0.51 * sin(2 * a) + 0.23 * (1 - cos(4 * a)) - 0.115 * (1 - cos(6 * a))
+    turn, d = divmod(s, LENGTH // 2)
+    i = bisect_right(BEARINGS, (d, 360)) - 1
+    (a, b), (x, y), (u, v), (c, e) = (bearing(j) for j in range(i - 1, i + 3))
+    k = (d - x) / (u - x)
+    start = (v - b) * (u - x) / (u - a)
+    end = (e - y) * (u - x) / (c - x)
+    bend = (v - y) * (3 - 2 * k) * k * k + (start * (1 - k) - end * k) * k * (1 - k)
+    return radians(y + bend + 180 * turn)
 
 
 def hill(s, center, width):
@@ -31,14 +71,23 @@ def height(s):
         + 0.36 * sin(24 * pi * s / LENGTH)
         + 19 * hill(s, 343, 114)
         + 9 * hill(s, 655, 83)
-        + 46 * hill(s, 928, 162)
-        + 14 * hill(s, 1518, 102)
-        + 27 * hill(s, 1743, 121)
+        + 52 * hill(s, 928, 157)
+        + 12 * hill(s, 1230, 89)
+        + 4 * hill(s, 1474, 44)
+        + 8 * hill(s, 1663, 60)
+        + 33 * hill(s, 1966, 112)
+        + 11 * hill(s, 2231, 104)
+        + 14 * hill(s, 2533, 98)
+        + 29 * hill(s, 2807, 124)
     )
 
 
 def bank(s):
-    return -0.11 * sin(s * 4 * pi / LENGTH) + 0.14 * sin(s * 12 * pi / LENGTH)
+    bend = heading(s + 14) - heading(s - 14)
+    # Ease the banking onto the grid and the flat flood channel.
+    tilt = -0.38 * tanh(4.4 * bend) + 0.045 * sin(s * 16 * pi / LENGTH)
+    ramp = max(0, FLOOD_IN - s, s - FLOOD_OUT) / 69
+    return tilt * (1 - hill(s, 8, 44)) * (0.12 + 0.88 * min(1, ramp) ** 2)
 
 
 ax, az = 0, 0
@@ -46,7 +95,9 @@ knots = []
 for n in range(0, LENGTH, STEP):
     a = heading(n)
     # Preserve the banking with enough clearance for the highest wave.
-    knots.append((ax, max(height(n), 0.52 + 6.35 * abs(bank(n))), az, sin(a), cos(a), bank(n)))
+    slope = bank(n)
+    y = max(height(n), 0.52 + 6.35 * abs(slope))
+    knots.append((ax - 592, y, az + 156, sin(a), cos(a), slope))
     ax += STEP * sin(heading(n + STEP / 2))
     az += STEP * cos(heading(n + STEP / 2))
 assert hypot(ax, az) < 0.01
@@ -67,6 +118,10 @@ def path_header():
     with Path("build/path.h").open("w") as f:
         print("// SPDX-License-Identifier: GPL-3.0-only", file=f)
         print(f"#define COURSE {LENGTH}\n#define STEP {STEP}", file=f)
+        print(f"enum {{ FLOOD_IN={FLOOD_IN}, FLOOD_OUT={FLOOD_OUT} }};", file=f)
+        print(
+            "static const int vents[] = {" + ",".join(str(x + 8) for x in SKYLIGHTS) + "};", file=f
+        )
         print(f"#define FALL_COUNT {len(FALLS)}", file=f)
         print(
             f"enum {{ PORT_CENTER={CORE[0]}, PORT_SIDE={CORE[1]}, PORT_HEIGHT={CORE[2]} }};", file=f
@@ -87,7 +142,10 @@ def path_header():
             + "};",
             file=f,
         )
-        print("static const float pad_lane[8]={" + ",".join(str(x) for x in PADS) + "};", file=f)
+        print(
+            "static const float pad_lane[COURSE / 128]={" + ",".join(str(x) for x in PADS) + "};",
+            file=f,
+        )
         print("static const Track path[COURSE/STEP] = {", file=f)
         for k in knots:
             print("    {" + ", ".join(f"{a:.7f}f" for a in k) + "},", file=f)
@@ -99,6 +157,6 @@ def validate():
     for i, (x, y, z, *_) in enumerate(knots):
         assert max(abs(x), abs(z)) < 900
         assert all(
-            hypot(x - knots[j % 512][0], z - knots[j % 512][2]) > 68
-            for j in range(i + 24, i + 512 - 24, 4)
+            hypot(x - knots[j % len(knots)][0], z - knots[j % len(knots)][2]) > 68
+            for j in range(i + 24, i + len(knots) - 24, 4)
         )

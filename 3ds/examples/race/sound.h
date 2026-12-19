@@ -19,11 +19,12 @@ enum Sound {
     BASS,
     GLASS,
     KEYS,
+    SURF,
     SOUNDS
 };
-enum { HZ = 16384, MUSIC_VOICE = 8, SIXTEENTH = 6 };
-static const unsigned length[SOUNDS] = {HZ, HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4, HZ / 2,
-                                        HZ, HZ / 4, HZ / 4, HZ / 8, HZ / 4, HZ,     HZ / 2};
+enum { HZ = 16384, MUSIC_VOICE = 8, SURF_VOICE = 20, SIXTEENTH = 6 };
+static const unsigned length[SOUNDS] = {HZ,     HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4, HZ / 2, HZ,
+                                        HZ / 4, HZ / 4, HZ / 8, HZ / 4, HZ,     HZ / 2, HZ};
 _Alignas(32) static int16_t pcm[SOUNDS][HZ];
 static float oscillator[1024];
 static bool sound_ready, music = true;
@@ -60,6 +61,8 @@ static void bake_audio(void) {
             sample16(.23f * wave(155 * t + .19f * wave(9 * t)) + .16f * wave(237 * t) +
                      .08f * wave(468 * t + .21f * wave(3 * t)) + .69f * slow);
         pcm[WIND][i] = sample16((1.4f * low + 1.43f * slow) * (.81f + .19f * wave(5 * t)));
+        pcm[SURF][i] = sample16((1.8f * slow + .76f * low + .21f * high) *
+                                (.88f + .14f * wave(7 * t) + .17f * wave(3 * t + low)));
         float decay = sq(1 - t);
         float fade = saturate(t * 310) * decay;
         pcm[BELL][i] =
@@ -95,7 +98,7 @@ static void bake_audio(void) {
 }
 static void play(int channel, enum Sound clip, unsigned rate, int volume, int pan) {
     int l = volume * (256 - pan) >> 8, r = volume * (256 + pan) >> 8;
-    (void)d3_audio_play(channel, pcm[clip], length[clip], rate, l, r, clip <= WIND);
+    (void)d3_audio_play(channel, pcm[clip], length[clip], rate, l, r, clip <= WIND || clip == SURF);
 }
 // A 16th lasts six display ticks. CSND transposes each voice in hardware.
 static unsigned pitch(int key) {
@@ -153,6 +156,7 @@ static void soundtrack(bool hold) {
         d3_audio_stop_all();
         for (int i = IDLE; i <= WIND; i++)
             play(i, i, HZ, 0, 0);
+        play(SURF_VOICE, SURF, HZ, 0, 0);
         active = true;
         boost = bump = 0;
     }
@@ -165,6 +169,9 @@ static void soundtrack(bool hold) {
     d3_audio_volume(IDLE, idle, idle);
     d3_audio_volume(TURBINE, drive, drive);
     d3_audio_volume(WIND, wind + turn, wind - turn);
+    int water = (32 + 98 * p->immersion) * saturate(p->immersion * 8) * speed;
+    int pan = water * p->steer * .48f;
+    d3_audio_volume(SURF_VOICE, water - pan, water + pan);
     if (race.countdown % LIGHT_TICKS == LIGHT_TICKS - 1)
         play(3, LAMP, HZ, 147, 0);
     if (race.countdown)

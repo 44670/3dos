@@ -31,7 +31,7 @@ static void lamps_along_road(float d) {
     if (t - d > 94 || t - d < -3)
         return;
     Track a = sample(t);
-    float x = pad_lane[pad & 7];
+    float x = pad_lane[pad % SECTORS];
     flare(a.x + a.c * x, a.y + a.slope * x + .22f, a.z - a.s * x, 5.3f, 1.63f, 0x0df4ffbd);
 }
 static void engines(void) {
@@ -107,10 +107,46 @@ static void speed_lines(const Craft *v) {
         p[3] = point(q5(dx + s * l), q5(y), q5(dz + c * l), rgba(0x89dffc, shine * 157), 0, 0);
     }
 }
+// Each opening has a slanted curtain of light, a pool of scattered spray
+// and narrow, brighter shafts that separate as they cross the racing line.
+static void skylights(float distance) {
+    for (unsigned i = 0; i < sizeof(vents) / sizeof(*vents); i++) {
+        float d = gap(vents[i], distance);
+        if (d < 2 || d > 128)
+            continue;
+        Track a = sample(vents[i]);
+        float sign = i & 1 ? 1 : -1;
+        float strength = saturate((d - 2) / 15) * saturate((128 - d) / 57);
+        float r = .68f * sign;
+        for (int j = 0; j < 5; j++) {
+            Vertex *q = reserve_quad(&bloom);
+            float x = j ? (j - 2.5f) * 3.1f : 0;
+            float w = j ? 1.27f + .29f * j : 10;
+            for (int k = 0; k < 4; k++) {
+                bool right = k == 1 || k == 2;
+                float u = x + (right ? w : -w);
+                float side = k < 2 ? .72f * u - 8 * sign : u + 2.3f * sign;
+                float along = k < 2 ? -r * u : -r * side;
+                float h = k < 2 ? 22 : -1.2f;
+                float brightness = j ? (k < 2 ? 100 : 0) : (k < 2 ? 182 : 3);
+                q[k] = point(q5(a.x + a.c * side + a.s * along), q5(a.y + h),
+                             q5(a.z + a.c * along - a.s * side),
+                             rgba(j ? 0xd2faff : 0x60dfff, brightness * strength),
+                             right ? 4080 : 2064, 2048);
+            }
+        }
+        if (d < 9)
+            continue;
+        flare(a.x - sign * 7 * a.c, a.y + 17, a.z + sign * 7 * a.s, 15, 12,
+              rgba(0x8effff, 186 * strength));
+        flare(a.x, a.y + .54f, a.z, 8, 3.4f, rgba(0x7befff, 129 * strength));
+    }
+}
 static void update_effects(void) {
     bloom.used = sparks.used = 0;
     lamps_along_road(race.craft[0].distance);
     engines();
+    skylights(race.craft[0].distance);
     rail_sparks();
     speed_lines(&race.craft[0]);
     halos = seal(&bloom);

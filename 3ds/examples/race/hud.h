@@ -58,10 +58,10 @@ static void logo(u16 *pixels) {
             }
 }
 static int route_x(Track p) {
-    return nearest(4 + p.x * .080f);
+    return nearest(36 + p.x * .052f);
 }
 static int route_y(Track p) {
-    return nearest(17 - p.z * .078f);
+    return nearest(21 - p.z * .051f);
 }
 static void route_texture(u16 *pixels) {
     for (int pass = 0; pass < 2; pass++) {
@@ -164,10 +164,10 @@ static void pointer(float x, float y, Track t, float r, u32 tint) {
 }
 static void route(void) {
     static const u32 dots[] = {WHITE, 0xffab15ff, 0xcf66ffff, 0x25ffcaff, 0xff396aff};
-    int x = 8, y = 189;
-    strip(-11, y, 92, 44, 9, 0x011127a8);
+    int x = 16, y = 189;
+    strip(12, y, 80, 44, 0, 0x011127a8);
     sprite(x, y + 1, 72, 42, 0, 0, 86, 72, 42, WHITE);
-    strip(x + 3, y + 14, 3, 9, 0, AMBER);
+    strip(x + route_x(path[0]) - 1, y + route_y(path[0]) - 3, 3, 9, 0, AMBER);
     for (int i = PILOTS - 1; i >= 0; i--) {
         const Craft *craft = &race.craft[i];
         Track p = sample(craft->distance);
@@ -246,26 +246,26 @@ static void update_hud(void) {
         end_card();
     } else {
         route();
-        strip(-10, 7, 65, 26, 6, INK);
-        strip(56, 7, 3, 26, 6, AMBER);
-        digit(9, 10, race.rank, WHITE);
-        label(31, 20, "/ 5", 1, AQUA);
-        strip(326, 7, 82, 26, 6, INK);
+        strip(12, 7, 53, 26, 6, INK);
+        strip(66, 7, 3, 26, 6, AMBER);
+        digit(21, 10, race.rank, WHITE);
+        label(43, 20, "/ 5", 1, AQUA);
+        strip(319, 7, 63, 26, 6, INK);
         char lap[] = "LAP 1/3";
         lap[4] += race.lap;
-        label(344, 10, lap, 1, AQUA);
-        stamp(344, 22, race.ticks, WHITE);
+        label(333, 10, lap, 1, AQUA);
+        stamp(333, 22, race.ticks, WHITE);
         int speed = nearest(v->speed * 3.6f);
-        strip(312, 196, 94, 36, 9, INK);
+        strip(293, 196, 86, 36, 9, INK);
         for (int i = 0; i < 3; i++, speed /= 10)
-            digit(352 - 15 * i, 200, speed, v->boost > .12f ? AQUA : WHITE);
-        label(371, 212, "KM/H", 1, WHITE);
+            digit(335 - 15 * i, 200, speed, v->boost > .12f ? AQUA : WHITE);
+        label(354, 212, "KM/H", 1, WHITE);
         for (int i = 0; i < 16; i++)
-            strip(315 + 5 * i, 223, 4, 5, 1,
+            strip(297 + 5 * i, 223, 4, 5, 1,
                   v->charge * 16 >= i + 1 ? (i < 8 ? 0x2eeefbff : AMBER) : 0x354963ff);
         if (race.drafting || v->charge >= .5f || v->boost > .5f) {
-            strip(330, 182, 81, 13, 4, INK);
-            label(337, 185,
+            strip(310, 182, 71, 13, 4, INK);
+            label(317, 185,
                   race.drafting      ? "SLIPSTREAM"
                   : v->charge >= .5f ? "R BOOST"
                                      : "SURGE",
@@ -286,9 +286,12 @@ static void update_hud(void) {
     }
     hud = seal(&overlay);
 }
-static void draw_hud(void) {
+static void draw_hud(int eye) {
     C3D_Mtx m;
     Mtx_OrthoTilt(&m, 0, 400, 240, 0, -1, 1, true);
+    // Cross the images in whole pixels so small text stays sharp at any depth.
+    if (stereo)
+        Mtx_Translate(&m, (eye ? -1 : 1) * nearest(9 * depth_level), 0, 0, true);
     depth(false, false);
     set_material(&atlas);
     draw_mesh(&m, hud);

@@ -10,6 +10,7 @@ typedef struct {
 } Track;
 #include "path.h"
 
+enum { SECTORS = COURSE / 128, TILES = COURSE / 16 };
 enum { PILOTS = 5, LAPS = 3, LIGHT_TICKS = 60, GRID_TICKS = 3 * LIGHT_TICKS };
 static const float dt = .016720f;
 static const float grid_line = 8.f;
@@ -17,7 +18,7 @@ typedef struct {
     float x, y, z, yaw, pitch, bank, road;
 } Pose;
 typedef struct {
-    float distance, speed, side, velocity, steer, boost, charge, bump;
+    float distance, speed, side, velocity, steer, boost, charge, bump, immersion;
     Pose pose;
 } Craft;
 typedef struct {
@@ -56,10 +57,30 @@ static float gap(float d, float center) {
     return x - COURSE * floorf((x + COURSE * .5f) / COURSE);
 }
 
+static unsigned wrap_index(int value, int count) {
+    int slot = value % count;
+    return slot < 0 ? slot + count : slot;
+}
+// The pale sandbar connects the submerged boost pads. Follow its crest
+// for less drag or spend a boost to skim across the deeper outside line.
+static float channel(float d) {
+    float pad = (d - 23) / 128;
+    int i = (int)pad;
+    float t = pad - i;
+    return mixf(pad_lane[i % SECTORS], pad_lane[(i + 1) % SECTORS], sq(t) * (3 - 2 * t));
+}
+static float immersion(float d, float x) {
+    d -= COURSE * floorf(d / COURSE);
+    if (d <= FLOOD_IN || d >= FLOOD_OUT)
+        return 0;
+    float ramp = saturate((d - FLOOD_IN) / 17) * saturate((FLOOD_OUT - d) / 30);
+    return ramp * (1 - .83f * falloff((x - channel(d)) / 3.15f));
+}
 static Track sample(float d) {
     int i = (int)floorf(d / STEP);
     float t = d / STEP - i;
-    const Track *a = &path[i & (COURSE / STEP - 1)], *b = &path[(i + 1) & (COURSE / STEP - 1)];
+    unsigned index = wrap_index(i, COURSE / STEP);
+    const Track *a = &path[index], *b = &path[(index + 1) % (COURSE / STEP)];
     return (Track){mixf(a->x, b->x, t), mixf(a->y, b->y, t), mixf(a->z, b->z, t),
                    mixf(a->s, b->s, t), mixf(a->c, b->c, t), mixf(a->slope, b->slope, t)};
 }
@@ -75,6 +96,8 @@ static void camera_at(void) {
     for (int i = 0; i < PILOTS; i++) {
         Craft *v = &race.craft[i];
         v->pose = boat(v->distance, v->side, v->steer, 5 * race.clock + i * 2.1f);
+        v->immersion = immersion(v->distance, v->side);
+        v->pose.y += v->immersion * (.14f + .046f * sinf(18 * race.clock + i));
     }
     const Craft *v = &race.craft[0];
     float d = v->distance;
@@ -89,8 +112,8 @@ static void camera_at(void) {
     race.yaw = cam;
     race.dy = .2125f - 1.54f * p.pitch;
     race.roll = .056f * v->steer - .21f * p.bank + .031f * sq(v->bump) * sinf(91 * race.clock);
-    race.zone = (int)floorf((d - 32) / 128) & 15;
-    race.chunk = (int)floorf((d - 12) / 16) & 127;
+    race.zone = wrap_index((int)floorf((d - 32) / 128), SECTORS);
+    race.chunk = wrap_index((int)floorf((d - 12) / 16), TILES);
 }
 static void reset_race(void) {
     race = (Race){.countdown = GRID_TICKS, .rank = PILOTS};
@@ -121,10 +144,12 @@ static float pilot(int i) {
     // Start setting up for a pad ahead of the bend. Each racer favors a
     // different line and gives space to traffic on the approach.
     int next = (int)(v->distance + 97) / 128;
-    float pad = pad_lane[next & 7];
+    float pad = pad_lane[next % SECTORS];
     float own = (i & 1 ? -2.64f : 2.64f) + .62f * sinf(.78f * race.clock + i);
     float pull = falloff((v->distance - next * 128 - 24) / 77);
     float target = mixf(own, pad, (i == 0 ? 1.f : .98f - .075f * i) * pull);
+    if (v->immersion > 0)
+        target = mixf(target, channel(v->distance + 14), 1 - i * .17f);
     for (int j = 0; j < PILOTS; j++) {
         if (j == i)
             continue;
@@ -162,18 +187,22 @@ static void fly(int i, float input, bool accel, bool brake, bool fire) {
         }
         v->velocity = -copysignf(4.4f, v->side);
     }
+    // The two quicker opponents use the same charge and cooldown as the
+    // player. Save their next burst when they have a clear lead.
+    float lead = v->distance - race.craft[0].distance;
+    if (i == 1 || i == 2)
+        fire = lead < 9;
     if (fire && v->charge >= .5f && v->boost < .1f && !brake) {
         v->charge -= .5f;
         v->boost = 1;
     }
     float target = brake ? 18 : (accel ? 83 : 70);
     if (i > 0) {
-        float lead = v->distance - race.craft[0].distance;
         target = 81.5f - i * 1.50f + 4.2f * sinf(race.clock * .68f + i * 1.7f) -
-                 clamp((lead - 8) * .21f, -8, 18);
+                 clamp((lead - 8) * (lead < 0 ? .30f : .21f), i <= 2 ? -17 : -8, 18);
     }
     if (!brake)
-        target += 30 * v->boost;
+        target += 30 * v->boost - 10 * v->immersion * saturate(1 - 3 * v->boost);
     v->speed += clamp((target - v->speed) * 3, -80, 55 + 44 * v->boost) * dt;
     float old = v->distance;
     v->distance += v->speed * dt;
@@ -184,7 +213,7 @@ static void fly(int i, float input, bool accel, bool brake, bool fire) {
     }
     int sec = (int)v->distance / 128;
     if (old < sec * 128 + 23 && v->distance >= sec * 128 + 23 &&
-        fabsf(pad_lane[sec & 7] - v->side) < 1.88f) {
+        fabsf(pad_lane[sec % SECTORS] - v->side) < 1.88f) {
         v->boost = 1;
         v->charge = saturate(v->charge + .23f);
     }

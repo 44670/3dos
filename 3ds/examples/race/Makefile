@@ -20,7 +20,7 @@ build/wake.shbin: wake.v.pica
 	mkdir -p build
 	$(PICASSO) -o $@ $<
 
-build/sky.z build/emission.z build/glass.z &: art/tex.py
+build/sky.z build/emission.z build/glass.z build/spray.z build/crystal.z &: art/tex.py
 	mkdir -p build
 	"$(ART_PYTHON)" -B $<
 
@@ -28,7 +28,7 @@ build/world.z build/path.h build/meshes.h &: $(filter-out art/tex.py,$(wildcard 
 	mkdir -p build
 	$(PYTHON) -B art/scene.py
 
-build/assets.o: assets.S build/world.z build/sky.z build/emission.z build/glass.z build/wake.shbin
+build/assets.o: assets.S build/world.z build/sky.z build/emission.z build/glass.z build/spray.z build/crystal.z build/wake.shbin
 	$(CROSS)gcc $(D3_FLAGS) -c $< -o $@
 
 $(D3_TARGET).elf: build/assets.o build/path.h build/meshes.h

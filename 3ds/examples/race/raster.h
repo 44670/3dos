@@ -199,16 +199,16 @@ static inline void uniform(int start, const C3D_Mtx *m, unsigned rows) {
 }
 // Full depth is 24 pixels of crossed disparity at 6.25 m, zero at
 // 15.625 m and 16 pixels of uncrossed disparity at infinity.
-static inline void projection(float eye, bool road) {
+static inline void projection(float eye, bool road, float scale) {
     C3D_Mtx p = {0};
-    p.r[0] = FVec4_New(.04f * eye, -.10f * eye, 6.25f, road ? 0.f : 1.f / 4096);
+    p.r[0] = FVec4_New(.04f * eye, -.10f * eye, scale, road ? 0.f : 1.f / 4096);
     uniform(parallax, &p, 1);
 }
 static inline void eye_depth(float eye) {
-    projection(eye, false);
+    projection(eye, false, 0);
 }
 static void detail_map(u32 address, float eye) {
-    projection(eye, address != 0);
+    projection(eye, address != 0, 0);
     if (address) {
         block(TEXUNIT1_BORDER_COLOR, 0, (128 << 16) | 128, 6, 0, address >> 3, GPU_L8);
         mask(TEXUNIT_CONFIG, 0xb, 0x1003);
@@ -219,6 +219,18 @@ static void detail_map(u32 address, float eye) {
         mask(TEXUNIT_CONFIG, 0xb, 0x1001);
         block(TEXENV1_SOURCE, GPU_PREVIOUS | (GPU_PREVIOUS << 16), 0, 0, 0xffffffff, 0);
     }
+}
+// One pass combines the displaced projective reflection and tiled caustics.
+// The LA4 alpha channel controls the intensity of the scattered blue light.
+static void ripple_map(const Texture *map, float eye) {
+    projection(eye, false, .078125f);
+    block(TEXUNIT1_BORDER_COLOR, 0, (map->width << 16) | map->height, map->flags, 0,
+          map->address >> 3, map->format);
+    mask(TEXUNIT_CONFIG, 0xb, 0x1003);
+    mask(TEXUNIT_CONFIG, 4, 0x10000);
+    block(TEXENV1_SOURCE,
+          GPU_TEXTURE1 | (GPU_CONSTANT << 4) | (GPU_PREVIOUS << 8) | (GPU_PREVIOUS << 16),
+          GPU_TEVOP_RGB_SRC_ALPHA, GPU_MULTIPLY_ADD, 0xffad893a, 0);
 }
 static inline void flat_uv(void) {
     C3D_Mtx p = {0};

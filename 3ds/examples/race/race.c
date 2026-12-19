@@ -90,11 +90,13 @@ static void frame(u32 before) {
     submit(0, bytes[0]);
     clear_surface(eye_target[0]);
     update_falls();
+    update_spray();
     water_detail();
     update_trails();
     update_effects();
     light_hull();
     update_hud();
+    update_lenses();
     begin(1, eye_target[0], false);
     render(0);
     bytes[1] = finish();
@@ -116,10 +118,24 @@ static void frame(u32 before) {
             bytes[2] = finish();
         }
         wait(DONE_LIST);
-        elapsed.eye[i] = d3_time_us() - now;
         if (i)
             wait(DONE_COPY);
-        transfer(eye_target[i], SCAN(pdc) + PAGE_BYTES * i);
+        Surface s = eye_target[i];
+        if (refraction.count) {
+            // Pad each strip of eight tiled rows to 256 pixels for sampling.
+            // The mirror list is idle and can hold this short second pass.
+            if (!d3_3ds_gpu_texture_copy((void *)s.color, (void *)LENS_TEXTURE,
+                                         s.width * s.height * 2, 0, (16u << 16) | 240))
+                fault("Lens copy failed");
+            begin(0, s, false);
+            draw_lenses(i, s.height);
+            unsigned size = finish();
+            wait(DONE_COPY);
+            submit(0, size);
+            wait(DONE_LIST);
+        }
+        elapsed.eye[i] = d3_time_us() - now;
+        transfer(s, SCAN(pdc) + PAGE_BYTES * i);
     }
     now = d3_time_us();
     wait(DONE_COPY);
@@ -155,6 +171,9 @@ int main(void) {
     bake_atlas();
     bake_caustics();
     bake_burst();
+    bake_lenses();
+    bake_flood();
+    bake_lanterns();
     bake_audio();
     printf("Prebaked in %lu us\n", d3_time_us() - load);
     wait(D3_GPU_FILL0);
@@ -191,9 +210,9 @@ int main(void) {
                 reset_race();
                 auto_drive = false;
                 race_time = (Timing){0};
-                remembered = 0;
+                remembered = oldest = drop_tick = 0;
                 redraw = true;
-                float d = atoi(command) & (COURSE - 1);
+                float d = wrap_index(atoi(command), COURSE);
                 for (int i = 0; i < PILOTS; i++) {
                     race.craft[i].distance += d - grid_line;
                     race.craft[i].speed = 83;

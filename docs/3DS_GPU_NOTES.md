@@ -53,4 +53,8 @@ Pack **unscaled** dimensions into both PPF size registers, with the rotated widt
 - **Use the second sampler.** A 16 KiB L8 panel pattern added to the projected road reflection with signed TEV addition cost 0.074 ms per frame over a 3,834-frame stereo race.
 - **Check triangle order on hardware.** Trimming the start of visible ocean rows changed low RGB565 bits in 11 of 32 stereo views. Keeping the start and trimming the end matched all 32 pairs. A separate full-steer comparison found two edge pixels different in one of 256 views with scenery culling enabled.
 
+In the 3,072 m version, a 32-slot VRAM ring holds the near road while FCRAM holds the lap. In the flooded tunnel, omit the hidden ocean and submerged road and fade broad translucent shafts before the camera crosses them. At 1,694 m with five craft in view, the peak of ten stereo frames fell from 20.73 to 12.29 ms when we reduced near-camera overdraw and delayed the outdoor pass.
+
+A three-lap run from the SD menu at 48% depth averaged 10.10 ms with a 14.89 ms peak over 5,772 racing frames. The refresh interval averaged 16.72 ms and none exceeded 22 ms. Timing starts at green and excludes startup. Old 3DS hardware still needs separate measurements.
+
 Register references include the libn3ds [GX layout](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gx.h), [power controls](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/pdn.h) and [PICA registers](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gpu_regs.h).

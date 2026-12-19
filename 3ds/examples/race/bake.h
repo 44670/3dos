@@ -9,6 +9,11 @@ extern const u8 world_start[], world_end[], sky_start[], sky_end[];
 
 extern const u8 emission_start[], emission_end[];
 extern const u8 glass_start[], glass_end[];
+extern const u8 crystal_start[], crystal_end[];
+extern const u8 spray_start[], spray_end[];
+#define REPEAT_XY (6u | GPU_TEXTURE_WRAP_S(GPU_REPEAT) | GPU_TEXTURE_WRAP_T(GPU_REPEAT))
+static const Texture crystal = {0x184e0000, 256, 256, REPEAT_XY, GPU_RGB565};
+static const Texture foam = {0x180c8000, 256, 128, 6, GPU_RGBA4};
 #define RADIANCE 0x185e4000u
 static const Texture radiance = {RADIANCE, 256, 128, 6, GPU_RGBA4};
 static const Texture facade = {RADIANCE + 256 * 128 * 2, 128, 128, 6, GPU_RGB565};
@@ -37,43 +42,52 @@ static unsigned tile_offset(unsigned x, unsigned y, unsigned width) {
     static const unsigned a[8] = {0, 1, 4, 5, 16, 17, 20, 21};
     return (y & ~7u) * width + (x & ~7u) * 8 + a[x & 7] + 2 * a[y & 7];
 }
-enum { TILES = COURSE / 16, VISIBLE_TILES = 15 };
-// Split the track at 256 m boundaries so no contiguous draw crosses a
-// VRAM hole. Indices are relative to the first visible tile, not the lap.
-typedef struct {
-    unsigned first, limit;
-    Vertex *vertices;
-} Region;
-static const Region road_regions[] = {{0, 64, (Vertex *)0x18088000},
-                                      {64, 112, (Vertex *)0x184e0000},
-                                      {112, 128, (Vertex *)0x185c6000}};
+// The full lap lives in FCRAM. Advance a 32-tile VRAM ring as the camera
+// moves, usually one 7 KiB upload every 9 to 12 frames. Both eyes reuse it.
+enum { VISIBLE_TILES = 15, ROAD_SLOTS = 32 };
+static _Alignas(32) Vertex course[TILES][TILE_VERTICES];
+static Vertex *const road = (Vertex *)0x18088000;
 static u16 *const road_indices = (u16 *)0x183f0000;
-
-_Static_assert(TILE_VERTICES * sizeof(Vertex) * 64 <= 0x78000, "Road exceeds bank A");
-_Static_assert(TILE_VERTICES * sizeof(Vertex) * 48 <= 0x60000, "Road overlaps scanout");
-_Static_assert(TILE_VERTICES * sizeof(Vertex) * 16 <= RADIANCE - 0x185c6000, "Road exceeds bank B");
+_Static_assert(sizeof(course[0]) * ROAD_SLOTS <= 0x40000, "Road exceeds ring");
+_Static_assert(TILES % ROAD_SLOTS == 0, "Road ring must wrap at the finish");
 _Static_assert(TILE_INDICES * 2 * VISIBLE_TILES <= 0x8000, "Index list exceeds slot");
-static Region region_at(unsigned tile) {
-    return road_regions[tile < 64 ? 0 : tile < 112 ? 1 : 2];
+
+static void stage_road(void) {
+    static unsigned tags[ROAD_SLOTS];
+    static int last = -1;
+    if (last == race.chunk)
+        return;
+    last = race.chunk;
+    for (int i = 0; i < VISIBLE_TILES; ++i) {
+        unsigned tile = (race.chunk + i) % TILES, slot = tile % ROAD_SLOTS;
+        if (tags[slot] != tile + 1) {
+            memcpy(road + slot * TILE_VERTICES, course[tile], sizeof(course[0]));
+            tags[slot] = tile + 1;
+        }
+    }
+    drain();
 }
 static void draw_road(const C3D_Mtx *m) {
-    unsigned start = race.chunk;
-    for (unsigned left = VISIBLE_TILES; left;) {
-        Region region = region_at(start);
-        unsigned count = region.limit - start;
-        if (count > left)
-            count = left;
-        const Vertex *first = region.vertices + (start - region.first) * TILE_VERTICES;
-        draw_mesh(m, (Mesh){first, road_indices, count * TILE_INDICES});
-        start = (start + count) % TILES;
-        left -= count;
+    // The flooded channel has its own guard rails and covers the deck.
+    unsigned tile = race.chunk, count = VISIBLE_TILES;
+    if (tile >= FLOOD_IN / 16 && tile < FLOOD_OUT / 16) {
+        unsigned covered = FLOOD_OUT / 16 - tile;
+        if (covered >= count)
+            return;
+        tile += covered;
+        count -= covered;
     }
+    unsigned start = tile % ROAD_SLOTS;
+    unsigned n = start + count > ROAD_SLOTS ? ROAD_SLOTS - start : count;
+    draw_mesh(m, (Mesh){road + start * TILE_VERTICES, road_indices, n * TILE_INDICES});
+    if (n < count)
+        draw_mesh(m, (Mesh){road, road_indices, (count - n) * TILE_INDICES});
 }
 
 // The route limits the camera to a short arc for each 16 m tile. Keep
 // only triangles that can reach either eye at any point on that arc.
 typedef struct {
-    Mesh coast[3], gallery, harbor;
+    Mesh coast[3], rift, gallery, harbor;
 } Vista;
 static Vista scenery[TILES];
 static Mesh sectors[SEA_HEADINGS][4];
@@ -94,7 +108,7 @@ static Mesh visible(Mesh mesh) {
     return (Mesh){mesh.v, out, count};
 }
 static const Vista *vista(void) {
-    return &scenery[((unsigned)race.craft[0].distance / 16) & (TILES - 1)];
+    return &scenery[((unsigned)race.craft[0].distance / 16) % TILES];
 }
 static void bake_scenery(const u16 *water) {
     used_indices = 0;
@@ -103,7 +117,8 @@ static void bake_scenery(const u16 *water) {
         int zone = (i + TILES - 2) / 8;
         Vista *v = scenery + i;
         for (int j = 0; j < 3; j++)
-            v->coast[j] = visible(coast[(zone + j) & 15]);
+            v->coast[j] = visible(coast[(zone + j) % SECTORS]);
+        v->rift = visible(RIFT);
         v->gallery = visible(GALLERY);
         v->harbor = visible(HARBOR);
     }
@@ -122,7 +137,15 @@ typedef struct {
 } Light;
 static Light lighting[COURSE * 2][13];
 static Light light_at(float d, float x) {
-    return lighting[nearest(d * 2) & (COURSE * 2 - 1)][nearest(clamp(x, -6, 6)) + 6];
+    return lighting[wrap_index(nearest(d * 2), COURSE * 2)][nearest(clamp(x, -6, 6)) + 6];
+}
+static float shaft_light(float d, float x) {
+    float sun = 0;
+    for (unsigned i = 0; i < sizeof(vents) / sizeof(*vents); i++) {
+        float width = d - vents[i] + x * (i & 1 ? .78f : -.78f);
+        sun += .7f * falloff(width / 10) + .30f * falloff(width / 24);
+    }
+    return sun;
 }
 static void bake_lighting(void) {
     for (int i = 0; i < COURSE * 2; i++) {
@@ -162,14 +185,25 @@ static void bake_lighting(void) {
                     (Light){sat8(110 + g * 134), sat8(136 - g * 32), sat8(158 - g * 74)};
                 continue;
             }
-            if (d >= 1240 && d < 1664) {
+            if (d > 1170 && d < 1820) {
+                float beam = shaft_light(d, x);
+                float shade = saturate((d - 1170) / 79) * saturate((1820 - d) / 47);
+                float violet = falloff((d - 1520) / 122);
+                float edge = fabsf(x) * .16f;
+                lighting[i][k] =
+                    (Light){sat8(132 - shade * (103 - 59 * violet) + 210 * beam),
+                            sat8(143 - shade * (77 + 18 * violet) + 169 * beam + 32 * edge),
+                            sat8(154 - shade * 25 + 116 * beam + 42 * edge)};
+                continue;
+            }
+            if (d >= 2210 && d < 2660) {
                 // The reactor is to starboard. Place the rail shadows at
                 // the actual transit crossings, angled across the pavement.
                 float shade = 0;
                 for (unsigned r = 0; r < sizeof(rails) / sizeof(*rails); r++)
                     shade += falloff((d - rails[r].d + rails[r].dx * x / 132) / 6);
                 float power = falloff((d - PORT_CENTER) / 123) * (.74f + .043f * x);
-                float lamps = falloff((d - 1590) / 84) * (.65f + .055f * x);
+                float lamps = falloff((d - 2568) / 84) * (.65f + .055f * x);
                 lighting[i][k] = (Light){sat8(107 + 173 * power - 55 * shade),
                                          sat8(113 + 24 * power + 47 * lamps - 48 * shade),
                                          sat8(159 - 92 * power + 96 * lamps - 32 * shade)};
@@ -222,7 +256,6 @@ static void bake_deck(void) {
 }
 static void bake_road(void) {
     bake_deck();
-    static _Alignas(32) Vertex module[TILE_VERTICES];
     for (unsigned k = 0; k < TILES; k++) {
         for (int i = 0; i < TILE_VERTICES; i++) {
             Vertex v = TILE.v[i];
@@ -236,10 +269,8 @@ static void bake_road(void) {
             // Keep edge emitters lit under the arches.
             if (v.g < 195)
                 paint(&v, light_at(d, x));
-            module[i] = v;
+            course[k][i] = v;
         }
-        Region region = region_at(k);
-        memcpy(region.vertices + (k - region.first) * TILE_VERTICES, module, sizeof(module));
     }
     for (int k = 0; k < VISIBLE_TILES; k++)
         for (int i = 0; i < TILE_INDICES; i++)
@@ -328,9 +359,10 @@ static void light_hull(void) {
         Vertex v = HERO.v[i];
         if (v.g < 220 || v.r > 80) {
             int lane = ((lateral + v.x + 16) >> 5) + 6;
-            Light l = lighting[((longitude + v.z + 8) >> 4) & (COURSE * 2 - 1)][lane < 0    ? 0
-                                                                                : lane > 12 ? 12
-                                                                                            : lane];
+            Light l =
+                lighting[wrap_index((longitude + v.z + 8) >> 4, COURSE * 2)][lane < 0    ? 0
+                                                                             : lane > 12 ? 12
+                                                                                         : lane];
             l.g = sat8(l.g + ice_light);
             l.b = sat8(l.b + ice_light);
             paint(&v, l);
@@ -378,6 +410,12 @@ static void bake_level(void) {
     drain();
     expand(waves, 128 * 128 * 2, glass_start, glass_end);
     memcpy((void *)facade.address, waves, 128 * 128 * 2);
+    drain();
+    expand(waves, 256 * 128 * 2, spray_start, spray_end);
+    memcpy((void *)foam.address, waves, 256 * 128 * 2);
+    drain();
+    expand(waves, 256 * 256 * 2, crystal_start, crystal_end);
+    memcpy((void *)crystal.address, waves, 256 * 256 * 2);
     drain();
     expand(data, sizeof(data), world_start, world_end);
     u16 *words = (u16 *)data;

@@ -20,4 +20,12 @@ emission_end:
 .global glass_start,glass_end
 glass_start: .incbin "build/glass.z"
 glass_end:
+.balign 32
+.global spray_start,spray_end
+spray_start: .incbin "build/spray.z"
+spray_end:
+.balign 32
+.global crystal_start,crystal_end
+crystal_start: .incbin "build/crystal.z"
+crystal_end:
 .section .note.GNU-stack,"",%progbits

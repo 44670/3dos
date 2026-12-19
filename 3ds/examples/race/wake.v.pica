@@ -2,6 +2,7 @@
 ; Packed positions, color and UV. The same mesh supplies both eyes.
 .fvec camera[4], projector[3], parallax
 .constf quant(0.03125,0.00392156862745,0.000244140625,1.0)
+.constf limit(6.25,0.0,0.0,0.0)
 .out clip position
 .out rgba color
 .out uv texcoord0.st
@@ -15,7 +16,7 @@
     dp4 r3.w, camera[3], r0
     ; The tilted top screen uses clip Y for horizontal parallax.
     ; Limit nearby spray and the exhaust to the same disparity as the tail.
-    min r4.x, parallax.zzzz, r3.wwww
+    min r4.x, limit.xxxx, r3.wwww
     mul r4.x, parallax.yyyy, r4.xxxx
     mul r4.y, parallax.xxxx, r3.wwww
     add r4.x, r4.xxxx, r4.yyyy
@@ -24,7 +25,9 @@
     mul rgba, quant.yyyy, v1
     ; A deck panel uses the offset attribute for its second texture.
     ; Set parallax.w to zero on the road to keep its mirror undistorted.
-    mul detail, quant.zzzz, v2
+    ; The flood adds a tiled XZ projection to the ripple displacement.
+    mul r5, quant.zzzz, v2
+    mad detail, r0.xzxz, parallax.zzzz, r5
     mul r1, parallax.wwww, v2
     dp4 r2.x, projector[0], r0
     dp4 r2.y, projector[1], r0

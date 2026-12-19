@@ -4,7 +4,7 @@
 from math import cos, sin, tau
 from struct import pack, unpack_from
 
-from path import LENGTH, pose
+from path import LENGTH, SECTORS, pose
 
 
 def spans(groups, data, macros):
@@ -12,7 +12,7 @@ def spans(groups, data, macros):
     # Keeping runs in draw order also preserves depth ties on the PICA.
     streams = {}
     for name, (vertices, indices) in groups.items():
-        if name.startswith("coast") or name in ("gallery", "harbor"):
+        if name.startswith("coast") or name in ("gallery", "harbor", "rift"):
             points = [unpack_from("<hxxh", v) for v in vertices]
             streams[name] = ([(x / 32, z / 32) for x, z in points], indices)
     data += bytes(-len(data) % 32)
@@ -26,7 +26,7 @@ def spans(groups, data, macros):
             data.extend(pack("<HH", start, count))
         needed += (sum(n for _, n in runs) + 15) & ~15
 
-    def at(name):
+    def at(name, horizon=9999):
         if not name:
             append([])
             return
@@ -36,9 +36,10 @@ def spans(groups, data, macros):
         # Allow a half-tile plus camera setback and the full lane width.
         for x, z in points:
             dx, dz = x - ox, z - oz
-            edge = 1.96 * (dx * s + dz * c + 18) + 7
+            forward = dx * s + dz * c
+            edge = 2.06 * (forward + 19) + 8
             side = dx * c - dz * s
-            outside.append(int(side < -edge) | int(side > edge) * 2)
+            outside.append(int(side < -edge) | int(side > edge) * 2 | int(forward > horizon) * 4)
         first = None
         runs = []
         for j in range(0, len(indices), 3):
@@ -57,9 +58,10 @@ def spans(groups, data, macros):
         s, c = pose(distance + 6)[3:5]
         zone = (distance - 32) // 128
         for j in range(3):
-            at(f"coast{(zone + j) % 16}")
+            at(f"coast{(zone + j) % SECTORS}")
+        at("rift" if 824 <= distance <= 1928 else None, 315 if 1240 < distance < 1344 else 218)
         at("gallery" if 56 <= distance <= 552 else None)
-        at("harbor" if 952 <= distance <= 1736 else None)
+        at("harbor" if 1912 <= distance <= 2720 else None)
 
     # Quantize wave visibility by viewing direction and the quadrant of
     # the 64 m lattice. The margin covers a cell plus either camera offset.

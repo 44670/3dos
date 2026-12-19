@@ -5,11 +5,15 @@ from math import cos, pi, sin
 from random import Random
 
 from glacier import frost, mountains
-from path import FALLS, LENGTH, PADS, gate_radius, pose, track
+from path import FALLS, FLOOD_IN, FLOOD_OUT, LENGTH, PADS, SECTORS, gate_radius, pose, track
+from rift import pools
 
 
 def world(group, poly, beam, tint, mix, color, box):
     rng = Random(901)
+
+    def has_gate(sector):
+        return sector not in (2, 3, 6, 7) and not (9 <= sector <= 15 or 17 <= sector <= 20)
 
     # The console projects this one module onto every 16 m of road in RAM.
     def module(s, w, h=0):
@@ -89,23 +93,26 @@ def world(group, poly, beam, tint, mix, color, box):
             )
     group("chevrons")
     for s in range(0, LENGTH, 128):
-        x = PADS[(s // 128) % 8]
+        x = PADS[s // 128]
+        h = 0.45 if FLOOD_IN < s + 23 < FLOOD_OUT else 0.13
         for e in (-1, 1):
             for i in range(3):
                 u = s + 21 + i * 1.84
                 poly(
                     [
-                        track(u, x + e * 1.89, 0.13),
-                        track(u + 1, x, 0.13),
-                        track(u + 1.69, x, 0.13),
-                        track(u + 0.68, x + e * 1.89, 0.13),
+                        track(u, x + e * 1.89, h),
+                        track(u + 1, x, h),
+                        track(u + 1.69, x, h),
+                        track(u + 0.68, x + e * 1.89, h),
                     ],
                     ["18ceee", "b6ffff", "f5feff", "24fff3"],
                 )
     # Each sector has its own two-sided landmarks.
-    for sec in range(16):
+    for sec in range(SECTORS):
         group("coast%d" % sec)
         t = 128 * sec
+
+        pools(t, poly, track)
 
         def here(s, u, h, w=0):
             x, y, z, sa, ca, b = pose(s)
@@ -194,7 +201,7 @@ def world(group, poly, beam, tint, mix, color, box):
                 )
 
         shade = ("ff6629", "ff592a", "fd3e21", "ffc534")[(sec // 4) % 4]
-        if sec not in (2, 3, 6, 7, 10, 11, 12):
+        if has_gate(sec):
             gate(t + 55, gate_radius(sec), "eceee6", shade, "61faff")
         # Outside of fast turns. Keep the open side free for the sea view.
         for bend, side in [
@@ -202,9 +209,14 @@ def world(group, poly, beam, tint, mix, color, box):
             (216, -1),
             (612, -1),
             (1040, -1),
-            (1420, 1),
-            (1650, -1),
-            (1978, -1),
+            (1200, 1),
+            (1460, -1),
+            (1720, -1),
+            (1900, 1),
+            (2040, -1),
+            (2540, -1),
+            (2710, 1),
+            (2930, -1),
         ]:
             if bend // 128 != sec:
                 continue
@@ -270,7 +282,11 @@ def world(group, poly, beam, tint, mix, color, box):
             for i in range(-11, 15):
 
                 def fly(t, q, k=0):
-                    return (t * 7, 13 + 0.045 * t * t + 1.7 * sin(t * 0.5) + k, 85 - t * 4.2 + q)
+                    return (
+                        pose(0)[0] + t * 7,
+                        13 + 0.045 * t * t + 1.7 * sin(t * 0.5) + k,
+                        pose(0)[2] + 85 - t * 4.2 + q,
+                    )
 
                 for a, b, c in [
                     (-2, -0.55, "16324d"),
@@ -286,7 +302,7 @@ def world(group, poly, beam, tint, mix, color, box):
                     box(x, -2, z, 1.6, y + 1, 3, "7599ad", "51718d")
                     beam((x - 4, y - 1, z + 2), (x, y - 7, z), 1.4, 0.85, "7faebe")
                     beam((x + 4, y - 1, z - 2), (x, y - 7, z), 1.4, 0.85, "c1d7d6")
-        if 10 <= sec <= 12:
+        if 9 <= sec <= 15 or 17 <= sec <= 20:
             continue
         for j in (-1, 1):
             for k in range(2):
@@ -333,11 +349,11 @@ def world(group, poly, beam, tint, mix, color, box):
                 lean = min(h * 0.38, abs(u) - r - 8)
                 frost(poly, mix, cx, cz, r, h * 1.33, a, lean, k >= 7)
     # Reflection proxies reject geometry below the water in the local forward cone.
-    for sec in range(16):
+    for sec in range(SECTORS):
         group("proxy%d" % sec)
         t = sec * 128
         r = gate_radius(sec)
-        for k in range(0 if sec in (2, 3, 6, 7, 10, 11, 12) else 14):
+        for k in range(14 if has_gate(sec) else 0):
             a = k * pi / 14
             b = a + pi / 14
 
@@ -354,7 +370,7 @@ def world(group, poly, beam, tint, mix, color, box):
                     ],
                     c,
                 )
-        if 10 <= sec <= 12:
+        if 9 <= sec <= 15 or 17 <= sec <= 20:
             continue
         for j in (-1, 1):
             for k in range(2):

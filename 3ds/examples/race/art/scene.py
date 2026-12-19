@@ -12,7 +12,8 @@ from pathlib import Path
 from course import world
 from harbor import harbor
 from landmarks import gallery, halo
-from path import path_header, validate
+from path import SECTORS, path_header, validate
+from rift import fault, lantern
 from sight import spans
 from sky_ray import generate_ray
 from vehicle import finish_panel, generate
@@ -124,8 +125,8 @@ def save():
     macros.append(f"_Alignas(32) static u8 data[{len(data)}];")
     for n in ("coast", "proxy"):
         macros.append(
-            f"static const Mesh {n}[16] = {{"
-            + ",".join(n.upper() + str(i) for i in range(16))
+            f"static const Mesh {n}[{SECTORS}] = {{"
+            + ",".join(n.upper() + str(i) for i in range(SECTORS))
             + "};"
         )
     Path("build/meshes.h").write_text("\n".join(macros) + "\n")
@@ -147,6 +148,8 @@ if __name__ == "__main__":
     world(group, poly, beam, tint, mix, color, box)
     gallery(group, poly)
     halo(group, poly)
+    fault(group, poly, mix, tint)
+    lantern(group, poly)
     generate_ray(group, poly, mix)
     harbor(group, poly, box, beam)
     group("horizon")

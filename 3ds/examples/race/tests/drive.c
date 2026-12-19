@@ -19,7 +19,7 @@ static bool d3_audio_play(unsigned channel, const int16_t *samples, unsigned cou
     d3_audio_volume(channel, left, right);
     assert(count && !(count & 1) && ((uintptr_t)samples & 3) == 0);
     assert(rate >= 1024 && rate <= 48000);
-    assert(repeat == (channel < 3 && !race.lap));
+    assert(repeat == ((channel < 3 && !race.lap) || channel == 20));
     voices[channel]++;
     return true;
 }
@@ -51,10 +51,32 @@ static void controls(void) {
         assert(p.x == q.x && p.y == q.y && p.z == q.z);
     }
 }
+static float cross_water(float d, float lane, float boost) {
+    reset_race();
+    Craft *player = &race.craft[0];
+    player->distance = d;
+    player->speed = 83;
+    player->side = lane;
+    player->boost = boost;
+    camera_at();
+    fly(0, 0, true, false, false);
+    return player->speed;
+}
+static void water(void) {
+    assert(immersion(FLOOD_IN, 4) == 0 && immersion(FLOOD_OUT, 4) == 0);
+    int middle = (FLOOD_IN + FLOOD_OUT) / 2;
+    float lane = channel(middle);
+    float outside = lane < 0 ? 4 : -4;
+    assert(immersion(middle, outside) == 1);
+    assert(immersion(middle, lane) < .2f);
+    assert(immersion(middle, lane) == immersion(middle + COURSE, lane));
+    assert(cross_water(middle, outside, 0) < cross_water(middle, lane, 0));
+    assert(cross_water(middle, outside, 1) == cross_water(middle, lane, 1));
+}
 static void finish(void) {
     reset_race();
     bake_audio();
-    while (race.lap < LAPS && race.ticks < 6000) {
+    while (race.lap < LAPS && race.ticks < 8500) {
         step_race(pilot(0), true, false, true);
         soundtrack(false);
         assert(race.rank >= 1 && race.rank <= PILOTS);
@@ -73,7 +95,8 @@ static void finish(void) {
 }
 int main(void) {
     controls();
+    water();
     finish();
-    puts("Race controls, three laps and sound cues passed");
+    puts("Race controls, water drag, three laps and sound cues passed");
     return 0;
 }

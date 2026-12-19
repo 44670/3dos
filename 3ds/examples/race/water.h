@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Bake a loop of refracted sunlight into the last MiB of VRAM bank A.
+// Bake a loop of refracted sunlight into half a MiB of VRAM bank A.
 #pragma once
 #include "batch.h"
 
 enum { CAUSTICS = 32, TEXELS = 128 * 128 };
-#define REPEAT_XY (6u | GPU_TEXTURE_WRAP_S(GPU_REPEAT) | GPU_TEXTURE_WRAP_T(GPU_REPEAT))
-static Texture sunlight = {0x18200000, 128, 128, REPEAT_XY, GPU_RGBA4};
+static Texture sunlight = {0x18200000, 128, 128, REPEAT_XY, GPU_LA4};
 static const Texture ice = {0x18080000, 128, 128, REPEAT_XY, GPU_RGBA4};
 static _Alignas(32) u16 wave_tex[TEXELS];
 static int field[128];
@@ -32,6 +31,7 @@ static void bake_mist(void) {
 }
 static void bake_caustics(void) {
     static _Alignas(32) u16 focus[TEXELS];
+    static _Alignas(32) u8 caustic[TEXELS];
     for (int i = 0; i < 128; i++)
         field[i] = nearest(63 * sinf(i * (6.28318531f / 128)));
     bake_mist();
@@ -60,9 +60,9 @@ static void bake_caustics(void) {
             for (unsigned x = 0; x < 128; x++) {
                 int n = focus[y * 128 + x];
                 int a = n < 344 ? 0 : (n > 1304 ? 15 : (n - 344) / 64);
-                wave_tex[tile_offset(x, y, 128)] = 0xaff0 | a;
+                caustic[tile_offset(x, y, 128)] = 0xf0 | a;
             }
-        memcpy((void *)(sunlight.address + f * sizeof(wave_tex)), wave_tex, sizeof(wave_tex));
+        memcpy((void *)(sunlight.address + f * TEXELS), caustic, TEXELS);
     }
     drain();
 }
@@ -113,9 +113,9 @@ static void water_detail(void) {
     float wx = water_offset(race.x), wz = water_offset(race.z);
     for (unsigned i = 0; i < 4; i++) {
         int x = (i == 0 || i == 3) ? -45 : 45, z = i < 2 ? -45 : 45;
-        glints[i] = point(q5(x + wx), 9, q5(z + wz), 0xb7fcff77, nearest((x + wx) * 128),
+        glints[i] = point(q5(x + wx), 9, q5(z + wz), 0x7afcff77, nearest((x + wx) * 128),
                           nearest((z + wz) * 128));
     }
     publish(glints, sizeof(glints));
-    sunlight.address = 0x18200000 + ((race.ticks >> 1) & (CAUSTICS - 1)) * sizeof(wave_tex);
+    sunlight.address = 0x18200000 + ((race.ticks >> 1) & (CAUSTICS - 1)) * TEXELS;
 }

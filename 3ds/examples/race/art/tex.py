@@ -179,7 +179,7 @@ def glazing():
     shade = rng.random((22, 8))
     k = shade[floor, room]
     warm = x < 48
-    highlight = sat((1 - abs(x % 48 - y * 0.19 - 8) / 12)) ** 2
+    highlight = sat(1 - abs(x % 48 - y * 0.19 - 8) / 12) ** 2
     base = mix(color("121c39"), color("305f8b"), sat(0.28 + 0.49 * k - 0.24 * y / 128))
     glow = mix(color("6efbff"), color("ff9d4a"), warm)
     glass = base + sat(1.1 - abs(y - 32) / 55)[..., None] * color("162449")
@@ -202,7 +202,47 @@ def glazing():
     save("glass", glass)
 
 
+def spray():
+    """Mist billboards and a periodic ribbon of breaking foam."""
+    y, x = np.mgrid[:128, :128]
+    u, v = x / 128, y / 128
+    cells = sum(
+        gain * noise(v, u, size, size)
+        for size, gain in [(5, 0.45), (11, 0.32), (24, 0.2), (49, 0.12)]
+    )
+    grains = rng.random(u.shape)
+    edge = sat(1 - np.hypot(u - 0.5, v - 0.5) * 2.02)
+    mist = (0.88 + cells) * edge**0.9
+    crest = 0.44 + cells * 0.31 + 0.073 * noise(v, u, 11, 31)
+    foam = sat(2.36 - abs(v - crest - 0.22) * 5)
+    foam *= sat((0.22 + v - crest) * 2.2 + grains * 0.6)
+    foam += (grains > 0.9) * 0.91 * sat(1 - abs(v - crest) * 2.9)
+    sheet = np.full((128, 256, 4), 255.0)
+    sheet[:, :128, 3] = 255 * mist
+    sheet[:, 128:, 3] = 255 * foam * sat(v * 9) * sat((1 - v) * 7)
+    save("spray", sheet)
+
+
+def crystal():
+    """Distorted strata, air bubbles and branching veins inside the ice."""
+    y, x = np.mgrid[:256, :256]
+    u, v = x / 256, y / 256
+    large = noise(v, u, 5, 5)
+    u = u + 0.041 * large + 0.011 * noise(v, u, 12, 12)
+    v = v + 0.038 * noise(v, u, 5, 5) + 0.007 * noise(v, u, 16, 13)
+    vein = abs(noise(v, u, 4, 9))
+    striae = noise(v, u, 44, 9) + 0.4 * noise(v, u, 97, 14)
+    fault = np.exp(-21 * vein) + 0.38 * np.exp(-4.6 * vein)
+    haze = 0.51 + large * 0.26 + striae * 0.13 + noise(v, u, 13, 24) * 0.125
+    deep = mix(color("303469"), color("edffff"), sat(haze))
+    deep += color("62928b") * fault[..., None]
+    deep += color("94ddff") * (rng.random(u.shape) > 0.992)[..., None]
+    save("crystal", deep)
+
+
 if __name__ == "__main__":
     space()
     emission()
     glazing()
+    spray()
+    crystal()
