@@ -3,12 +3,5 @@
 version = 4
 
 [[package]]
-name = "three-dos"
-version = "0.1.0"
-dependencies = [
- "three-dos-core",
-]
-
-[[package]]
 name = "three-dos-core"
 version = "0.1.0"

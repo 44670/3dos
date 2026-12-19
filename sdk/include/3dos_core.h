@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: MIT OR GPL-3.0-only */
+/* Shared C declarations. Link a platform backend for the implementation. */
+#ifndef THREE_DOS_CORE_H
+#define THREE_DOS_CORE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "3dos_input.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+uint32_t d3_time_us(void); /* Wrapping clock. Subtract unsigned timestamps. */
+/* Run callbacks in reverse order on normal exit. Return 0 on success. */
+int d3_atexit(void (*callback)(void));
+
+/* Nonblocking debug console. */
+bool d3_debug_active(void);
+void d3_debug_log(const char *text); /* Appends exact bytes, including newlines. */
+enum { D3_DEBUG_LINE_SIZE = 65 }; /* 64 UTF-8 bytes plus the C terminator. */
+/* Processes foreground events without sampling input, even outside debug mode.
+ * Nonblocking. Returns bytes copied, 0 if idle, or -1 for an invalid or
+ * undersized buffer. A short buffer leaves the line in the queue. */
+int32_t d3_debug_readline(char *out, uint32_t capacity);
+
+/* Top-left coordinates, RGB565 and automatic clipping. */
+uint32_t d3_screen_width(uint32_t screen); /* 0 if unavailable. */
+typedef uint16_t d3_color;
+#define D3_RGB(r, g, b) ((d3_color)((((uint32_t)(r) & 0xf8u) << 8) | \
+                                   (((uint32_t)(g) & 0xfcu) << 3) | \
+                                   (((uint32_t)(b) & 0xf8u) >> 3)))
+#define D3_OPAQUE (-1)
+
+void d3_clear(uint32_t screen, d3_color color);
+void d3_pixel(uint32_t screen, int32_t x, int32_t y, d3_color color);
+void d3_line(uint32_t screen, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+             d3_color color);
+void d3_fill_rect(uint32_t screen, int32_t x, int32_t y, int32_t width,
+                  int32_t height, d3_color color);
+void d3_rect(uint32_t screen, int32_t x, int32_t y, int32_t width,
+             int32_t height, d3_color color);
+void d3_fill_circle(uint32_t screen, int32_t x, int32_t y, int32_t radius,
+                    d3_color color);
+/* Row-major source, width * height pixels, disjoint from the target
+ * back buffer. Use D3_OPAQUE or a color key. */
+bool d3_blit(uint32_t screen, int32_t x, int32_t y, int32_t width, int32_t height,
+             const d3_color *pixels, int32_t key);
+/* Printable ASCII, 6 x 8 cell, transparent background, scale 1..32. */
+void d3_text(uint32_t screen, int32_t x, int32_t y, uint32_t scale, d3_color color,
+             const char *text);
+/* Optional UTF-8 font, 6 or 12 x 12 cells, scale 1..32, transparent background.
+ * Returns false for an unavailable screen, invalid scale, NULL or invalid UTF-8. */
+bool d3_text_utf8(uint32_t screen, int32_t x, int32_t y, uint32_t scale,
+                  d3_color color, const char *text);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

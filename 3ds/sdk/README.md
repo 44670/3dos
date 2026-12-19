@@ -1,0 +1,357 @@
+# 3DOS Rust and C SDK
+
+The SDK links the ARM11 startup code and a Rust `no_std` runtime into one fixed-address 3DOX v3 application. A C program supplies `int main(int argc, char **argv)` or `int main(void)`. The loader verifies the payload and clears the declared BSS. The program owns the console until it halts, launches another image or returns to the USB loader.
+
+The [Rust file reader](examples/read.rs) and [RGB565 display test](examples/display.rs) run without a heap or libc. The [C header](include/3dos.h) defines the C interface. [Hello 3DOS](../examples/keys/main.c) is a complete C application with a touch piano, stereo software renderer and input monitor. See the [source notices](NOTICE.md) before distributing a linked binary.
+
+The [shared SDK](../../sdk/README.md) provides drawing and input helpers. The 3DS backend supplies startup, hardware drivers and the C entry points. Linked 3DS applications use GPLv3. See the [license terms](../../LICENSE) and individual file headers.
+
+The prebuilt SDK directory includes the [general SDK guide](../../docs/SDK_GENERAL_GUIDE.md), the [Nintendo 3DS guide](../docs/SDK_3DS_GUIDE.md), `COPYING.txt` and `3dos-source.zip`. When distributing a linked 3DS application, include its corresponding source and build instructions as well.
+
+## Rust examples
+
+Build from the project root using Rust nightly with `rust-src` and devkitARM. Both examples are ARMv6 hard-float static libraries with a `#[unsafe(no_mangle)] pub extern "C" fn main() -> i32` entry. The [build rules](../targets.mk) link the Rust SDK, startup object, FatFs and compiler helpers into the final ELF. Use these examples as templates for a `no_std` game.
+
+```sh
+make build/read.3dox build/display.3dox
+python3 3ds/tools/d3ox.py reload build/read.3dox
+python3 3ds/tools/d3ox.py logs
+python3 3ds/tools/d3ox.py console build/display.3dox
+```
+
+The first example checks the first four bytes and length of the console's `/boot.firm`. The display test accepts `mono`, `wide`, `stereo` and `quit`. Capture the left and right images using `:screen top build/left.png` and `:screen right build/right.png` in stereo. Use `:quit` to leave the host console. The matching FIRM monitor reports wide and stereo pages.
+
+## Build the C example
+
+Build the SDK locally with `make sdk` at the project root. This requires Rust nightly with `rust-src`, GNU Make, Python 3 and devkitARM. The default devkitARM location is `/opt/devkitpro/devkitARM`. Override `DEVKITARM` for other installations.
+
+```sh
+make -C 3ds/examples/keys
+python3 3ds/tools/d3ox.py info 3ds/examples/keys/build/hello.3dox
+```
+
+Running `make 3ds` in the project root also builds `build/hello.3dox` and the Luma payload.
+
+## Start a new C application
+
+Create a directory next to `3ds/examples/keys` and use this Makefile. A project outside this tree can point `D3_SDK` to an absolute path. Set `D3_DEBUG := 0` to omit the USB debug client. The monitor and its IRQ handler live in the FIRM section.
+
+```make
+D3_SDK := ../../../build/sdk
+D3_APP := dots
+D3_SOURCES := main.c
+D3_DEBUG := 1
+include $(D3_SDK)/3dos.mk
+```
+
+Save this as `main.c`. Tap the lower screen to move the dot. Hold A to play a quiet square wave.
+
+```c
+#include <3dos.h>
+
+int main(void) {
+    int x = 160, y = 120;
+    uint64_t previous = 0;
+    d3_debug_log("Dots started\n");
+    for (;;) {
+        d3_input in = d3_process_events_and_scan_input();
+        if (in.touch[0].down) {
+            x = in.touch[0].fingers[0].x;
+            y = in.touch[0].fingers[0].y;
+        }
+        uint64_t current = in.pad[0].buttons;
+        if (current & ~previous & D3_BUTTON_A) d3_audio_tone(8, 440, 28, 28);
+        if (previous & ~current & D3_BUTTON_A) d3_audio_stop(8);
+        previous = current;
+
+        d3_3ds_begin_frame(D3_RGB(18, 24, 40), D3_RGB(30, 43, 54));
+        d3_text(D3_TOP, 24, 24, 2, D3_RGB(255, 255, 240), "Touch the lower screen");
+        d3_fill_circle(D3_BOTTOM, x, y, 9, D3_RGB(86, 245, 185));
+        d3_present();
+    }
+}
+```
+
+Run `make` to create the ELF, link map, flat binary and `build/dots.3dox`. The rules collect the ELF's final `.bss` and package it automatically. Install the SD launcher and copy the result to `/3dos/dots.3dox`. The browser starts in `/3dos`. Press X to refresh. A program at `/3dos/menu.3dox` boots directly from the normal payload. For USB debugging, choose START → USB Debug in the browser or launch a locally built `3dos-usb.firm`. Upload an image from the computer. An installed menu is optional and is never started automatically by the USB payload.
+
+## Application icons
+
+To embed an icon, place `dots.icon` next to the first source file of the `dots` application. The SDK Makefile looks for `$(D3_APP).icon` there. Set `D3_ICON` to use another path. The standalone packer checks for a file with the same stem next to its output, or accepts `--icon path.icon`.
+
+Use an ASCII bitmap with 24 rows of 24 space-separated words. Each word is a four-digit hexadecimal ARGB1555 value. `....` is transparent black. `FC00`, `83E0` and `801F` are opaque red, green and blue. See [Pocket Keys](../examples/keys/hello.icon). Only the packed image goes on the console. The browser displays 24 × 24 pixels in the list and a 72 × 72 preview.
+
+Every [3DOX v3 file](../BOOT.md#3dox-file) has a 64 KiB header. Keep the descriptor, the optional icon and the reserved padding out of executable addresses and payload length calculations. Use `d3_read_icon(path, &icon)` to read the ARGB1555 pixels without loading code. It returns 1 on success, 0 for an image without an icon or a negative launch error. Check the return value before using `icon.pixels[y][x]`.
+
+## Application contract
+
+- The boot core is ARM11 core 0. Each exported function checks the MPIDR core ID, including release builds. An illegal secondary-core call records the offending core and halts it. This release brings up only core 0.
+- The C ABI is little-endian ARMv6K, ARM state, hard-float VFP. An application starts at `0x20100000`. A menu built with `D3_MENU := 1` starts at `0x20000000`. Both use the same 1,050 KiB display area at the top of common FCRAM. The descending stack starts at `0x27EF9800` for applications and `0x200C0000` for the menu. The linker reserves at least 64 KiB for each stack. Use the link map symbols `__d3_static_end` and `__d3_stack` to plan free space. Padding, free memory and `.noinit` have unspecified contents.
+- The runtime sets up identity mappings with 1 MiB sections, write-back FCRAM, non-cacheable VRAM and device mappings for registers. AXI WRAM, DSP RAM and QTM RAM are unmapped. See [scratchpad memory by model](../docs/SDK_3DS_GUIDE.md#scratchpad-memory). A single 4 KiB executable alias at `0xFFFF0000` selects the active program's vectors for standalone execution and the FIRM monitor's vectors for USB debugging.
+- On a retail New 3DS the SDK requests 804 MHz and enables the PL310 L2 cache before enabling the MMU. It leaves the secondary cores parked or powered down. On older hardware it keeps the original clock. Check `d3_3ds_status()` for `D3_CPU_804MHZ` and `D3_L2_ENABLED` separately, alongside the video, audio and ADC flags. Buttons and video work even if the codec times out.
+- Rust `time_us()` and C `d3_time_us()` return approximate microseconds in a wrapping u32. Use unsigned differences or `wrapping_sub`. At 804 MHz the SDK extends a half-microsecond counter in software. Sample at least once every 35 minutes to avoid losing a wrap. Normal frame presentation already samples this clock.
+- Returning from main runs exit callbacks, flushes C output streams, closes files, stops sound and writes back the caches. A standalone image waits for POWER. The USB monitor restores the loader screen, displays `APP EXITED` and reports stop code 5. The log, memory and final RGB565 frame remain available until reset or replacement. A red screen indicates a CPU exception and magenta indicates a runtime panic.
+
+### Power and exit callbacks
+
+Call `d3_process_events_and_scan_input()` in C or `three_dos::process_events_and_scan_input()` in Rust at the start of each game tick. The SDK processes foreground events on core 0 before sampling input. A short POWER press starts [shutdown](../BOOT.md#power-button) here and the call never returns. The runtime also checks POWER when `main` returns.
+
+Console loops can use `d3_debug_readline()` or `three_dos::debug_readline()` alone. They process the same events without advancing input, even when USB is inactive. Presentation and clock reads never dispatch callbacks. During long tasks, process events between units of work, after synchronous SD operations finish.
+
+Register an `extern "C" fn()` with Rust `three_dos::at_exit` (true on success), or a `void (*)(void)` with C `d3_atexit` or `atexit` (zero on success). The 32 slots run in reverse registration order on normal return and cooperative shutdown. Keep callbacks short. They can write files before the runtime flushes stdio and detaches SD. They cannot register more callbacks or launch another image.
+
+An SD image switch, USB reset or reload, fault or forced power-off bypasses these callbacks. Save explicitly before switching images.
+
+### Subsystem associations
+
+Install `/3dos/subsystems/<name>.3dox` with a sibling `<name>.toml`. See the [example](../docs/SUBSYSTEMS.md#add-a-subsystem). The menu reads manifests on the first SD scan and on X refresh. The built-in wemu binding reserves `wemu`, prefers `games/windows` and handles `exe`. A `wemu.toml` file has no effect.
+
+The menu accepts up to 31 third-party bindings. Its TOML subset supports two required, case-sensitive keys in either order, spaces, tabs, comments, single- or double-quoted strings and a multiline array with an optional trailing comma. Configurations are limited to 2 KiB. Use printable ASCII without escape sequences.
+
+- `path` is a nonempty folder relative to `/3dos`. Omit leading and trailing slashes. Use the SDK's normal path limits.
+- `extensions` lists 1–16 suffixes without a dot. Each contains 1–15 ASCII letters, digits, underscores or hyphens. `3dox` and `toml` are reserved.
+- A malformed file or a missing, hidden or system binary is skipped. The browser reports skipped configurations and logs the filenames in a debug session.
+
+Extension and folder matching ignore ASCII case. The longest matching folder prefix ending at a directory boundary ranks first. Ties use the subsystem name. Users choose whenever several subsystem names match, even in a preferred folder. The browser uses the preferred subsystem's icon. A visible same-named 3DOX next to the selected file overrides that subsystem for the current directory only. Trust the local binary before opening a game.
+
+The child receives its image path in `argv[0]` and the selected file's full path in `argv[1]`, including spaces. To restore the selection, save the latter in `const char *focus = argv[1]` and call `d3_return_to_menu(1, &focus)`. A direct launch of the subsystem may provide no data path.
+
+### Guest memory
+
+Rust emulators may use [mmu::PageTable](src/mmu.rs) on core 0. Each static, 1 KiB-aligned table owns one virtual MiB. Unsafe `map` and `unmap` install and remove 4 KiB execute-never data pages. The application owns the backing FCRAM, initialization, lifetime and reuse. Keep backing pages out of the native heap, stack, linked image and LCD ranges. Access a loaned page only through its guest address. The SDK publishes the table and invalidates the affected TLB entry. No second-level tables for guest memory are allocated by default.
+
+## Console SD files
+
+Rust and C share 16 independent streams on the console SD. A file can have multiple readers or one writer. Opening a file for update, removing it or renaming it while another handle is active can return `Busy`. The loader uses a separate slot. The first open mounts FatFs and the last close normally detaches it and gates the clock. Rust `fs::with_mount(|| { ... })` keeps the card mounted across a batch of operations, including several opens and closes.
+
+Paths start at the root with an optional leading slash. Use printable ASCII, forward slashes, at most 255 bytes per path and 1–32 bytes per component. Empty components, `.`, `..`, trailing spaces or periods and reserved FAT characters are rejected. Files are limited to 4 GiB minus one byte. Use FAT32 on a 3DS. The SDK has no current directory, exFAT, real-time file timestamps or automatic hot-swap.
+
+All I/O blocks core 0. The controller transfers up to 32 sectors (16 KiB) per command. Each SDK write synchronizes file data and metadata with FatFs and waits for the card to report ready. Batch small writes and check the result before telling a player that a save completed. Retain a backup when replacing an important save.
+
+```rust
+use three_dos::{debug_log, fs::{Error, File, SeekFrom}};
+
+fn load_header() -> Result<[u8; 16], Error> {
+    let mut file = File::open("/3dos/assets.bin")?;
+    let mut data = [0; 16];
+    file.seek(SeekFrom::Start(32))?;
+    file.read_exact(&mut data)?;
+    debug_log(format_args!("Read to offset {}\n", file.position()?));
+    file.close()?;
+    Ok(data)
+}
+```
+
+`read` returns a byte count. Zero on a nonempty destination means EOF. `read_exact` reports `Error::UnexpectedEof` for a short file. `seek` accepts `Start`, `Current` and `End`. A position past EOF is valid within the u32 range. Dropping a file closes it. Call `close` explicitly to check teardown errors. Rust game code can use `debug_log(format_args!(...))` and `debug_readline(&mut [u8; 65])` without allocating.
+
+```rust
+use three_dos::fs::{self, Error, File};
+
+fn save_new(data: &[u8]) -> Result<(), Error> {
+    fs::with_mount(|| {
+        let mut file = File::create_new("/save.tmp")?;
+        file.write_all(data)?;
+        file.close()?;
+        fs::rename("/save.tmp", "/save.dat")
+    })
+}
+```
+
+`create_new` and `rename` refuse existing destinations. `create` truncates, `open_rw` updates an existing file and `append` creates a missing file and writes at EOF. Seeking past EOF leaves the size unchanged until a write fills the gap with zeros. `set_len` preserves the cursor, truncates or extends with zeros and reports a short extension as `NoSpace`. A full card may cause a short `write`. Use `write_all` to report `NoSpace` if the whole buffer cannot be saved. `sync_all` also commits creation or truncation of an empty file.
+
+Use `fs::create_dir`, `fs::remove` (file or empty directory) and `fs::metadata`. Call `fs::read_dir("/", &mut entries)` with a buffer such as `[fs::DirEntry::EMPTY; 64]`. It returns the total number of entries, which can exceed capacity. Use `name()`, `is_dir()`, `is_read_only()` and `size` on the returned entries. A long or non-ASCII name may appear as its short alias. The [transfer example](examples/transfer.rs) uses these APIs without a heap.
+
+### C directory access
+
+`d3_read_dir(path, entries, capacity)` returns the total entry count, including folders. Pass `NULL, 0` to count. Use at most `capacity` records and discard them on a negative result. `d3_metadata(path, &entry)` reads one entry and returns zero on success. Both calls use `d3_dir_entry` with a 32-bit byte size, FAT attribute bits and a NUL-terminated name. These functions return `D3_EXEC_*` errors.
+
+`d3_with_mount(callback, context)` keeps one mount across a synchronous batch of calls. The callback receives the context pointer and returns an `int32_t`. Close files before returning. A mount or teardown failure returns a negative error. The [browser](../examples/menu/main.c) groups a directory scan, same-name 3DOX checks and the current page of icons in one batch. It retains no open directory while waiting for input.
+
+### C stdio
+
+Include `<stdio.h>` and build with `3dos.mk`. The linker pulls in devkitARM's prebuilt newlib as needed. The SDK supplies [reentrant hooks](src/newlib.c) using the same file table as Rust. This requires no custom newlib build, libctru or Nintendo user-mode services.
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    unsigned char header[16];
+    FILE *fp = fopen("/3dos/assets.bin", "rb");
+    if (!fp) return 1;
+    size_t n = fread(header, 1, sizeof header, fp);
+    printf("Read %u bytes at offset %ld\n", (unsigned)n, ftell(fp));
+    int failed = ferror(fp) || n != sizeof header;
+    return fclose(fp) || failed;
+}
+```
+
+The [stdio test](../tests/stdio.c) exercises `r`, `w`, `a`, update modes with `+`, binary mode and exclusive creation with `wx`. The adapter also supports `mkdir`, `rename`, `remove`, `unlink`, `rmdir` and `fsync`. The destination of a rename must be free.
+
+```c
+int save_new(const void *data, size_t size) {
+    FILE *fp = fopen("/save.dat", "wbx");
+    if (!fp) return -1;
+    int failed = fwrite(data, 1, size, fp) != size || fflush(fp) != 0;
+    if (fclose(fp) != 0) failed = 1;
+    return failed ? -1 : 0;
+}
+```
+
+Newlib buffers `fwrite`. Check `fflush` before using `fsync` on a descriptor. Normal exit and `d3_exec` flush stdio before closing descriptors. An IRQ-driven USB reset cannot safely enter newlib, so **unflushed C buffers can be lost on reset or reload**. A crash can also bypass file cleanup. Save explicitly before [USB file transfers](../docs/USB_DEBUG.md#transfer-files-to-the-console-sd).
+
+stdout and stderr go to the USB log in a debug session. Use `fflush(stdout)` for partial lines. stdin returns EOF. Use `d3_debug_readline` for commands. Newlib allocates only from a fixed 320 KiB pool in the linked image's FCRAM. There is no global Rust allocator or general POSIX process or threading environment.
+
+## Switching applications
+
+Build the launcher as a menu using [the example Makefile](../examples/menu/Makefile) and install it at `/3dos/menu.3dox`. The loader is part of that image. Make these calls from normal foreground code on core 0. The first function belongs to a menu, the second to a game.
+
+```c
+#include <3dos.h>
+
+int start_monitor(void) {
+    const char *args[] = {"inputs", "example with spaces"};
+    return d3_exec("/3dos/hello.3dox", 2, args);
+}
+
+int return_to_menu(void) {
+    return d3_return_to_menu(0, 0);
+}
+```
+
+The first call opens the Hello 3DOS input monitor with `argc == 3`. Its `argv` contains the absolute path, `inputs`, `example with spaces` and a null pointer. The SDK copies the strings before starting I/O. Supply up to 31 extra NUL-terminated strings. Allow 3932 bytes total for the path and all strings, including their terminators. The path must be absolute, printable ASCII and at most 255 bytes with components of 1–32 bytes. Use forward slashes and a case-insensitive `.3dox` suffix. Relative components, empty components, reserved FAT characters, trailing spaces and trailing periods are rejected.
+
+The argument block remains valid while the application runs. Direct SD and USB launches start with `argc == 0` and `argv[0] == NULL`. A successful switch never returns. The replacement reports `D3_BOOT_SD` even if it inherits a live debug session. Returning from `main` does not automatically launch the menu.
+
+`d3_list_apps(out, capacity)` scans only `/3dos`. Each `d3_app` contains a 39-byte `path` ready for `d3_exec`. The result counts all visible matching files except the menu in directory order, with at most `capacity` records written. Pass a null pointer and zero capacity to count. The scan checks names only. The loader verifies the executable on launch. The USB console's `list` command uses this flat scan. The interactive browser uses `d3_read_dir` to descend into folders.
+
+`d3_read_file(path, out, capacity)` reads and closes one complete file without a heap or stdio. It returns the byte count without a terminator, or a negative launch error. An undersized buffer returns `D3_EXEC_ARGS` before reading data. Discard output after any error.
+
+Scans and launches reuse an existing mount. A scan or failed image verification preserves open streams and their positions. A verified launch closes all streams, detaches FatFs and gates the SD clock before jumping. A teardown failure cancels the jump and can invalidate the old handles. Discard partial directory output after an error. USB pause, reset and command input are blocked only during an active SD operation. A normal USB reset also releases idle streams through the SDK.
+
+The SD launch rules permit menu to application and application to menu. `d3_return_to_menu(argc, argv)` is shorthand for `d3_exec("/3dos/menu.3dox", argc, argv)`. The return path reads a fresh copy from SD, so a game launched over USB can also load the installed menu. Both paths can pass arguments. Switching from one game to another goes through the menu. Host `reload` remains independent of these SD rules.
+
+The SDK verifies the destination before reading the body directly into the other slot. This needs no temporary image buffer or runtime relocation. A failed read or CRC check may leave partial data in the other slot. The caller's code, stack, static storage and argument block remain usable. Keep all custom memory pools in the current image's range. The [memory map](../BOOT.md#fcram-layout) gives the reserved addresses. The CPU runs privileged code, so these ownership boundaries rely on applications respecting them.
+
+| Error | Meaning |
+| --- | --- |
+| `D3_EXEC_PATH` / `D3_EXEC_ARGS` | Invalid path, argument list, text size or output buffer |
+| `D3_EXEC_SD` / `D3_EXEC_IO` | Card initialization, volume access or read failed |
+| `D3_EXEC_TARGET` | The path or image would select the wrong slot. A menu can launch games and a game can return to the installed menu. |
+| `D3_EXEC_NOT_FOUND` / `D3_EXEC_BAD_IMAGE` | Missing path or invalid 3DOX header, length, BSS or CRC |
+| `D3_EXEC_CLOSE` / `D3_EXEC_UNMOUNT` | File or directory close failed, or the volume could not be detached |
+| `D3_EXEC_BUSY` | A transaction is active, the USB control transfer is incomplete or TMIO failed to become idle |
+| `D3_EXEC_DEBUG_REQUIRED` | The current debug session requires a target built with `D3_DEBUG=1` |
+
+## Drawing
+
+The origin is at the upper left. Positive Y points down. Colors are RGB565 with red in bits 15–11. `D3_RGB` converts 8-bit components. The lower screen stays at 320 × 240. Select the upper mode with Rust `video::set_top_mode` or C `d3_3ds_set_top_mode`.
+
+| Rust `TopMode` | C mode | `D3_TOP` | `D3_TOP_RIGHT` |
+| --- | --- | --- | --- |
+| `Mono` | `D3_TOP_2D` | 400 × 240, default | Unavailable |
+| `Wide` | `D3_TOP_WIDE` | 800 × 240 | Unavailable |
+| `Stereo` | `D3_TOP_3D` | 400 × 240 left eye | 400 × 240 right eye |
+
+Changing modes clears both top pages. A 2DS, New 2DS XL or failed model probe keeps the default mode and returns false for wide or stereo. The application generates the two views and their disparity. The SDK controls the LCD barrier. Query `d3_3ds_top_mode()` and `d3_screen_width(screen)` for the active layout.
+
+Old 3DS and 3DS XL use LCD PWM. New 3DS and New 3DS XL also use the I2C1 expander. Each entry into stereo starts at the fixed viewing position. While stereo is active, pass a position from 0 through 11 in QTM order to `d3_3ds_set_barrier_position` or Rust `video::set_barrier_position`. Restore the default with `D3_BARRIER_FIXED` or `video::BARRIER_FIXED`. Unsupported hardware, inactive stereo and invalid positions return false. The next complete polarity pair uses the most recent request. There is no head tracking.
+
+Open the [interactive barrier diagram](../docs/new3ds-barrier.html) locally to compare positions 5 and 6 with **Fixed**. The fixed slit covers their five shared transparent segments. Switch between phases A and B to see how the drive bits change while the slit stays in place. **Follow** illustrates automatic tracking in the browser.
+
+In [3D Orbit](../examples/keys/main.c), press START or X in stereo and cover one eye at a time. Press the same button again to return to the planet. Adjust the lower slider until L is brightest for the left eye and R for the right eye. Tap **Fixed** to restore the narrower default slit. The upper slider sets the horizontal difference between the two rendered views near the front of the ring, initially 20 pixels. It does not move the physical barrier. Orbit preserves the current brightness, including the dim USB setting.
+
+On New 3DS, keep core 0 IRQs enabled during stereo. The driver alternates electrical polarity every 10 ms. It requires a successful expander probe and a timer IRQ before accepting stereo. Check the mode again after presenting if the panel stops responding. A failed update disables the barrier and the next presentation falls back to mono. Select `D3_TOP_2D` before taking over the GIC, private timers or I2C1. A debugger pause sets the mask transparent. Application exit, handoff, faults and shutdown return the LCD to 2D.
+
+1. `d3_3ds_begin_frame` clears the active back buffers on the CPU, including both eyes in stereo. Skip this call to retain the contents of the back page from two presentations ago.
+2. Draw with `d3_clear`, `d3_pixel`, `d3_line`, `d3_rect`, `d3_fill_rect`, `d3_fill_circle`, `d3_blit` and `d3_text`. Shapes clip to the display. Lines include both endpoints. Rectangles take a width and height. The font has 6 × 8 cells, scales 1 through 32 and a transparent background. Use newline for the next line.
+3. `d3_present` writes the visible back page through L1 and any active L2, queues both display controllers and polls their scan counters. The LCD reads FCRAM directly. It returns false if it used the bounded timing fallback. The next draw targets the old front page.
+
+`d3_blit` accepts tightly packed row-major RGB565 pixels in FCRAM. Pass `D3_OPAQUE` or the exact RGB565 color to skip. An opaque full-screen blit at (0, 0) uses 2 × 8 pixel blocks with paired 32-bit loads and stores on word-aligned images. Rust code can call `video::copy_rgb565(f.top, &rows)` inside `video::with_framebuffers`. Both paths accept halfword-aligned sources and handle rotation. The source must be disjoint from the destination screen. The CPU reads its own cached source directly.
+
+`d3_framebuffer` exposes a back page or returns NULL for an unavailable screen. Use index `x * 240 + 239 - y`. The raw pointer has no clipping and must be reacquired after every present or mode change. Rust `video::with_framebuffers` lends disjoint `top`, optional `right` and `bottom` slices for one callback. Call `video::present()` after the callback returns. Both interfaces permit drawing a complete frame without a preliminary clear or buffer copy.
+
+The back page is cached FCRAM. Read and blend pixels in place. Presentation handles the cache clean for both screens, including stores through raw pointers. See the [3DS rendering guide](../docs/SDK_3DS_GUIDE.md#draw-in-cached-fcram).
+
+When other hardware reads a CPU-written FCRAM buffer directly, Rust `clean_data_cache(&slice)` or C `d3_3ds_clean_data_cache(ptr, bytes)` writes back L1 and any enabled L2 and waits for completion. The calls leave cache lines valid. They do not implement invalidation after a DMA write.
+
+### Optional UTF-8 text
+
+Use Rust `pixel_font::draw(screen, x, y, scale, color, text)` or C `d3_text_utf8(screen, x, y, scale, color, text)` for [3DOS Mono 12](../../vendor/fusion-pixel/README.md). Half-width cells are 6 × 12 and full-width cells are 12 × 12. The renderer clips, honors newlines, accepts scales 1–32 and draws a box for missing glyphs. Invalid UTF-8 in C returns false before drawing. The library also exposes `pixel_font::glyph(ch)` for game-owned surfaces. A glyph has twelve rows with bit 11 on the left and an advance of 6 or 12.
+
+The 26,755-glyph Traditional Chinese variant includes Latin, simplified and traditional Chinese characters and kana. The 561,855-byte table is linked only when used. It needs no heap, separate SD file or runtime font initialization. Include the font notices in `COPYING.txt` with a program that uses this font.
+
+### Measuring CPU rendering
+
+Run `make build/fbbench.3dox`, upload with `python3 3ds/tools/d3ox.py reload build/fbbench.3dox` and read `python3 3ds/tools/d3ox.py logs` after the test stops. The [benchmark](../tests/fbbench.c) alternates FCRAM back pages, discards two warmups and reports separate medians of eleven measurements in microseconds. It times an explicit upper-screen clean after each write pass to isolate its cost. Pixel validation, automatic two-screen presentation and the scanout wait run outside the timed interval. Games only need the automatic clean in `d3_present`.
+
+- `blend16` and `block16` blend directly in the back page. The latter processes 16 adjacent RGB565 pixels per iteration.
+- `blit16` rotates a prepared row-major image. `stage16` and `stageBlock16` include blending the source before rotation.
+
+### Backlight
+
+SD boot starts at 50. The browser and applications share the level across launches. Set both enabled panels with Rust `set_brightness(percent)` or C `d3_set_brightness(percent)`. Zero keeps the screens lit. Values above 100 fail without changing either display. Read the requested level with `brightness()` or `d3_brightness()`. The result is zero when both panels are off or the USB monitor has dimmed them.
+
+Levels 0–100 interpolate [CIE lightness](https://cie.co.at/eilvterm/17-23-076) between nominal targets of 20 and 172 cd/m². Actual luminance varies by panel. The SDK uses [built-in curves](NOTICE.md) for the upper screen in 2D and stereo and for the lower screen. At level 50 and a period of 575 ticks, the three on-times are 55, 136 and 119 ticks respectively. Duty is capped at 70%. The SDK preserves the PWM frequency and reads no calibration file.
+
+The USB monitor dims both screens to at most 13 ticks per 575 after configuration and on warm reset. Entering stereo leaves this limit in place.
+
+## Controls and sound
+
+Share the [input snapshot](../../docs/SDK_GENERAL_GUIDE.md#read-current-input) across the tick. `pad[0].buttons` reports the 12 physical keys. A/B/X/Y match the labels, SELECT maps to `D3_BUTTON_BACK` and L/R map to `D3_BUTTON_LB` and `D3_BUTTON_RB`. The Circle Pad supplies `lx` and `ly`. Both sticks use signed 16-bit values with right and up positive. Choose a dead zone in your game.
+
+Call `d3_3ds_enable_new3ds_inputs()` or Rust `three_dos::enable_new3ds_inputs()` once at startup to enable the C-stick (`rx`, `ry`) and ZL/ZR (`lt`, `rt`, either 0 or 65535). Old systems return false without probing the device. Check `D3_CAP_RIGHT_STICK` and `D3_CAP_TRIGGERS` in the current snapshot. A failed read clears both capabilities and their values until recovery.
+
+While `touch[0].down` is true, read `touch[0].fingers[0]`. The SDK maps the 12-bit readings to 320 × 240. Pass measured raw endpoints to `d3_3ds_touch_calibrate(left, right, top, bottom)` to correct edge error. Reversed axes are supported. Calibration lasts for the current run. The driver uses no NAND data. If `fresh` is false, the ADC can retain its last contact and Circle Pad values for up to 100 ms. An offline ADC clears `touch[0].connected` and `D3_CAP_LEFT_STICK`.
+
+Start at low slider volume. CSND mixes up to 32 mono voices with independent left/right gains, each from 0 to 255. Master gain defaults to 128. Headphone detection is debounced during input scans. No DSP firmware file is needed.
+
+- `d3_audio_play` accepts an aligned FCRAM buffer of signed 16-bit little-endian samples. Pass **sample count**, an even number, and a rate from 1024 to 48000 Hz. Keep the complete buffer allocated and unchanged until playback ends or the voice is stopped. A loop restarts at the beginning. The SDK cleans affected cache lines and orders memory writes before enabling the channel.
+- `d3_audio_tone` generates a continuous 50% duty square wave on voices 8–13, from 32 to 16384 Hz. Use `d3_audio_stop` to release it.
+- `d3_audio_playing`, `d3_audio_volume`, `d3_audio_master` and `d3_audio_stop_all` manage active playback. Invalid play requests leave the current voice alone.
+
+## DSpico debugging
+
+An SD menu built with `D3_DEBUG=1` can call `d3_3ds_enter_usb_debug()`. The call flushes output, closes streams and unmounts SD before asking the regular FIRM to probe the cartridge. Success transfers control to the USB loader. `D3_USB_UNAVAILABLE` means the gate is absent or a debug session is already active. Positive results are boot error codes, including `D3_USB_NO_CARD` (0x51). Negative results indicate SDK errors. A normal application must return to the menu first.
+
+Use the [USB boot instructions](../docs/USB_DEBUG.md#test-the-usb-route). A debug launch requires a `D3_DEBUG=1` build and `reload` or `console IMAGE`. An SD launch from a live debug application inherits that session. Cold SD boots and normal USB `send` leave the monitor inactive. Debug mode grants a trusted USB host read and write access to application RAM. Keep it on a private development setup.
+
+From the directory containing an SDK application Makefile, `make usb` rebuilds in debug mode and uploads the image. `make console` also opens a live console. From the root of a built checkout, try `make -C 3ds/examples/menu console`. The console owns the libusb handle until `:quit` or EOF. Use `python3 3ds/tools/d3ox.py console` without a file to attach to an existing session. On Linux, commands can also be piped into the console.
+
+```sh
+printf '%s\n' 'list' 'keys' 'tap 112 175' ':screen top build/top.png' 'menu' ':quit' |
+    python3 3ds/tools/d3ox.py console build/menu.3dox
+```
+
+Use `:help` for host controls, including `:pause`, `:resume`, `:regs`, `:read`, `:write`, `:screen` and `:reset`. Use `:reload [FILE]` to reread a host file and `:restart` to resend the last successful upload from this console's memory. An SD switch does not change that cached image. Prefix a literal leading colon with another colon.
+
+Plain lines go to the application's debug queue. The example menu accepts `help`, `keys`, `wemu`, `inputs`, `list` and `run /path.3dox [args...]`. Use double quotes around a path or argument with spaces. Hello 3DOS handles `help`, `state`, `press A`, `press START`, `tap 112 175` and `menu`. Send `press A` to open Piano from the initial list before playing a note. Synthetic input lasts one scan in this example. Each application defines its own commands.
+
+```c
+char line[D3_DEBUG_LINE_SIZE];
+if (d3_debug_readline(line, sizeof(line)) > 0) {
+    d3_debug_log("Received ");
+    d3_debug_log(line);
+    d3_debug_log("\n");
+}
+```
+
+`d3_debug_readline` is nonblocking. It returns the byte count excluding the final NUL, zero when idle or inactive, or -1 for an invalid or undersized buffer. A short buffer leaves the line available. The queue holds eight lines of up to 64 UTF-8 bytes. After handling a command, the next `d3_process_events_and_scan_input()` or `d3_debug_readline()` lets a waiting host collect output. The one-shot `command 'text' --wait 1` waits up to one second for this foreground boundary or a new application. Set `--wait 0` to enqueue only. A timeout can mean a delivered command is still running.
+
+### Inspecting an application
+
+```sh
+python3 3ds/tools/d3ox.py status
+python3 3ds/tools/d3ox.py reload build/hello.3dox
+python3 3ds/tools/d3ox.py logs
+python3 3ds/tools/d3ox.py pause
+python3 3ds/tools/d3ox.py regs --elf build/hello.elf
+python3 3ds/tools/d3ox.py read 0x20100000 64
+python3 3ds/tools/d3ox.py screen bottom build/bottom.png
+python3 3ds/tools/d3ox.py resume
+python3 3ds/tools/d3ox.py reset
+```
+
+Build the matching ELF locally for address resolution. Without `--elf`, `regs` displays raw ARM register values. Use `logs -f` to follow the rolling 4 KiB debug buffer. `d3_debug_log` appends the supplied text, including any newline.
+
+`read ADDRESS LENGTH -o dump.bin` saves raw bytes. `write ADDRESS --hex "01 02"` and `write ADDRESS --file data.bin` write and verify blocks of at most 64 bytes. Use the correct address from your current link map. The monitor accepts accesses within the menu slot, application slot or VRAM. Its own reserved region is inaccessible. The active program's page tables and private runtime storage are write-protected. Edits to live code or stack data can crash the application. Larger writes are not atomic. Memory, register and screenshot commands temporarily pause a running app and preserve an existing pause. A pause mutes the mixer while hardware timers and sound channels keep advancing.
+
+The FIRM monitor uses core 0 PPI 30 every 10 ms. The same interrupt updates the New 3DS barrier before servicing USB. A separate free-running counter drives `d3_time_us()`. The monitor can pause and reset a busy application without SDK polls. If the second counter is busy, USB relies on [foreground events](#power-and-exit-callbacks). Interrupts can be masked, the program may overwrite the monitor, and the physical link can fail. A hard lockup can still require power cycling. `reset` returns to USB Ready without rebooting the hardware. `reload` checks the new file before discarding the current app, then uploads and starts it on the same connection. See the [wire format](../BOOT.md#debug-handoff).

@@ -1,0 +1,26 @@
+[package]
+name = "three-dos-boot"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+autobins = false
+
+[features]
+usb-only = []
+
+[[bin]]
+name = "arm9"
+path = "boot/arm9/main.rs"
+
+[[bin]]
+name = "arm11"
+path = "boot/arm11/main.rs"
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = 1
+codegen-units = 1
+lto = true
+overflow-checks = true

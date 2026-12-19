@@ -2,16 +2,16 @@
 
 **3DOS is a library OS optimized for game consoles. It gives applications direct access to the hardware.**
 
-Use 3DOS [subsystems](docs/SUBSYSTEMS.md) to port existing applications from Windows and other platforms to your console. Extend a subsystem with new APIs or build your own.
+Use 3DOS [subsystems](3ds/docs/SUBSYSTEMS.md) to port existing applications from Windows and other platforms to your console. Extend a subsystem with new APIs or build your own.
 
 Nintendo 3DS is the first supported platform. **Steam Deck is planned.**
 
 ## How it works
 
-- **Perf-maxxing with direct hardware access.** Spread work across all available CPU cores, control the full memory map and program GPU registers directly. On 3DS, you can keep frequently used data in [low-latency scratchpad memory](docs/SDK_3DS_GUIDE.md#scratchpad-memory).
+- **Perf-maxxing with direct hardware access.** Spread work across all available CPU cores, control the full memory map and program GPU registers directly. On 3DS, you can keep frequently used data in [low-latency scratchpad memory](3ds/docs/SDK_3DS_GUIDE.md#scratchpad-memory).
 - **One application at a time.** Your game links the SDK into its executable and takes exclusive control at launch. No background processes compete for memory or CPU time.
 - **One OS core, many subsystems.** Each subsystem links the same 3DOS core and provides the APIs its applications expect. The bundled [**wemu**](https://github.com/44670/wemu) subsystem runs x86 code and handles Win32 calls so you can play Windows games like WineMine on a 3DS.
-- **Designed for recursive self-improvement (RSI).** [USB debugging](docs/USB_DEBUG.md) speeds up game development by letting AI agents iterate on real hardware without human intervention. An agent can reset the app, transfer files, load new code, capture screenshots and diagnose crashes, then patch the code and test again.
+- **Designed for recursive self-improvement (RSI).** [USB debugging](3ds/docs/USB_DEBUG.md) speeds up game development by letting AI agents iterate on real hardware without human intervention. An agent can reset the app, transfer files, load new code, capture screenshots and diagnose crashes, then patch the code and test again.
 
 ## Quick start
 
@@ -24,11 +24,13 @@ Press **POWER** briefly to shut down.
 
 ## Guides
 
-- [Run Windows games or add a subsystem](docs/SUBSYSTEMS.md)
+The shared [SDK](sdk/README.md) builds with `cargo build` or `make`. Run `make 3ds` for the [Nintendo 3DS backend](3ds/docs/BUILD_AND_TEST.md).
+
+- [Run Windows games or add a subsystem](3ds/docs/SUBSYSTEMS.md)
 - [General SDK guide](docs/SDK_GENERAL_GUIDE.md) — Portable game code, input and rendering
-- [Nintendo 3DS SDK guide](docs/SDK_3DS_GUIDE.md) — Build a 3DOX, try the demos and tune performance
-- [Debug over USB and transfer files](docs/USB_DEBUG.md)
-- [Build and test 3DOS](docs/BUILD_AND_TEST.md)
+- [Nintendo 3DS SDK guide](3ds/docs/SDK_3DS_GUIDE.md) — Build a 3DOX, try the demos and tune performance
+- [Debug over USB and transfer files](3ds/docs/USB_DEBUG.md)
+- [Build and test 3DOS](3ds/docs/BUILD_AND_TEST.md)
 
 ## License
 

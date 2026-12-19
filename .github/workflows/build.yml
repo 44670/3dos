@@ -25,8 +25,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 44670/wemu
-          ref: 0ec809abf58e104e7747a37596e2c475da8c9a9d
-          path: wemu
+          ref: 51ab19bff729a1c106d8dd9f1a539f8fbbdc92f3
+          path: wemu-public-git
           persist-credentials: false
 
       - name: Install the ARM toolchain and simulator

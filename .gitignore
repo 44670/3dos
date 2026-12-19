@@ -1,7 +1,5 @@
 refs/
 tmp/
-
-/build/
-/sdk/target/
-/examples/*/build/
+target/
+build/
 __pycache__/

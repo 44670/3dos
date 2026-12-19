@@ -1,26 +1,14 @@
-[package]
-name = "three-dos-boot"
-version = "0.1.0"
-edition = "2024"
-license = "GPL-3.0-only"
-publish = false
-autobins = false
-
-[features]
-usb-only = []
-
-[[bin]]
-name = "arm9"
-path = "boot/arm9/main.rs"
-
-[[bin]]
-name = "arm11"
-path = "boot/arm11/main.rs"
+# SPDX-License-Identifier: MIT OR GPL-3.0-only
+[workspace]
+members = ["sdk", "3ds/sdk"]
+default-members = ["sdk"]
+exclude = ["3ds", "tmp", "refs", "build"]
+resolver = "3"
 
 [profile.release]
 panic = "abort"
-opt-level = 2
+opt-level = 3
 debug = 1
+lto = "fat"
 codegen-units = 1
-lto = true
 overflow-checks = true

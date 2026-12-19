@@ -1,44 +1,10 @@
 [package]
-name = "three-dos"
+name = "three-dos-core"
 version = "0.1.0"
 edition = "2024"
-license = "GPL-3.0-only"
+license = "MIT OR GPL-3.0-only"
+description = "Platform-independent RGB565 graphics and input helpers"
 publish = false
 
 [lib]
-name = "three_dos"
-crate-type = ["staticlib", "rlib"]
-
-[features]
-usb-debug = []
-
-[dependencies]
-three-dos-core = { path = "portable" }
-
-[profile.release]
-panic = "abort"
-opt-level = 3
-debug = 1
-lto = "fat"
-codegen-units = 1
-overflow-checks = true
-
-[[example]]
-name = "read"
-crate-type = ["staticlib"]
-
-[[example]]
-name = "display"
-crate-type = ["staticlib"]
-required-features = ["usb-debug"]
-
-[[example]]
-name = "transfer"
-crate-type = ["staticlib"]
-required-features = ["usb-debug"]
-
-[[example]]
-name = "sdk_memory"
-path = "../tests/sdk_memory.rs"
-crate-type = ["staticlib"]
-required-features = ["usb-debug"]
+path = "src/lib.rs"
