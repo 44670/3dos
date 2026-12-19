@@ -12,4 +12,12 @@ sky_end:
 .global world_start,world_end
 world_start: .incbin "build/world.z"
 world_end:
+.balign 32
+.global emission_start,emission_end
+emission_start: .incbin "build/emission.z"
+emission_end:
+.balign 32
+.global glass_start,glass_end
+glass_start: .incbin "build/glass.z"
+glass_end:
 .section .note.GNU-stack,"",%progbits

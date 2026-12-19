@@ -70,7 +70,46 @@ static void bake_caustics(void) {
 // Lock the light pattern to world space. A low-opacity second sheet adds
 // high-frequency detail without reading back the water render target.
 static _Alignas(32) Vertex glints[4];
+static Mesh glitter;
+BATCH(sunpath, 64);
+
+static void water_glow(float x, float z, float ux, float uz, float w, float h, u32 color) {
+    Vertex *v = reserve_quad(&sunpath);
+    for (int i = 0; i < 4; i++) {
+        float a = i == 0 || i == 3 ? -w : w, b = i < 2 ? h : -h;
+        v[i] = point(q5(x + ux * a - uz * b), 10, q5(z + uz * a + ux * b), color,
+                     a < 0 ? 2064 : 4080, b > 0 ? 4064 : 32);
+    }
+}
+// Project a virtual light below the water onto the surface. Stretch the
+// footprint with the grazing angle and break it up into short glints.
+static void reflected_light(void) {
+    glitter.count = 0;
+    float distance = gap(race.craft[0].distance, PORT_CENTER);
+    if (distance < -310 || distance > 18)
+        return;
+    Track a = sample(PORT_CENTER);
+    float dx = a.x + PORT_SIDE * a.c - race.x, dz = a.z - PORT_SIDE * a.s - race.z;
+    float r = sqrtf(dx * dx + dz * dz);
+    float ux = dz / r, uz = -dx / r;
+    float t = race.y / (race.y + PORT_HEIGHT);
+    float x = race.x + dx * t, z = race.z + dz * t;
+    float size = .72f + t * r;
+    sunpath.used = 0;
+    water_glow(x, z, ux, uz, 7.1f, size * .94f, 0xff4004be);
+    for (int i = 0; i < 51; i++) {
+        u32 seed = hash_wave(730 + i);
+        float off = (i - 25) * size * .025f;
+        float swing = ((int)(seed & 255) - 128) * .012f;
+        float shine =
+            falloff(off / (size * .68f)) * (.68f + .0045f * phase((race.ticks >> 1) + i * 5));
+        water_glow(x + ux * swing - uz * off, z + uz * swing + ux * off, ux, uz,
+                   1 + ((seed >> 8) & 255) * .012f, size * .027f, 0xff971300 | sat8(shine * 229));
+    }
+    glitter = seal(&sunpath);
+}
 static void water_detail(void) {
+    reflected_light();
     float wx = water_offset(race.x), wz = water_offset(race.z);
     for (unsigned i = 0; i < 4; i++) {
         int x = (i == 0 || i == 3) ? -45 : 45, z = i < 2 ? -45 : 45;

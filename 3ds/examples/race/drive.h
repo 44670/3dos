@@ -27,7 +27,9 @@ typedef struct {
 typedef struct {
     Craft craft[PILOTS];
     Impact hit[FALL_COUNT][PILOTS];
-    float x, y, z, yaw, dy, clock;
+    Impact scrape;
+    float scrape_at;
+    float x, y, z, yaw, dy, clock, roll;
     int zone, chunk, rank, countdown, lap;
     unsigned ticks, splits[LAPS];
     bool drafting, paused;
@@ -86,6 +88,7 @@ static void camera_at(void) {
     race.y = p.road + 3.86f - 7.4f * p.pitch;
     race.yaw = cam;
     race.dy = .2125f - 1.54f * p.pitch;
+    race.roll = .056f * v->steer - .21f * p.bank + .031f * sq(v->bump) * sinf(91 * race.clock);
     race.zone = (int)floorf((d - 32) / 128) & 15;
     race.chunk = (int)floorf((d - 12) / 16) & 127;
 }
@@ -135,6 +138,8 @@ static float pilot(int i) {
 static void fly(int i, float input, bool accel, bool brake, bool fire) {
     Craft *v = &race.craft[i];
     v->steer += dt * 11 * (input - v->steer);
+    if (input == 0 && fabsf(v->steer) < 1e-6f)
+        v->steer = 0;
     Track here = sample(v->distance), ahead = sample(v->distance + 10);
     // Signed curvature times speed squared gives the outside acceleration.
     float bend = (ahead.s * here.c - ahead.c * here.s) * .10f;
@@ -147,6 +152,10 @@ static void fly(int i, float input, bool accel, bool brake, bool fire) {
     if (fabsf(v->side) > 4.10f) {
         v->side = clamp(v->side, -4.1f, 4.1f);
         if (v->bump < .05f) {
+            if (!i) {
+                race.scrape = (Impact){race.ticks, v->side, v->speed};
+                race.scrape_at = v->distance;
+            }
             v->speed *= .82f;
             v->bump = 1;
             v->boost = 0;

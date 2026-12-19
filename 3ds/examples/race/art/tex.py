@@ -150,5 +150,59 @@ def space():
     return c
 
 
+def emission():
+    """Sunport plasma and a soft radial falloff for additive light."""
+    y, x = np.mgrid[:128, :128].astype(float)
+    u, v = x / 128, y / 128
+    x, y = (x - 63.5) / 63.5, (y - 63.5) / 63.5
+    d = np.hypot(x, y)
+    n = noise(v, u, 8, 9) * 0.34 + noise(v, u, 17, 18) * 0.24 + noise(v, u, 41, 43) * 0.18
+    ridge = abs(np.cos(10 * d + n * 6 + np.sin(12 * y)))
+    fire = sat(1.34 - 1.22 * d + n * 0.55 + 0.15 * ridge**6)
+    core = mix(color("ff3414"), color("ffcb36"), sat(fire * 1.4))
+    core = mix(core, color("fffddd"), sat((fire - 0.46) * 1.9))
+    core += color("81bba8") * np.exp(-abs(d - 0.83 - 0.042 * n) * 32)[..., None]
+    light = np.full((128, 256, 4), 255.0)
+    light[:, :128, :3] = core
+    light[:, :128, 3] = 255 * sat(4.1 - 4.65 * d + n * 0.62)
+    # Square the attenuation and keep a transparent gutter on both sides.
+    light[:, 128:, 3] = 255 * sat(1.0 - d * 1.04) ** 2.35
+    save("emission", light)
+
+
+def glazing():
+    """Two kinds of glass, a bright service spine and a neutral white texel."""
+    y, x = np.mgrid[:128, :128]
+    pane = x % 48
+    floor = y // 6
+    room = pane // 6
+    shade = rng.random((22, 8))
+    k = shade[floor, room]
+    warm = x < 48
+    highlight = sat((1 - abs(x % 48 - y * 0.19 - 8) / 12)) ** 2
+    base = mix(color("121c39"), color("305f8b"), sat(0.28 + 0.49 * k - 0.24 * y / 128))
+    glow = mix(color("6efbff"), color("ff9d4a"), warm)
+    glass = base + sat(1.1 - abs(y - 32) / 55)[..., None] * color("162449")
+    glass += glow * (0.27 * highlight + 0.11 * sat((64 - y) / 48))[..., None]
+    glass = mix(glass, color("0e1832"), np.where((x % 6 == 0) | (y % 6 == 0), 0.61, 0.0))
+    hot = (k > 0.73) & (room != 7) & (y % 6 > 2) & (y % 6 < 5) & (pane % 6 > 0)
+    glass = mix(glass, glow, hot * (k - 0.18))
+    glass = mix(glass, color("050c26"), (y % 24 == 0) * 0.92)
+    glass = mix(glass, glow, (y % 24 == 1) * 0.58)
+    glass = mix(glass, color("7e91b3"), (pane % 24 == 1) * 0.52)
+    # Ribbed nacelle with a luminous strip and two inset maintenance bays.
+    u = (x - 96) / 32
+    metal = mix(color("344461"), color("b6c7d2"), sat(0.84 - u + 0.043 * np.cos(x)))
+    metal = mix(metal, color("17213e"), ((x >= 104) & (x < 114)) | (y % 32 < 2))
+    metal = mix(metal, color("52e9ff"), (x == 109) & (y % 32 > 7))
+    metal = mix(metal, color("eceafe"), (x == 99) | (x == 115))
+    metal = mix(metal, color("f3984d"), (x > 118) & (x <= 121) & (y % 32 < 19))
+    glass[:, 96:] = metal[:, 96:]
+    glass[-2:, :2] = 255
+    save("glass", glass)
+
+
 if __name__ == "__main__":
     space()
+    emission()
+    glazing()

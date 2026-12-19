@@ -11,20 +11,31 @@ D3_CFLAGS := -O3 -Werror -fno-math-errno -I$(CTR)/include -I$(PORT)/include -Ibu
 D3_LDLIBS := -L$(CTR)/lib -L$(PORT)/lib -lcitro3d -lctru -lz -lm -Wl,--wrap=svcBreak
 include $(D3_SDK)/3dos.mk
 
+# Some cross toolchains put a minimal Python ahead of the system interpreter.
+ART_PYTHON ?= $(or $(shell $(PYTHON) -c 'import importlib.util as m, sys; \
+    print(sys.executable if m.find_spec("scipy") else "")'),$(wildcard /usr/bin/python3),$(PYTHON))
+
 # The shader and packed geometry are private to the game.
 build/wake.shbin: wake.v.pica
 	mkdir -p build
 	$(PICASSO) -o $@ $<
 
-build/sky.z: art/tex.py
+build/sky.z build/emission.z build/glass.z &: art/tex.py
 	mkdir -p build
-	$(PYTHON) -B $<
+	"$(ART_PYTHON)" -B $<
 
-build/world.z build/path.h build/meshes.h &: art/path.py art/course.py art/scene.py art/vehicle.py art/landmarks.py
+build/world.z build/path.h build/meshes.h &: $(filter-out art/tex.py,$(wildcard art/*.py))
 	mkdir -p build
 	$(PYTHON) -B art/scene.py
 
-build/assets.o: assets.S build/world.z build/sky.z build/wake.shbin
+build/assets.o: assets.S build/world.z build/sky.z build/emission.z build/glass.z build/wake.shbin
 	$(CROSS)gcc $(D3_FLAGS) -c $< -o $@
 
 $(D3_TARGET).elf: build/assets.o build/path.h build/meshes.h
+
+.PHONY: check
+check: build/drive-test
+	./$<
+
+build/drive-test: tests/drive.c drive.h sound.h build/path.h
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -I. -Ibuild $< -lm -o $@

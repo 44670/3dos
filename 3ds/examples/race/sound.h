@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Tidelock's score and sound effects share a small bank of generated PCM.
+#pragma once
+#include <math.h>
+#include <stdint.h>
+
+enum Sound {
+    IDLE,
+    TURBINE,
+    WIND,
+    LAMP,
+    BURST,
+    SCRAPE,
+    SPRAY,
+    BELL,
+    KICK,
+    CLAP,
+    HAT,
+    BASS,
+    GLASS,
+    KEYS,
+    SOUNDS
+};
+enum { HZ = 16384, MUSIC_VOICE = 8, SIXTEENTH = 6 };
+static const unsigned length[SOUNDS] = {HZ, HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4, HZ / 2,
+                                        HZ, HZ / 4, HZ / 4, HZ / 8, HZ / 4, HZ,     HZ / 2};
+_Alignas(32) static int16_t pcm[SOUNDS][HZ];
+static float oscillator[1024];
+static bool sound_ready, music = true;
+
+static float wave(float cycles) {
+    return oscillator[(int)(cycles * 1024) & 1023];
+}
+static float noise(void) {
+    static uint32_t rng = 7691;
+    rng = rng * 1664525u + 1013904223u;
+    return (int16_t)(rng >> 16) / 32768.f;
+}
+static int16_t sample16(float x) {
+    return (int16_t)clamp(x * 17920, -32767, 32767);
+}
+static void bake_audio(void) {
+    sound_ready = (d3_3ds_status() & D3_READY_AUDIO) != 0;
+    if (!sound_ready)
+        return;
+    for (int i = 0; i < 1024; i++)
+        oscillator[i] = sinf(i * (6.28318531f / 1024));
+    float low = 0, slow = 0, prev = 0;
+    for (int i = 0; i < HZ; i++) {
+        float t = i / (float)HZ, n = noise();
+        low += .19f * (n - low);
+        slow += .045f * (low - slow);
+        float high = n - prev;
+        prev = n;
+        // Integer cycles make a seamless motor loop. The filtered wind
+        // channel rises between the jets as the speed increases.
+        pcm[IDLE][i] =
+            sample16(.44f * wave(71 * t + .09f * wave(6 * t)) + .24f * wave(143 * t) + low * .29f);
+        pcm[TURBINE][i] =
+            sample16(.23f * wave(155 * t + .19f * wave(9 * t)) + .16f * wave(237 * t) +
+                     .08f * wave(468 * t + .21f * wave(3 * t)) + .69f * slow);
+        pcm[WIND][i] = sample16((1.4f * low + 1.43f * slow) * (.81f + .19f * wave(5 * t)));
+        float decay = sq(1 - t);
+        float fade = saturate(t * 310) * decay;
+        pcm[BELL][i] =
+            sample16(fade * (wave(768 * t) * .58f + wave(1152 * t) * .27f + wave(1923 * t) * .16f));
+        pcm[GLASS][i] = sample16(
+            saturate(t * 9) * decay *
+            (wave(256 * t) * .47f + wave(258 * t) * .4f + wave(513 * t + .09f * wave(t)) * .12f));
+        if (i < HZ / 2) {
+            float edge = saturate(t * 54) * sq(1 - 2 * t);
+            pcm[BURST][i] =
+                sample16(edge * (.45f * wave(114 * t + 428 * t * t) + 1.6f * low + .21f * n));
+            pcm[SPRAY][i] = sample16(edge * (1.85f * slow + .36f * high + .87f * low));
+            pcm[KEYS][i] = sample16(edge * (.74f * wave(512 * t + .14f * edge * wave(1024 * t)) +
+                                            .27f * wave(515 * t)));
+        }
+        if (i < HZ / 4) {
+            float sharp = sq(1 - 4 * t);
+            pcm[LAMP][i] = sample16(saturate(t * 200) * sharp *
+                                    (.72f * wave(640 * t) + .18f * wave(1280 * t)));
+            pcm[SCRAPE][i] =
+                sample16(sharp * (.9f * n + .45f * wave(108 * t + .24f * low) + .76f * slow));
+            pcm[KICK][i] = sample16(
+                sharp * (1.13f * wave(53 * t + 1.9f * (1 - 1 / (1 + 97 * t))) + .11f * n * sharp));
+            float snap = 1 + falloff((t - .017f) * 111) + falloff((t - .033f) * 107);
+            pcm[CLAP][i] = sample16(sharp * (.58f * (n - low) * snap + .31f * wave(196 * t)));
+            pcm[BASS][i] = sample16(saturate(t * 230) * sharp *
+                                    (.79f * wave(64 * t + .11f * sharp * wave(64 * t)) +
+                                     .29f * wave(128 * t) + .18f * wave(192 * t)));
+        }
+        if (i < HZ / 8)
+            pcm[HAT][i] = sample16(.47f * high * sq(1 - 8 * t) * sq(1 - 8 * t));
+    }
+}
+static void play(int channel, enum Sound clip, unsigned rate, int volume, int pan) {
+    int l = volume * (256 - pan) >> 8, r = volume * (256 + pan) >> 8;
+    (void)d3_audio_play(channel, pcm[clip], length[clip], rate, l, r, clip <= WIND);
+}
+// A 16th lasts six display ticks. CSND transposes each voice in hardware.
+static unsigned pitch(int key) {
+    static const unsigned rates[] = {16744, 17740, 18795, 19912, 21096, 22351,
+                                     23680, 25088, 26580, 28160, 29835, 31609};
+    // The score spans two octaves below middle C through F above the octave.
+    unsigned n = (unsigned)(key + 24);
+    return (rates[n % 12] << (n / 12)) >> 2;
+}
+static void score(unsigned beat) {
+    static const int8_t harmony[][4] = {{0, 3, 7, 10},  {-4, 3, 7, 12}, {3, -2, 7, 10},
+                                        {-2, 0, 5, 10}, {5, 0, 3, 8},   {-4, 0, 7, 12},
+                                        {0, 3, 7, 10},  {-5, 2, 5, 10}};
+    static const uint8_t arpeggio[] = {1, 2, 3, 2, 1, 3, 2, 3};
+    unsigned bar = (beat >> 4) & 31, step = beat & 15;
+    const int8_t *notes = harmony[bar & 7];
+    bool breakbeat = bar >= 20 && bar < 24;
+    if (!step) {
+        for (int i = 1; i < 4; i++)
+            play(11 + i, GLASS, pitch(notes[i] - 12), 37, (i - 2) * 91);
+    }
+    if (!breakbeat && !(step & 3))
+        play(8, KICK, HZ, 114, 0);
+    if (!breakbeat && (step & 7) == 4)
+        play(9, CLAP, HZ, 59, 0);
+    if ((step & 3) == 2 || (bar >= 4 && (step == 7 || step == 15)))
+        play(10, HAT, HZ, step & 1 ? 18 : 40, step & 4 ? -68 : 68);
+    if (!breakbeat && ((0x4d4d >> step) & 1))
+        play(11, BASS, pitch(notes[0] + (step == 11 ? 12 : 0)), 94, 0);
+    if (bar >= 2 && !(step & 1)) {
+        int key = notes[arpeggio[(step / 2 + bar / 2) & 7]];
+        if ((bar & 8) && step >= 8)
+            key -= 12;
+        play(15 + ((step >> 1) & 3), KEYS, pitch(key), step % 4 ? 30 : 39, step & 4 ? -89 : 89);
+    }
+    if ((bar & 3) == 3 && step == 14)
+        play(19, BELL, pitch(notes[1] - 5), 33, 43);
+}
+static void soundtrack(bool hold) {
+    static bool active;
+    static float boost, bump;
+    if (!sound_ready)
+        return;
+    if (hold || race.paused || race.lap == LAPS) {
+        if (active) {
+            d3_audio_stop_all();
+            if (race.lap == LAPS)
+                for (int i = 0; i < 3; i++)
+                    play(i, BELL, pitch(i == 0 ? -12 : i == 1 ? -5 : 4), 79, (i - 1) * 67);
+            active = false;
+        }
+        return;
+    }
+    if (!active || race.countdown == GRID_TICKS - 1) {
+        d3_audio_stop_all();
+        for (int i = IDLE; i <= WIND; i++)
+            play(i, i, HZ, 0, 0);
+        active = true;
+        boost = bump = 0;
+    }
+    const Craft *p = &race.craft[0];
+    float speed = saturate(p->speed / 99);
+    int wind = 8 + speed * speed * 42 + 42 * p->boost;
+    int turn = wind * p->steer * .33f;
+    int idle = 59 - 42 * speed;
+    int drive = 18 + speed * 46;
+    d3_audio_volume(IDLE, idle, idle);
+    d3_audio_volume(TURBINE, drive, drive);
+    d3_audio_volume(WIND, wind + turn, wind - turn);
+    if (race.countdown % LIGHT_TICKS == LIGHT_TICKS - 1)
+        play(3, LAMP, HZ, 147, 0);
+    if (race.countdown)
+        return;
+    if (!race.ticks)
+        play(3, BELL, HZ * 3 / 2, 134, 0);
+    if (p->boost > boost + .03f)
+        play(4, BURST, HZ, 102, 0);
+    if (p->bump > bump)
+        play(5, SCRAPE, HZ, 116, (int)(p->side * 24));
+    for (int i = 0; i < FALL_COUNT; i++)
+        if (race.ticks && race.hit[i][0].tick == race.ticks)
+            play(6, SPRAY, HZ, 128, 0);
+    if (race.lap && race.ticks == race.splits[race.lap - 1])
+        play(7, BELL, HZ, 119, 0);
+    boost = p->boost;
+    bump = p->bump;
+    if (music && race.ticks % SIXTEENTH == 0)
+        score(race.ticks / SIXTEENTH);
+}

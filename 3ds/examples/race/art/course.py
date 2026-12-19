@@ -4,6 +4,7 @@
 from math import cos, pi, sin
 from random import Random
 
+from glacier import frost, mountains
 from path import FALLS, LENGTH, PADS, gate_radius, pose, track
 
 
@@ -101,7 +102,7 @@ def world(group, poly, beam, tint, mix, color, box):
                     ],
                     ["18ceee", "b6ffff", "f5feff", "24fff3"],
                 )
-    # One gate every 128 units. Each sector has its own two-sided landmarks.
+    # Each sector has its own two-sided landmarks.
     for sec in range(16):
         group("coast%d" % sec)
         t = 128 * sec
@@ -141,14 +142,95 @@ def world(group, poly, beam, tint, mix, color, box):
                 if k % 4 == 2:
                     arc(r + 0.58, r + 2.95, a + 0.063, a + 0.134, orange, -0.17)
             for e in (-1, 1):
-                x1, y1, z1 = here(s, e * (r + 1), -y - 1)
-                box(x1, y1, z1, 4.6, y + 7.5, 5, "ddeef4", "a6c8cf", "4f7c93")
-                x1, y1, z1 = here(s, e * (r + 1), -y, -3.9)
-                box(x1, y1, z1, 0.94, y + 5.6, 1, "faffff", orange, "ffdd86")
+                # Beveled nacelles around the arch feet, with recessed lamps.
+                def mount(i, h, w):
+                    return here(s, e * (r + i), h, w)
+
+                outline = [
+                    (-1, -y - 2),
+                    (-1, 3.8),
+                    (-0.27, 5.6),
+                    (2.92, 5.6),
+                    (3.93, 1.3),
+                    (3.93, -y - 2),
+                ]
+                front = [mount(i, h, -1.12) for i, h in outline]
+                rear = [mount(i, h, 4.3) for i, h in outline]
+                poly(front, ["222852", "4a7697", "b5e7ea", "effffd", "2f5676", "0b1540"])
+                poly(rear, "1a3255")
+                for i in range(5):
+                    hi = "dfefe9" if i in (1, 2) else "162546"
+                    poly(
+                        [front[i], front[i + 1], rear[i + 1], rear[i]], [hi, hi, "73a7bd", "414c67"]
+                    )
+
+                def badge(x1, x2, b, t, c, w=-1.18):
+                    poly([mount(x1, b, w), mount(x2, b, w), mount(x2, t, w), mount(x1, t, w)], c)
+
+                badge(-0.18, 2.97, -y - 1, 5.41, ["082142", "314469", "193253", "183359"])
+                badge(0.18, 0.49, -y - 1, 5.03, pulse, -1.25)
+                badge(2.31, 2.83, -y - 1, 5.03, orange, -1.26)
+                badge(0.86, 1.91, 0.13, 2.43, orange, -1.24)
+                badge(1.24, 1.56, 0.13, 2.43, "ffedc7", -1.3)
+                for j in range(3):
+                    badge(0.84, 1.94, 3 + j * 0.55, 3.19 + j * 0.55, "fdfeff", -1.23)
+                poly(
+                    [
+                        mount(-1.07, 0.12, -1.15),
+                        mount(-1.07, 2.67, -1.15),
+                        mount(-1.07, 2.28, 4.4),
+                        mount(-1.07, 0.12, 4.4),
+                    ],
+                    "081a39",
+                )
+                poly(
+                    [
+                        mount(-1.13, 1, -1.15),
+                        mount(-1.13, 1.39, -1.15),
+                        mount(-1.13, 1.39, 4.4),
+                        mount(-1.13, 1, 4.4),
+                    ],
+                    pulse,
+                )
 
         shade = ("ff6629", "ff592a", "fd3e21", "ffc534")[(sec // 4) % 4]
-        if sec not in (2, 3, 7):
+        if sec not in (2, 3, 6, 7, 10, 11, 12):
             gate(t + 55, gate_radius(sec), "eceee6", shade, "61faff")
+        # Outside of fast turns. Keep the open side free for the sea view.
+        for bend, side in [
+            (89, -1),
+            (216, -1),
+            (612, -1),
+            (1040, -1),
+            (1420, 1),
+            (1650, -1),
+            (1978, -1),
+        ]:
+            if bend // 128 != sec:
+                continue
+
+            def rail(z, h, offset=0):
+                return track(z, side * (6.46 + offset), h)
+
+            for i in range(7):
+                s = bend + i * 6
+                for a, b, c in [
+                    (0.18, 1.88, "102343"),
+                    (1.88, 2.09, "ff7025"),
+                    (2.09, 2.18, "fff2a8"),
+                ]:
+                    poly([rail(s, a), rail(s, b), rail(s + 6, b), rail(s + 6, a)], c)
+                for z in (s + 0.2, s + 2.85):
+                    for h in (0.42, 1.74):
+                        poly(
+                            [
+                                rail(z, h, -0.09),
+                                rail(z + 1, h, -0.09),
+                                rail(z + 2.22, 1.08, -0.09),
+                                rail(z + 1.22, 1.08, -0.09),
+                            ],
+                            "ffdb7b",
+                        )
         if sec in FALLS:
             # Seven spillway vanes on the wet arches. Their undersides emit the ice.
             r = gate_radius(sec)
@@ -172,6 +254,19 @@ def world(group, poly, beam, tint, mix, color, box):
                     "36f8ff",
                 )
         if sec == 0:
+            for i in range(2):
+                for k in range(16):
+                    u = (k - 8) * 0.6
+                    z = 7.4 + i * 0.60
+                    poly(
+                        [
+                            track(z, u, 0.066),
+                            track(z, u + 0.6, 0.066),
+                            track(z + 0.6, u + 0.6, 0.066),
+                            track(z + 0.6, u, 0.066),
+                        ],
+                        "f2fdff" if (i + k) % 2 else "0a1233",
+                    )
             for i in range(-11, 15):
 
                 def fly(t, q, k=0):
@@ -191,14 +286,16 @@ def world(group, poly, beam, tint, mix, color, box):
                     box(x, -2, z, 1.6, y + 1, 3, "7599ad", "51718d")
                     beam((x - 4, y - 1, z + 2), (x, y - 7, z), 1.4, 0.85, "7faebe")
                     beam((x + 4, y - 1, z - 2), (x, y - 7, z), 1.4, 0.85, "c1d7d6")
+        if 10 <= sec <= 12:
+            continue
         for j in (-1, 1):
             for k in range(2):
                 i = t + 62 + k * 29 + j * 6
                 x, y, z = here(i, j * (28 + 15 * k), 0)
                 w = rng.uniform(2.3, 4.4)
                 h = y + rng.uniform(24, 71)
-                if (sec + k) % 3:
-                    box(x, -1, z, w, h, w, "c8f3ff", "728aa9", "bddce4")
+                if (sec + k) % 3 and sec != 6:
+                    box(x, -1, z, w, h, w, "c8f3ff", "294276", "82aac6")
                     box(
                         x - w * 0.20,
                         -1,
@@ -220,11 +317,12 @@ def world(group, poly, beam, tint, mix, color, box):
                         "52679e",
                         "203255",
                     )
-                    box(x - 0.2, h - 1, z, 0.23, 224, 0.23, "def9ff", "e7fcff")
+                    box(x - 0.2, h - 1, z, 0.28, 8 + k * 5, 0.28, "def9ff", "e7fcff")
                     for m in range(3):
                         y = h * (0.52 + m * 0.12)
-                        box(x, y, z, w * 1.55, 0.46, w * 1.8, "f8f0bf", "eca04e")
-            for k in range(24):
+                        box(x, y, z, w * 1.55, 1.28, w * 1.8, "f8f0bf", "172449", "1f3a62")
+                        box(x, y + 0.55, z, w * 1.57, 0.34, w * 1.82, "d9ffff", "ff8531", "52ffff")
+            for k in range(21):
                 u = j * (rng.uniform(14, 36) if k < 6 else rng.uniform(42, 110))
                 cx, y, cz = here(t + rng.uniform(0, 128), u, 0)
                 r = min(abs(u) - 10, rng.uniform(1.7, 9))
@@ -232,29 +330,14 @@ def world(group, poly, beam, tint, mix, color, box):
                 if k < 6:
                     h = min(12, h)
                 a = rng.uniform(-0.5, 0.5)
-                rim = [
-                    (cx + r * cos(a + p * 2 * pi / 5), -1, cz + r * sin(a + p * 2 * pi / 5))
-                    for p in range(5)
-                ]
-                lean = min(h * 0.32, abs(u) - r - 8)
-                end = [
-                    (x + lean * 0.86, h * (0.93 + 0.16 * (x - cx) / r), z + lean * 0.51)
-                    for x, _, z in rim
-                ]
-                for p in range(5):
-                    g = mix("152945", "6683aa", max(0, cos(0.5 + a + p * 2 * pi / 5)))
-                    g = mix(g, "b8e8f6", 0.11 + abs(u) * 0.0036)
-                    poly(
-                        [rim[p - 1], rim[p], end[p], end[p - 1]],
-                        [mix(g, "1f98bf", 0.42)] * 2 + [g] * 2,
-                    )
-                poly(end, mix("86cee6", "fff2d8", rng.random()))
+                lean = min(h * 0.38, abs(u) - r - 8)
+                frost(poly, mix, cx, cz, r, h * 1.33, a, lean, k >= 7)
     # Reflection proxies reject geometry below the water in the local forward cone.
     for sec in range(16):
         group("proxy%d" % sec)
         t = sec * 128
         r = gate_radius(sec)
-        for k in range(0 if sec in (2, 3, 7) else 14):
+        for k in range(0 if sec in (2, 3, 6, 7, 10, 11, 12) else 14):
             a = k * pi / 14
             b = a + pi / 14
 
@@ -271,6 +354,8 @@ def world(group, poly, beam, tint, mix, color, box):
                     ],
                     c,
                 )
+        if 10 <= sec <= 12:
+            continue
         for j in (-1, 1):
             for k in range(2):
                 x, y, z = here(t + 62 + 29 * k + j * 6, j * (28 + 15 * k), 0)
@@ -288,18 +373,4 @@ def world(group, poly, beam, tint, mix, color, box):
             [(i / 64, 1), ((i + 1) / 64, 1), ((i + 1) / 64, 0), (i / 64, 0)],
         )
     group("distant")
-    for i in range(112):
-        a = i * pi / 56
-        w = rng.uniform(14, 62)
-        z = 340
-        h = rng.uniform(26, 102)
-
-        def front(u, v):
-            return (sin(a) * z + cos(a) * u, v, cos(a) * z - sin(a) * u)
-
-        peak = front(0.2 * w, h)
-        poly(
-            [front(-w, -20), front(-0.18 * w, h * 0.72), peak, front(w * 0.5, -20)],
-            ["81c6df", "5787a5", "7bb5c6", "aae0e4"],
-        )
-        poly([front(w * 0.5, -20), peak, front(w, -20)], ["8be2ea", "d0ebed", "afe8fa"])
+    mountains(poly, mix)

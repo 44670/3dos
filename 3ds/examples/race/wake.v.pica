@@ -6,6 +6,7 @@
 .out rgba color
 .out uv texcoord0.st
 .out - texcoord0w uv.p
+.out detail texcoord1.st
 .proc main
     mul r0, quant.xxxx, v0
     dp4 r3.x, camera[0], r0
@@ -21,7 +22,10 @@
     add r3.y, r3.yyyy, r4.xxxx
     mov clip, r3
     mul rgba, quant.yyyy, v1
-    mul r1, quant.zzzz, v2
+    ; A deck panel uses the offset attribute for its second texture.
+    ; Set parallax.w to zero on the road to keep its mirror undistorted.
+    mul detail, quant.zzzz, v2
+    mul r1, parallax.wwww, v2
     dp4 r2.x, projector[0], r0
     dp4 r2.y, projector[1], r0
     dp4 r2.z, projector[2], r0

@@ -94,6 +94,10 @@ def source_files():
         )
     }
     files.update(SHARED.values())
+    race = Path("3ds/examples/race")
+    patterns = ("Makefile", "README.md", "*.c", "*.h", "*.S", "*.icon", "*.pica")
+    for pattern in (*patterns, "art/*.py", "tests/*.c"):
+        files.update(race.glob(pattern))
     for folder in (
         "LICENSES",
         "sdk/src",

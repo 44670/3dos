@@ -59,8 +59,7 @@ _Noreturn static void fault(const char *tag) {
     (void)d3_3ds_set_top_mode(D3_TOP_2D);
     d3_debug_log(tag);
     d3_debug_log("\n");
-    for (;;)
-        (void)d3_process_events_and_scan_input();
+    _Exit(1);
 }
 void __wrap_svcBreak(int why) {
     (void)why;
@@ -128,6 +127,23 @@ static inline void depth(bool test, bool store) {
          (test ? 1 : 0) | (op << 4) | ((store ? GPU_WRITE_ALL : GPU_WRITE_COLOR) << 8));
     mask(GAS_DELTAZ_DEPTH, 8, GPU_MAKEGASDEPTHFUNC(op) << 24);
 }
+static void mist(bool enabled) {
+    send(TEXENV_UPDATE_BUFFER, enabled ? GPU_FOG : GPU_NO_FOG);
+}
+static void ocean_mist(void) {
+    // Reversed perspective depth. Knots 1 and 2 are around 127 and 72 m.
+    // Each PICA entry stores a Q11 base and a signed per-cell difference.
+    const unsigned transmission[] = {812, 1659, 1911, 1994, 2031, 2047};
+    u32 lut[128];
+    for (int i = 0; i < 128; i++) {
+        unsigned start = i < 5 ? transmission[i] : 2047;
+        unsigned end = i < 5 ? transmission[i + 1] : 2047;
+        lut[i] = (start << 13) | (end - start);
+    }
+    send(FOG_COLOR, 0xf3dd86);
+    send(FOG_LUT_INDEX, 0);
+    GPUCMD_AddWrites(GPUREG_FOG_LUT_DATA0, lut, 128);
+}
 static void format(void) {
     shaderProgramUse(&program);
     // Three streams in one 16-byte vertex. Position is Q5 short4,
@@ -154,6 +170,7 @@ static void format(void) {
     send(LIGHTING_ENABLE0, 0);
     send(LIGHTING_ENABLE1, 1);
     send(TEXENV_UPDATE_BUFFER, 0);
+    ocean_mist();
     for (u32 i = 1; i < 6; ++i) {
         const u32 pass[] = {GPU_PREVIOUS | (GPU_PREVIOUS << 16), 0, 0, 0xffffffff, 0};
         GPUCMD_AddIncrementalWrites(GPUREG_TEXENV0_SOURCE + 8 * (i < 4 ? i : i + 2), pass, 5);
@@ -182,10 +199,26 @@ static inline void uniform(int start, const C3D_Mtx *m, unsigned rows) {
 }
 // Full depth is 24 pixels of crossed disparity at 6.25 m, zero at
 // 15.625 m and 16 pixels of uncrossed disparity at infinity.
-static inline void eye_depth(float eye) {
+static inline void projection(float eye, bool road) {
     C3D_Mtx p = {0};
-    p.r[0] = FVec4_New(.04f * eye, -.10f * eye, 6.25f, 0);
+    p.r[0] = FVec4_New(.04f * eye, -.10f * eye, 6.25f, road ? 0.f : 1.f / 4096);
     uniform(parallax, &p, 1);
+}
+static inline void eye_depth(float eye) {
+    projection(eye, false);
+}
+static void detail_map(u32 address, float eye) {
+    projection(eye, address != 0);
+    if (address) {
+        block(TEXUNIT1_BORDER_COLOR, 0, (128 << 16) | 128, 6, 0, address >> 3, GPU_L8);
+        mask(TEXUNIT_CONFIG, 0xb, 0x1003);
+        mask(TEXUNIT_CONFIG, 4, 0x10000);
+        block(TEXENV1_SOURCE, GPU_PREVIOUS | (GPU_TEXTURE1 << 4) | (GPU_PREVIOUS << 16), 0,
+              GPU_ADD_SIGNED, 0xffffffff, 0);
+    } else {
+        mask(TEXUNIT_CONFIG, 0xb, 0x1001);
+        block(TEXENV1_SOURCE, GPU_PREVIOUS | (GPU_PREVIOUS << 16), 0, 0, 0xffffffff, 0);
+    }
 }
 static inline void flat_uv(void) {
     C3D_Mtx p = {0};

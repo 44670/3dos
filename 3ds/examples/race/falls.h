@@ -34,14 +34,11 @@ static void bake_burst(void) {
 static Vertex local_point(float x, float y, float z, u32 rgba) {
     return point(q5(x), q5(y + anchor.slope * x + gate_pitch * z), q5(z), rgba, 0, 0);
 }
-static u32 rgba(u32 rgb, float alpha) {
-    return rgb << 8 | sat8((int)alpha);
-}
-static void shards(const Impact *h, unsigned age) {
+static void shards(const Impact *h, unsigned age, int pilot) {
     if (age >= FLIGHT)
         return;
     float fade = 1 - age / (float)FLIGHT;
-    for (int i = 0; i < SHARDS; i++) {
+    for (int i = pilot & 1; i < SHARDS; i += pilot ? 2 : 1) {
         Shard p = burst[age][i];
         float x = h->side + p.x, y = p.y, z = p.z * h->speed * .012f;
         if (y < 0 || fabsf(x) > 9)
@@ -53,10 +50,8 @@ static void shards(const Impact *h, unsigned age) {
         q[3] = local_point(x - p.lean, y - 1.6f * p.w, z - .10f, rgba(0x45ffff, 90 * fade));
     }
 }
-static void sunbeam(const Impact *h, unsigned age) {
-    if (age >= FLIGHT)
-        return;
-    float t = age / (float)FLIGHT, light = falloff(t) * saturate(4 * t + .1f);
+static void sunbeam(const Impact *h, float light) {
+    float t = (race.ticks - h->tick) / (float)FLIGHT;
     float width = 1.4f + t * 2.f, x = h->side + t * .75f;
     for (int i = 0; i < 3; i++) {
         float a = x - width + i * width * .86f;
@@ -136,14 +131,27 @@ static void update_falls(void) {
                 a = b;
             }
         }
+        // A single opening casts one shaft even if several craft cross
+        // it together. Keep every craft's spray and the brightest shaft.
+        const Impact *source[3] = {0};
+        float light[3] = {0};
         for (int j = 0; j < PILOTS; j++) {
             const Impact *h = &race.hit[k][j];
-            if (h->tick) {
-                unsigned age = race.ticks - h->tick;
-                sunbeam(h, age);
-                shards(h, age);
+            unsigned age = race.ticks - h->tick;
+            if (!h->tick || age >= FLIGHT)
+                continue;
+            shards(h, age, j);
+            float t = age / (float)FLIGHT;
+            float strength = falloff(t) * saturate(4 * t + .1f);
+            int lane = h->side < -1.5f ? 0 : h->side > 1.5f ? 2 : 1;
+            if (strength > light[lane]) {
+                light[lane] = strength;
+                source[lane] = h;
             }
         }
+        for (int lane = 0; lane < 3; lane++)
+            if (source[lane])
+                sunbeam(source[lane], light[lane]);
         curtain = seal(&sheet);
         shafts = seal(&scatter);
         break;

@@ -44,4 +44,12 @@ Pack **unscaled** dimensions into both PPF size registers, with the rotated widt
 - **Flush and invalidate the framebuffer before restoring color reads for blending.** Skipping that transition changed 48,321 pixels across 96 left-eye views. With it, every RGB565 pixel matched the always-readable baseline. Native stereo dropped to 6.19 ms at the same starting line.
 - **Move hot geometry selectively.** A later Tidelock build moved 920 KiB of track vertices and 55.125 KiB of shared road and sea indices from FCRAM to free VRAM ranges. Over 11 fixed stereo views, 27 frames each, the mean fell from 8.89 to 8.50 ms. All 11 left-eye images matched.
 
+## Tidelock
+
+[Exozone Racing](../3ds/examples/race/README.md) on a New 3DS XL at 268 MHz with L2 off, core 0 only. The New 3DS memory system remains active.
+
+- **Overlap submissions.** Building the second command list while PICA drew the first eye reduced the average over 32 fixed stereo views from 11.38 to 11.07 ms.
+- **Use the second sampler.** A 16 KiB L8 panel pattern added to the projected road reflection with signed TEV addition cost 0.074 ms per frame over a 3,834-frame stereo race.
+- **Check triangle order on hardware.** Trimming the start of visible ocean rows changed low RGB565 bits in 11 of 32 stereo views. Keeping the start and trimming the end matched all 32 pairs. A separate full-steer comparison found two edge pixels different in one of 256 views with scenery culling enabled.
+
 Register references include the libn3ds [GX layout](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gx.h), [power controls](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/pdn.h) and [PICA registers](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/include/arm11/drivers/gpu_regs.h).

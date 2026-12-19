@@ -2,14 +2,19 @@
 """Offline mesh authoring. World +Z follows the racing line, X is starboard."""
 
 import struct
+import sys
 import zlib
+from array import array
 from collections import OrderedDict
 from math import sqrt
 from pathlib import Path
 
 from course import world
+from harbor import harbor
 from landmarks import gallery, halo
 from path import path_header, validate
+from sight import spans
+from sky_ray import generate_ray
 from vehicle import finish_panel, generate
 
 groups = {}
@@ -115,6 +120,7 @@ def save():
         macros.append(
             f"#define {symbol} ((Mesh){{(const Vertex *)(data+{pos}),(const u16 *)(data+{start}),{len(indices)}}})"
         )
+    spans(groups, data, macros)
     macros.append(f"_Alignas(32) static u8 data[{len(data)}];")
     for n in ("coast", "proxy"):
         macros.append(
@@ -123,7 +129,16 @@ def save():
             + "};"
         )
     Path("build/meshes.h").write_text("\n".join(macros) + "\n")
-    Path("build/world.z").write_bytes(zlib.compress(data, 9))
+    # Vertices are eight 16-bit lanes. Delta coding each lane also works
+    # across index blocks without separate headers or a lossy quantizer.
+    words = array("H", data)
+    if sys.byteorder != "little":
+        words.byteswap()
+    for i in range(len(words) - 1, 7, -1):
+        words[i] = (words[i] - words[i - 8]) & 65535
+    if sys.byteorder != "little":
+        words.byteswap()
+    Path("build/world.z").write_bytes(zlib.compress(words, 9))
 
 
 if __name__ == "__main__":
@@ -132,6 +147,8 @@ if __name__ == "__main__":
     world(group, poly, beam, tint, mix, color, box)
     gallery(group, poly)
     halo(group, poly)
+    generate_ray(group, poly, mix)
+    harbor(group, poly, box, beam)
     group("horizon")
     poly(
         [(-500, -0.66, 1), (500, -0.66, 1), (500, -0.66, 490), (-500, -0.66, 490)],

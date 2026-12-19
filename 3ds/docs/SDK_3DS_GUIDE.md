@@ -51,6 +51,8 @@ Call `d3_process_events_and_scan_input()` once per [game tick](../../docs/SDK_GE
 
 The SDK runs on ARM11 core 0 by default. On supported New 3DS hardware it requests 804 MHz and enables L2. Use `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` to profile at 268 MHz with L2 off. Verify the [actual clock and cache settings](../sdk/README.md#application-contract) before comparing results. This keeps the New 3DS memory configuration.
 
+The SDK starts each C or Rust image in VFP11 RunFast mode. Small values can flush to zero and NaNs use the default payload. See the [floating-point startup settings](../sdk/README.md#application-contract) before porting numerical code.
+
 At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the upper screen's pixel count.
 
 - **Keep frequently accessed state compact.** The 16 KiB L1 data cache also holds stack and other working data. On a New 3DS XL at 804 MHz, dependent reads took about 5 ns in L1 and 34 ns in L2. Old 3DS has no L2.
@@ -68,6 +70,8 @@ At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the up
 ## Draw with PICA
 
 Use the [raw GPU calls](../sdk/README.md#pica-submission) for hardware rendering. The application controls the shaders, PICA registers and VRAM layout. Keep render targets and linear LCD pages in VRAM. Bake reusable geometry in FCRAM, clean it once and share it between the eyes. See the [GPU notes](../../docs/3DS_GPU_NOTES.md) for timings and hardware pitfalls.
+
+Build [Exozone Racing](../examples/race/README.md) with `make race` for a complete stereo example with a shared reflection pass, track visibility lists and CSND music.
 
 ## Scratchpad memory
 

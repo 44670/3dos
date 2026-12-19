@@ -29,7 +29,7 @@ SDK_RUSTFLAGS = -Ctarget-cpu=mpcore -Cpanic=abort -Cdebuginfo=0 \
     --remap-path-prefix=$(CURDIR)=. \
     --remap-path-prefix=$(shell rustc +$(NIGHTLY) --print sysroot)=/rust
 
-.PHONY: 3ds all test sd kit check fmt sdk portable source install-udev release check-release
+.PHONY: 3ds all test sd kit check fmt sdk portable source install-udev release check-release race
 3ds: all
 all: $(OUT)/3dos.firm $(OUT)/demo.3dox $(OUT)/hello.3dox $(OUT)/menu.3dox
 
@@ -53,6 +53,11 @@ SDK_DEBUG_LIB := $(D3_SDK)/lib/lib3dos-debug.a
 SDK_CRT := $(D3_SDK)/lib/crt0.o $(D3_SDK)/lib/crt0-debug.o
 CORE_INPUTS := Cargo.toml Cargo.lock sdk/Cargo.toml sdk/README.md $(wildcard sdk/src/*.rs)
 sdk: $(D3_FILES) $(D3_PACK) $(D3_SDK)/tools/transfer.py $(D3_SDK)/tools/transfer.3dox $(SDK_LIB) $(SDK_DEBUG_LIB) $(SDK_CRT) source
+
+# Optional PICA example with its own authoring tools and portlibs.
+race: $(D3_FILES) $(D3_PACK) $(SDK_LIB) $(SDK_DEBUG_LIB) $(SDK_CRT)
+	$(MAKE) -C 3ds/examples/race
+	cp 3ds/examples/race/build/race.3dox $(OUT)/race.3dox
 
 portable: | $(OUT)
 	$(PYTHON) 3ds/tools/kit.py $(OUT) --portable

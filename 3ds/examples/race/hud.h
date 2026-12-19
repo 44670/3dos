@@ -25,8 +25,59 @@ static const char glyphs[64][7] = {
     ['Y' - 32] = {17, 17, 10, 4, 4, 4, 4},     ['Z' - 32] = {31, 1, 2, 4, 8, 16, 31},
     ['/' - 32] = {1, 1, 2, 4, 8, 16, 16},      [':' - 32] = {0, 4, 4, 0, 4, 4, 0},
     ['.' - 32] = {0, 0, 0, 0, 0, 6, 6},        ['-' - 32] = {0, 0, 0, 31, 0, 0, 0}};
+// The logo and route fit in the two gaps between the font and the lamp sprites.
+static void logo(u16 *pixels) {
+    // Seven cut-out letters. The X is the team's vermilion wing marking.
+    const char *word = "EXOZONE";
+    for (int i = 0; i < 7; i++)
+        for (int y = 0; y < 13; y++)
+            for (int x = 0; x < 14; x++) {
+                int a = x < 7 ? x : 13 - x, b = y < 6 ? y : 12 - y;
+                bool ink = false;
+                switch (word[i]) {
+                case 'E':
+                    ink = b < 3 || x < 3 || (b >= 5 && x < 11);
+                    break;
+                case 'X':
+                    ink = abs(a - b) <= 2;
+                    break;
+                case 'O':
+                    ink = (a < 3 || b < 3) && a + b >= 2;
+                    break;
+                case 'Z':
+                    ink = b < 3 || abs(x + y - 13) <= 2;
+                    break;
+                case 'N':
+                    ink = a < 3 || abs(x - y) <= 2;
+                    break;
+                }
+                if (ink)
+                    pixels[tile_offset(16 * i + x, 44 + y, 256)] = i == 1  ? 0xf62f
+                                                                   : y < 8 ? 0xffff
+                                                                           : 0xadff;
+            }
+}
+static int route_x(Track p) {
+    return nearest(4 + p.x * .080f);
+}
+static int route_y(Track p) {
+    return nearest(17 - p.z * .078f);
+}
+static void route_texture(u16 *pixels) {
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < COURSE / STEP; i++) {
+            int x = route_x(path[i]), y = route_y(path[i]);
+            for (int a = -2; a <= 2; a++)
+                for (int b = -2; b <= 2; b++)
+                    if (a * a + b * b <= (pass ? 1 : 5))
+                        pixels[tile_offset(x + a, 86 + y + b, 256)] = pass ? 0x7dfe : 0x012e;
+        }
+    }
+}
 static void bake_atlas(void) {
     static _Alignas(32) u16 pixels[256 * 128];
+    logo(pixels);
+    route_texture(pixels);
     for (int i = 0; i < 64; i++)
         for (int y = 0; y < 7; y++)
             for (int x = 0; x < 5; x++) {
@@ -97,25 +148,71 @@ static void stamp(int x, int y, unsigned ticks, u32 c) {
     clock[6] += cs % 10;
     label(x, y, clock, 1, c);
 }
+static void title(int y) {
+    strip(132, y, 130, 21, 6, 0x061833f8);
+    strip(127, y, 3, 21, 6, AMBER);
+    strip(264, y, 3, 21, 6, AQUA);
+    sprite(143, y + 4, 110, 13, 4, 0, 44, 110, 13, WHITE);
+}
+static void pointer(float x, float y, Track t, float r, u32 tint) {
+    Vertex *p = reserve_quad(&overlay);
+    float fx = r * t.s, fy = -r * t.c;
+    p[0] = point(q5(x + fx), q5(y + fy), 0, tint, 3200, 1600);
+    p[1] = point(q5(x - .64f * fx - .75f * fy), q5(y - .64f * fy + .75f * fx), 0, tint, 3200, 1600);
+    p[2] = point(q5(x - .27f * fx), q5(y - .27f * fy), 0, tint, 3200, 1600);
+    p[3] = point(q5(x - .64f * fx + .75f * fy), q5(y - .64f * fy - .75f * fx), 0, tint, 3200, 1600);
+}
+static void route(void) {
+    static const u32 dots[] = {WHITE, 0xffab15ff, 0xcf66ffff, 0x25ffcaff, 0xff396aff};
+    int x = 8, y = 189;
+    strip(-11, y, 92, 44, 9, 0x011127a8);
+    sprite(x, y + 1, 72, 42, 0, 0, 86, 72, 42, WHITE);
+    strip(x + 3, y + 14, 3, 9, 0, AMBER);
+    for (int i = PILOTS - 1; i >= 0; i--) {
+        const Craft *craft = &race.craft[i];
+        Track p = sample(craft->distance);
+        float lane = craft->side * .83f;
+        int u = x + route_x(p) + nearest(lane * p.c);
+        int v = y + 1 + route_y(p) + nearest(lane * p.s);
+        if (i) {
+            sprite(u - 2, v - 2, 5, 5, 0, 128, 0, 64, 64, 0x03132bff);
+            strip(u - 1, v - 1, 3, 3, 0, dots[i]);
+        } else {
+            pointer(u, v, p, 5.5f, 0x022345ff);
+            pointer(u, v, p, 4, WHITE);
+        }
+    }
+}
 static void start_lights(int state) {
-    strip(141, 20, 110, 34, 8, 0x04122bf4);
-    strip(147, 18, 110, 2, 1, 0xbde2f4ff);
-    strip(141, 54, 110, 1, 0, 0x5dd4edff);
+    if (state < 4)
+        title(6);
+    strip(141, 28, 110, 30, 7, 0x04122bf4);
+    strip(141, 58, 110, 1, 0, 0x5dd4edff);
     for (int i = 0; i < 3; i++) {
         int x = 170 + 30 * i;
         u32 color = state == 4 ? 0x21ff95ff : 0xff3321ff;
-        sprite(x - 13, 24, 26, 26, 0, 128, 0, 64, 64, 0x445978ff);
-        sprite(x - 12, 25, 24, 24, 0, 128, 0, 64, 64, 0x010819ff);
-        sprite(x - 10, 27, 20, 20, 0, 128, 0, 64, 64, i < state ? color : 0x28324aff);
+        sprite(x - 13, 30, 26, 26, 0, 128, 0, 64, 64, 0x445978ff);
+        sprite(x - 12, 31, 24, 24, 0, 128, 0, 64, 64, 0x010819ff);
+        sprite(x - 10, 33, 20, 20, 0, 128, 0, 64, 64, i < state ? color : 0x28324aff);
         if (i < state) {
-            sprite(x - 22, 15, 44, 44, 0, 192, 0, 64, 64, color);
-            sprite(x - 6, 29, 12, 5, 0, 128, 0, 64, 64, 0xffeee18c);
+            sprite(x - 22, 21, 44, 44, 0, 192, 0, 64, 64, color);
+            sprite(x - 6, 35, 12, 5, 0, 128, 0, 64, 64, 0xffeee18c);
         }
     }
-    strip(154, 56, 87, 13, 3, INK);
-    label(160, 59, state == 4 ? "    GO       " : "  TIDELOCK   ", 1, state == 4 ? AQUA : WHITE);
+    strip(154, 60, 87, 13, 3, INK);
+    label(state == 4 ? 194 : 176, 63, state == 4 ? "GO" : "TIDELOCK", 1, state == 4 ? AQUA : WHITE);
+}
+static void lap_banner(void) {
+    int k = race.lap - 1;
+    if (k < 0 || race.ticks - race.splits[k] > 91)
+        return;
+    strip(127, 8, 138, 22, 6, INK);
+    strip(127, 30, 138, 2, 0, k ? AMBER : AQUA);
+    label(141, 15, k ? "FINAL LAP" : "LAP 2 / 3", 1, WHITE);
+    stamp(211, 15, race.splits[k] - (k ? race.splits[k - 1] : 0), k ? AMBER : AQUA);
 }
 static void end_card(void) {
+    title(11);
     strip(90, 37, 199, 161, 21, 0x03132bf2);
     strip(111, 34, 199, 3, 0, AQUA);
     strip(90, 198, 199, 2, 0, AMBER);
@@ -124,11 +221,20 @@ static void end_card(void) {
     pos[1] += race.rank;
     label(135, 79, pos, 1, AMBER);
     stamp(222, 79, race.ticks, AQUA);
+    unsigned best = race.ticks;
+    for (int i = 0; i < LAPS; i++) {
+        unsigned t = race.splits[i] - (i ? race.splits[i - 1] : 0);
+        if (t < best)
+            best = t;
+    }
     for (int i = 0; i < LAPS; i++) {
         char lap[] = "LAP 1";
         lap[4] += i;
         label(135, 101 + i * 16, lap, 1, WHITE);
-        stamp(222, 101 + i * 16, race.splits[i] - (i ? race.splits[i - 1] : 0), WHITE);
+        unsigned t = race.splits[i] - (i ? race.splits[i - 1] : 0);
+        if (t == best)
+            label(177, 101 + i * 16, "BEST", 1, AMBER);
+        stamp(222, 101 + i * 16, t, t == best ? AMBER : WHITE);
     }
     strip(124, 154, 142, 1, 0, 0x4a7996ff);
     label(130, 170, "X RETRY    SELECT LEAVE", 1, AQUA);
@@ -139,6 +245,7 @@ static void update_hud(void) {
     if (race.lap == LAPS) {
         end_card();
     } else {
+        route();
         strip(-10, 7, 65, 26, 6, INK);
         strip(56, 7, 3, 26, 6, AMBER);
         digit(9, 10, race.rank, WHITE);
@@ -156,18 +263,26 @@ static void update_hud(void) {
         for (int i = 0; i < 16; i++)
             strip(315 + 5 * i, 223, 4, 5, 1,
                   v->charge * 16 >= i + 1 ? (i < 8 ? 0x2eeefbff : AMBER) : 0x354963ff);
-        if (race.drafting || v->charge >= .5f) {
+        if (race.drafting || v->charge >= .5f || v->boost > .5f) {
             strip(330, 182, 81, 13, 4, INK);
-            label(340, 185, race.drafting ? "IN TOW" : "R BOOST", 1, AQUA);
+            label(337, 185,
+                  race.drafting      ? "SLIPSTREAM"
+                  : v->charge >= .5f ? "R BOOST"
+                                     : "SURGE",
+                  1, v->charge >= .5f ? AMBER : AQUA);
         }
         if (race.paused) {
-            strip(87, 67, 210, 99, 16, 0x03132bf2);
+            title(43);
+            strip(87, 67, 210, 117, 16, 0x03132bf2);
             label(164, 79, "PAUSED", 2, WHITE);
             label(113, 109, "A GAS    B BRAKE    R BOOST", 1, AQUA);
-            label(113, 127, "X RESTART", 1, AQUA);
-            label(113, 145, "START RESUME   SELECT LEAVE", 1, WHITE);
+            label(113, 127, "PAD STEER           X RETRY", 1, AQUA);
+            label(113, 145, music ? "Y MUSIC ON" : "Y MUSIC OFF", 1, AMBER);
+            label(113, 163, "START RESUME   SELECT LEAVE", 1, WHITE);
         } else if (lamps())
             start_lights(lamps());
+        else
+            lap_banner();
     }
     hud = seal(&overlay);
 }

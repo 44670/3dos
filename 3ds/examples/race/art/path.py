@@ -8,6 +8,8 @@ LENGTH = 2048
 STEP = 4
 FALLS = (1, 4, 9, 13)
 PADS = (0, -2.35, 2.35, 0, 2.35, 0, -2.35, 2.35)
+RAILS = ((1293, 34, 22), (1518, -48, 21), (1595, -36, 24))
+CORE = (1446, 36, 37)
 
 
 def gate_radius(sector):
@@ -66,6 +68,13 @@ def path_header():
         print("// SPDX-License-Identifier: GPL-3.0-only", file=f)
         print(f"#define COURSE {LENGTH}\n#define STEP {STEP}", file=f)
         print(f"#define FALL_COUNT {len(FALLS)}", file=f)
+        print(
+            f"enum {{ PORT_CENTER={CORE[0]}, PORT_SIDE={CORE[1]}, PORT_HEIGHT={CORE[2]} }};", file=f
+        )
+        print("static const struct { int d, dx, y; } rails[] = {", file=f)
+        for rail in RAILS:
+            print("    {%d,%d,%d}," % rail, file=f)
+        print("};", file=f)
         print(
             "static const int falls[FALL_COUNT]={"
             + ",".join(str(128 * i + 55) for i in FALLS)

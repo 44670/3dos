@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "raster.h"
 #include "drive.h"
+#include "sound.h"
 #include "bake.h"
 static unsigned pdc;
 static bool stereo;
@@ -13,11 +14,11 @@ static unsigned frames;
 static u32 previous;
 // Only a transition of the physical switch changes the LCD timings.
 // If the driver falls back to mono, leave it there until the next transition.
-static void read_slider(void) {
+static bool read_slider(void) {
     static int last = -1;
     int value = d3_3ds_get_3d_slider();
-    if (value < 0)
-        return;
+    if (value < 0 || value == last)
+        return false;
     bool enabled = value > 0;
     if (last < 0 || enabled != (last > 0)) {
         (void)d3_3ds_set_top_mode(enabled ? D3_TOP_3D : D3_TOP_WIDE);
@@ -30,28 +31,57 @@ static void read_slider(void) {
     }
     last = value;
     depth_level = value * .01f;
+    return true;
 }
-static void show(void) {
-    const d3_color *left = (const d3_color *)(SCAN(pdc));
+static void show(unsigned page) {
+    const d3_color *left = (const d3_color *)(SCAN(page));
     const d3_color *right = stereo ? left + PAGE_BYTES / 2 : NULL;
     if (!d3_3ds_gpu_present(left, right, (d3_color *)BLACK))
         d3_debug_log("LCD sync timeout\n");
     stereo = d3_3ds_top_mode() == D3_TOP_3D;
-    pdc ^= 1;
 }
 typedef struct {
     u32 cpu, mirror, eye[2], transfer, frame, interval;
 } Times;
-static Times total;
-static unsigned count, peak, missed;
-static void frame(void) {
-    u32 before = d3_time_us();
+typedef struct {
+    Times total;
+    unsigned count, peak, peak_at, missed, max_bytes;
+} Timing;
+static Timing race_time;
+static void tally(Times elapsed, unsigned bytes) {
+    Timing *t = &race_time;
+    ++t->count;
+    t->total.cpu += elapsed.cpu;
+    t->total.mirror += elapsed.mirror;
+    t->total.eye[0] += elapsed.eye[0];
+    t->total.eye[1] += elapsed.eye[1];
+    t->total.transfer += elapsed.transfer;
+    t->total.frame += elapsed.frame;
+    t->total.interval += elapsed.interval;
+    if (elapsed.frame > t->peak) {
+        t->peak = elapsed.frame;
+        t->peak_at = (unsigned)race.craft[0].distance % COURSE;
+    }
+    if (bytes > t->max_bytes)
+        t->max_bytes = bytes;
+    t->missed += elapsed.interval > 22000;
+    if (t->count % 240 == 0 || race.lap == LAPS) {
+        printf("n=%u t=%u prep=%lu wait=%lu eyes=%lu+%lu ppf=%lu render=%lu peak=%u at=%u dt=%lu "
+               "misses=%u list=%u\n",
+               t->count, (unsigned)race.craft[0].distance, t->total.cpu / t->count,
+               t->total.mirror / t->count, t->total.eye[0] / t->count, t->total.eye[1] / t->count,
+               t->total.transfer / t->count, t->total.frame / t->count, t->peak, t->peak_at,
+               t->total.interval / t->count, t->missed, t->max_bytes);
+        fflush(stdout);
+    }
+}
+static void frame(u32 before) {
     Times elapsed = {0};
     calls = triangles = 0;
     unsigned bytes[3] = {0};
     bool first = !frames;
-    // Mirror geometry is immutable. Start it first and let P3D work while
-    // core 0 prepares particles, the HUD and the two eye streams.
+    // Overlap each list with the work needed for the next pass.
+    // The mirror only reads immutable meshes. Both eyes share the effects.
     clear_surface(reflection_target);
     begin(0, reflection_target, first);
     mirror();
@@ -62,13 +92,12 @@ static void frame(void) {
     update_falls();
     water_detail();
     update_trails();
+    update_effects();
     light_hull();
     update_hud();
-    for (unsigned i = 0; i <= stereo; i++) {
-        begin(i + 1, eye_target[i], false);
-        render(i);
-        bytes[i + 1] = finish();
-    }
+    begin(1, eye_target[0], false);
+    render(0);
+    bytes[1] = finish();
     u32 now = d3_time_us();
     elapsed.cpu = now - before;
     wait(DONE_LIST);
@@ -81,6 +110,11 @@ static void frame(void) {
             wait(DONE_FILLS);
         }
         submit(i + 1, bytes[i + 1]);
+        if (!i && stereo) {
+            begin(2, eye_target[1], false);
+            render(1);
+            bytes[2] = finish();
+        }
         wait(DONE_LIST);
         elapsed.eye[i] = d3_time_us() - now;
         if (i)
@@ -91,7 +125,8 @@ static void frame(void) {
     wait(DONE_COPY);
     elapsed.transfer = d3_time_us() - now;
     elapsed.frame = d3_time_us() - before;
-    show();
+    show(pdc);
+    pdc ^= 1;
     now = d3_time_us();
     elapsed.interval = now - previous;
     previous = now;
@@ -102,29 +137,8 @@ static void frame(void) {
                elapsed.cpu, elapsed.mirror, elapsed.eye[0], elapsed.eye[1], elapsed.transfer);
         fflush(stdout);
     }
-    if (frames > 2) {
-        count++;
-        total.cpu += elapsed.cpu;
-        total.mirror += elapsed.mirror;
-        total.eye[0] += elapsed.eye[0];
-        total.eye[1] += elapsed.eye[1];
-        total.transfer += elapsed.transfer;
-        total.frame += elapsed.frame;
-        total.interval += elapsed.interval;
-        if (peak < elapsed.frame)
-            peak = elapsed.frame;
-        missed += elapsed.interval > 22000;
-        if (count == 120) {
-            printf("n=%u t=%d prep=%lu wait=%lu eyes=%lu+%lu ppf=%lu render=%lu peak=%u dt=%lu "
-                   "misses=%u\n",
-                   frames, (int)race.craft[0].distance, total.cpu / count, total.mirror / count,
-                   total.eye[0] / count, total.eye[1] / count, total.transfer / count,
-                   total.frame / count, peak, total.interval / count, missed);
-            fflush(stdout);
-            total = (Times){0};
-            count = peak = missed = 0;
-        }
-    }
+    if (race.ticks == race_time.count + 1)
+        tally(elapsed, bytes[1] > bytes[2] ? bytes[1] : bytes[2]);
     ++frames;
 }
 int main(void) {
@@ -141,6 +155,7 @@ int main(void) {
     bake_atlas();
     bake_caustics();
     bake_burst();
+    bake_audio();
     printf("Prebaked in %lu us\n", d3_time_us() - load);
     wait(D3_GPU_FILL0);
     reset_race();
@@ -151,11 +166,16 @@ int main(void) {
     fflush(stdout);
     u32 buttons = 0;
     bool freeze = false, auto_drive = false;
+    unsigned refresh = 0;
+    bool redraw = true;
     for (;;) {
+        u32 before = d3_time_us();
         d3_input in = d3_process_events_and_scan_input();
         const d3_gamepad *pad = &in.pad[0];
         u32 keys = pad->buttons, down = keys & ~buttons;
         buttons = keys;
+        if (down & D3_BUTTON_X)
+            auto_drive = false;
         char command[D3_DEBUG_LINE_SIZE];
         if (d3_debug_active() && d3_debug_readline(command, sizeof(command)) > 0) {
             if (!strcmp(command, "run"))
@@ -169,6 +189,10 @@ int main(void) {
                 down |= D3_BUTTON_X;
             } else if (command[0] >= '0' && command[0] <= '9') {
                 reset_race();
+                auto_drive = false;
+                race_time = (Timing){0};
+                remembered = 0;
+                redraw = true;
                 float d = atoi(command) & (COURSE - 1);
                 for (int i = 0; i < PILOTS; i++) {
                     race.craft[i].distance += d - grid_line;
@@ -191,12 +215,20 @@ int main(void) {
         }
         if (down & D3_BUTTON_BACK)
             break;
-        if (has_slider && !(frames & 3))
-            read_slider();
-        if (down & D3_BUTTON_START)
+        if (has_slider && !(refresh++ & 3))
+            redraw |= read_slider();
+        if ((down & D3_BUTTON_START) && race.lap < LAPS) {
             race.paused = !race.paused;
+            redraw = true;
+        }
+        if ((down & D3_BUTTON_Y) && race.paused) {
+            music = !music;
+            redraw = true;
+        }
         if (down & D3_BUTTON_X) {
             reset_race();
+            remembered = oldest = 0;
+            race_time = (Timing){0};
             freeze = false;
         }
         float x = steering_axis(pad->lx);
@@ -204,15 +236,27 @@ int main(void) {
             x = -1;
         if (keys & D3_BUTTON_DPAD_RIGHT)
             x = 1;
-        if (!freeze) {
+        if (!freeze && !race.paused && race.lap < LAPS) {
+            redraw = true;
             int lap = race.lap;
             step_race(auto_drive ? pilot(0) : x, auto_drive || (keys & D3_BUTTON_A),
                       keys & D3_BUTTON_B, auto_drive || (keys & D3_BUTTON_RB));
             if (race.lap != lap)
                 printf("LAP %u ticks=%u rank=%u\n", race.lap, race.ticks, race.rank);
         }
-        frame();
+        soundtrack(freeze);
+        if (redraw) {
+            frame(before);
+            redraw = false;
+        } else {
+            // Reuse the last complete pair until input or depth changes.
+            // The next render still owns the opposite physical page.
+            show(pdc ^ 1);
+            previous = d3_time_us();
+        }
     }
+    if (sound_ready)
+        d3_audio_stop_all();
     (void)d3_3ds_set_top_mode(D3_TOP_2D);
     return 0;
 }

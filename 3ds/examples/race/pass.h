@@ -1,8 +1,90 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "effects.h"
+static bool in_port(void) {
+    float d = gap(race.craft[0].distance, PORT_CENTER);
+    return d > -476 && d < 275;
+}
+static C3D_Mtx reactor(const C3D_Mtx *view) {
+    Track a = sample(PORT_CENTER);
+    C3D_Mtx model = *view;
+    Mtx_Translate(&model, a.x + PORT_SIDE * a.c, PORT_HEIGHT, a.z - PORT_SIDE * a.s, true);
+    return model;
+}
+static void port_lights(const C3D_Mtx *view) {
+    float d = gap(race.craft[0].distance, PORT_CENTER);
+    if (d < -476 || d > 60)
+        return;
+    C3D_Mtx p = reactor(view);
+    Mtx_RotateY(&p, race.yaw, true);
+    Mtx_Translate(&p, 0, 0, -4, true);
+    set_material(&radiance);
+    blend(false);
+    draw_mesh(&p, PLASMA);
+    blend(true);
+    draw_mesh(&p, SUNBURST);
+    set_material(NULL);
+}
+static void transit(const C3D_Mtx *view) {
+    for (unsigned i = 0; i < sizeof(rails) / sizeof(*rails); i++) {
+        float d = gap(race.craft[0].distance, rails[i].d);
+        if (d < -210 || d > 8)
+            continue;
+        Track track = sample(rails[i].d);
+        C3D_Mtx p = *view;
+        Mtx_Translate(&p, track.x, track.y + rails[i].y, track.z, true);
+        Mtx_RotateY(&p, atan2f(rails[i].dx, 132), true);
+        float t = race.clock * (.16f + .015f * i) + .172f * i;
+        float z = 315 * (t - floorf(t) - .5f);
+        Mtx_Translate(&p, 0, 0, i & 1 ? -z : z, true);
+        draw_mesh(&p, EXPRESS);
+    }
+}
+static void shoal(const C3D_Mtx *view) {
+    float d = gap(race.craft[0].distance, 828);
+    if (d < -255 || d > 118)
+        return;
+    // Choreograph the crossing by course distance so a slow racer can see
+    // the same flyover. The wing phases advance with simulation time.
+    Track a = sample(883 + .34f * d);
+    float yaw = atan2f(a.s, a.c);
+    unsigned cycle = (unsigned)(race.clock * 29.f);
+    for (int i = 0; i < 3; i++) {
+        float wing = i ? .37f : .83f;
+        float side = .55f * d - (i == 1 ? 66 : i == 2 ? 23 : 0);
+        float along = i == 1 ? 21 : i == 2 ? -11 : 0;
+        C3D_Mtx p = *view;
+        Mtx_Translate(&p, a.x + side * a.c + along * a.s,
+                      64 + .113f * d + 1.7f * sinf(race.clock * 2 + i) +
+                          (i == 1   ? 6
+                           : i == 2 ? -5
+                                    : 0),
+                      a.z - side * a.s + along * a.c, true);
+        Mtx_RotateY(&p, yaw + .77f, true);
+        Mtx_RotateZ(&p, .36f + .07f * sinf(race.clock * 1.67f + i), true);
+        Mtx_Scale(&p, wing, wing, wing);
+        draw_mesh(&p, (Mesh){glider[(cycle + i * 19) & 63], SKY_RAY.indices, SKY_RAY.count});
+    }
+}
 static void landmarks(const C3D_Mtx *view, bool reflected) {
+    shoal(view);
     float d = gap(race.craft[0].distance, 292);
     if (d > -225 && d < 252)
-        draw_mesh(view, reflected ? GALLERY_MIRROR : GALLERY);
+        draw_mesh(view, reflected ? GALLERY_MIRROR : vista()->gallery);
+    if (in_port()) {
+        if (!reflected)
+            set_material(&facade);
+        draw_mesh(view, reflected ? HARBOR_ECHO : vista()->harbor);
+        if (!reflected)
+            set_material(NULL);
+        transit(view);
+        C3D_Mtx p = reactor(view);
+        draw_mesh(&p, PEDESTAL);
+        draw_mesh(&p, BURNER);
+        Mtx_RotateX(&p, .18f, true);
+        Mtx_RotateZ(&p, -.07f, true);
+        Mtx_RotateY(&p, race.clock * .21f, true);
+        draw_mesh(&p, FLYWHEEL);
+    }
     float offset = gap(race.craft[0].distance, 928);
     if (offset < -355 || offset > 35)
         return;
@@ -32,12 +114,17 @@ static void mirror(void) {
     depth(false, false);
     set_material(&orbit);
     draw_mesh(&p, SKY);
+    mist(true);
     Mtx_Translate(&p, -race.x, race.y, -race.z, true);
     depth(true, true);
     set_material(NULL);
     landmarks(&p, true);
     for (int i = 0; i < 3; i++)
         draw_mesh(&p, proxy[(race.zone + i) & 15]);
+    mist(false);
+    depth(true, false);
+    port_lights(&p);
+    blend(false);
 }
 static void project(float yaw, float x, float y, float z) {
     C3D_Mtx m;
@@ -70,13 +157,16 @@ static void render(int eye) {
     flat_uv();
     C3D_Mtx lens;
     Mtx_PerspTilt(&lens, 1.115f + player->boost * .049f, 5.0f / 3.0f, 1.3f, 525, true);
-    eye_depth(stereo ? (eye ? -depth_level : depth_level) : 0);
+    float offset = stereo ? (eye ? -depth_level : depth_level) : 0;
+    eye_depth(offset);
     lens.r[0].z += race.dy;
+    Mtx_RotateZ(&lens, race.roll, true);
     C3D_Mtx sky = lens;
     Mtx_RotateY(&sky, -race.yaw, true);
     depth(false, false);
     set_material(&orbit);
     draw_mesh(&sky, SKY);
+    mist(true);
     set_material(NULL);
     depth(true, true);
     C3D_Mtx ocean = lens;
@@ -87,22 +177,28 @@ static void render(int eye) {
     Mtx_Translate(&m, -race.x, 0, -race.z, true);
     landmarks(&m, false);
     for (int i = 0; i < 3; i++)
-        draw_mesh(&m, coast[(race.zone + i) & 15]);
+        draw_mesh(&m, vista()->coast[i]);
     set_material(&reflection);
     project(race.yaw, race.x, race.y - 2 * player->pose.road, race.z);
+    detail_map(DECK, offset);
     draw_road(&m);
+    detail_map(0, offset);
     C3D_Mtx water = ocean;
     float wx = water_offset(race.x), wz = water_offset(race.z);
     Mtx_RotateY(&water, -race.yaw, true);
     Mtx_Translate(&water, -wx, 0, -wz, true);
     project(race.yaw, wx, race.y, wz);
     unsigned f = (unsigned)(race.clock * 30) & (WAVE_FRAMES - 1);
-    draw_mesh(&water, (Mesh){waves[f], sea_indices, 6 * CELLS * CELLS});
+    int heading = nearest(race.yaw * (SEA_HEADINGS / 6.28318531f)) & (SEA_HEADINGS - 1);
+    Mesh sea = sectors[heading][(wx >= 0) + 2 * (wz >= 0)];
+    sea.v = waves[f];
+    draw_mesh(&water, sea);
     flat_uv();
     set_material(NULL);
     draw_mesh(&ocean, HORIZON);
     window(&m, LIGHTS, race.chunk, 13, 128);
     window(&m, CHEVRONS, race.zone, 3, 16);
+    mist(false);
     static const Mesh rival[PILOTS - 1] = {MANTA, RAY, KITE, EEL};
     // The chase camera is behind the cockpit. Cull craft that could pass
     // between it and the pilot. A lapped opponent still occupies the course.
@@ -138,8 +234,13 @@ static void render(int eye) {
     blend(true);
     set_material(&sunlight);
     draw_mesh(&water, (Mesh){glints, quads, 6});
+    set_material(&radiance);
+    draw_mesh(&m, glitter);
+    draw_mesh(&m, halos);
     set_material(NULL);
+    port_lights(&m);
     draw_mesh(&m, wakes);
+    draw_mesh(&m, streaks);
     draw_mesh(&tail[0], SHINE);
     C3D_Mtx jet = hull[0];
     float jet_length =
