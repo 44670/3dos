@@ -89,9 +89,19 @@ static void finish(void) {
     assert(race.lap == LAPS && race.ticks == race.splits[LAPS - 1]);
     assert(race.splits[0] && race.splits[0] < race.splits[1] && race.splits[1] < race.splits[2]);
     assert(voices[3] == 4 && voices[4] > 0 && voices[6] == LAPS * FALL_COUNT);
+    assert(voices[21] + voices[22] == BREAK_COUNT);
+    assert(voices[23] + voices[24] == BREAK_COUNT);
+    for (int i = 0; i < BREAK_COUNT; ++i) {
+        int lap = breaches[i].lap - 1;
+        assert(race.broken[i] > (lap ? race.splits[lap - 1] : 0));
+        assert(race.broken[i] + IMPACT_FRAME < race.splits[lap]);
+    }
     assert(voices[7] == LAPS - 1 && voices[MUSIC_VOICE]);
     step_race(0, false, true, false);
     assert(race.ticks == race.splits[LAPS - 1]);
+    reset_race();
+    for (int i = 0; i < BREAK_COUNT; ++i)
+        assert(!race.broken[i]);
 }
 int main(void) {
     controls();

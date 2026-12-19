@@ -51,7 +51,7 @@ static const Surface reflection_target = {0x183e0000, A0 + 0x60000, 256, 128};
 static const Texture orbit = {0x18100000, 1024, 512, 6, GPU_RGB565};
 static const Texture reflection = {0x183e0000, 256, 128, 6 | GPU_TEXTURE_MODE(GPU_TEX_PROJECTION),
                                    GPU_RGB565};
-static _Alignas(128) u32 words[3][4096];
+static _Alignas(128) u32 words[4][4096];
 static inline void drain(void) {
     __asm__ volatile("mcr p15,0,%0,c7,c10,4" ::"r"(0) : "memory");
 }

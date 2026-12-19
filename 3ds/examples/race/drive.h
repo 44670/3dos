@@ -28,6 +28,7 @@ typedef struct {
 typedef struct {
     Craft craft[PILOTS];
     Impact hit[FALL_COUNT][PILOTS];
+    unsigned broken[BREAK_COUNT];
     Impact scrape;
     float scrape_at;
     float x, y, z, yaw, dy, clock, roll;
@@ -257,6 +258,21 @@ static void traffic(void) {
             }
         }
 }
+// Each roof panel releases once. Start the fall about a second before
+// impact, closer to the cockpit at low speed. The event clock pauses with play.
+enum { IMPACT_FRAME = 65, ICE_STEPS = 118 };
+static void break_roof(void) {
+    const Craft *player = &race.craft[0];
+    float d = player->distance - race.lap * COURSE;
+    if (d < FLOOD_IN - 160 || d >= FLOOD_OUT)
+        return;
+    float lead = clamp(player->speed * 1.41f, 29, 146);
+    for (int k = 0; k < BREAK_COUNT; k++) {
+        float ahead = breaches[k].along - d;
+        if (!race.broken[k] && breaches[k].lap == race.lap + 1 && ahead > 0 && ahead <= lead)
+            race.broken[k] = race.ticks;
+    }
+}
 static void step_race(float input, bool accel, bool brake, bool fire) {
     if (race.paused || race.lap == LAPS)
         return;
@@ -269,6 +285,7 @@ static void step_race(float input, bool accel, bool brake, bool fire) {
         for (int i = 1; i < PILOTS; i++)
             fly(i, pilot(i), true, false, false);
         traffic();
+        break_roof();
         if (race.craft[0].distance >= grid_line + COURSE * (race.lap + 1)) {
             race.splits[race.lap++] = race.ticks;
         }

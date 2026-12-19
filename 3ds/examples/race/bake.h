@@ -344,6 +344,17 @@ static void light_hull(void) {
     const int longitude = q5(player->distance), lateral = q5(player->side);
     float fire = falloff(gap(player->distance, PORT_CENTER) / 116.f);
     unsigned ice_light = 0;
+    int amber = 0;
+    if (player->immersion > 0)
+        for (int k = 0; k < BREAK_COUNT; k++) {
+            if (!race.broken[k])
+                continue;
+            float along = gap(player->distance, breaches[k].along);
+            int age = (int)(race.ticks - race.broken[k]) - IMPACT_FRAME;
+            amber += nearest(106 * falloff(along / 17) *
+                             falloff((player->side - 2 * breaches[k].side) / 11));
+            ice_light += nearest(56 * falloff(age / 23.f) * falloff(along / 58));
+        }
     for (int k = 0; k < FALL_COUNT; k++) {
         float distance = gap(falls[k], player->distance);
         if (distance < -7 || distance > 16)
@@ -366,6 +377,10 @@ static void light_hull(void) {
             l.g = sat8(l.g + ice_light);
             l.b = sat8(l.b + ice_light);
             paint(&v, l);
+            if (amber) {
+                v.r = sat8(v.r + amber);
+                v.g = sat8(v.g + (amber >> 1));
+            }
             if (fire > 0 && v.x > -8) {
                 float glint = fire * (8 + v.x);
                 v.r = sat8(v.r + nearest(glint * 1.41f));

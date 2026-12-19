@@ -4,7 +4,7 @@
 from math import cos, exp, pi, sin
 from random import Random
 
-from path import FLOOD_IN, FLOOD_OUT, SKYLIGHTS, pose
+from path import BREACHES, FLOOD_IN, FLOOD_OUT, SKYLIGHTS, pose
 
 ENTRANCE, EXIT = 1248, 1776
 
@@ -57,6 +57,8 @@ def fault(group, poly, mix, tint):
         col = mix(col, "d5ffff", cold)
         return mix(col, ["001731", "29d5eb", "09699e", "22b5e7", "e3ffff", "ffffff"][n], open_air)
 
+    lids = {d + i for d, _, _ in BREACHES for i in (-8, 0)}
+    assert len(lids) == 2 * len(BREACHES) and all(closed(d) for d in lids)
     for d in range(1120, 1888, 8):
         for e in (-1, 1):
             sections = [wall(t, e) for t in (d, d + 8)]
@@ -70,6 +72,8 @@ def fault(group, poly, mix, tint):
                 tex = [(u, v), (u + 0.25, v), (u + 0.25, v - 0.44), (u, v - 0.44)]
                 for ids in [(0, 1, 2), (2, 3, 0)]:
                     gain = rng.uniform(0.75, 1.29)
+                    if k == 4 and d in lids:
+                        continue
                     poly(
                         [points[j] for j in ids],
                         [tint(colors[j], gain) for j in ids],
@@ -139,13 +143,54 @@ def fault(group, poly, mix, tint):
                         "060c2c",
                         "20eadd",
                     )
-                if closed(d) and rng.random() < 0.70:
+                if closed(d) and rng.random() < 0.70 and d not in lids:
                     y = wall(d, e)[5][1]
                     side, radius = e * rng.uniform(2, 9), rng.uniform(1.6, 4.2)
                     height = rng.uniform(4.5, 8) - y
                     if 1480 <= d < 1548:
                         height = max(height + 14, -9)
                     prism(d, side, y + 4, radius, height, rng.uniform(-5, 5), "080e36", "7bfbff")
+
+    # Four roof quads per breach. The renderer selects one of two states.
+    # Split the lit rim into irregular teeth. The two faces of each tooth
+    # catch cold light from the cavern and warm light from the opening.
+    chips = Random(141)
+
+    def rim(p, q, inward):
+        def at(f):
+            return tuple(x + (y - x) * f for x, y in zip(p, q))
+
+        for i in range(4):
+            a, b, c = at(i * 0.25), at((i + 1) * 0.25), at((i + chips.uniform(0.15, 0.82)) * 0.25)
+            drop = chips.uniform(0.55, 3.3)
+            tip = tuple(x + (y - x) * chips.uniform(0.12, 0.36) for x, y in zip(c, inward))
+            tip = (tip[0], c[1] - drop, tip[2])
+            cut = (c[0], c[1] - 0.53 * drop, c[2])
+            poly((a, tip, cut), ["214569", "c8ffff", "177fa3"])
+            poly((b, tip, cut), ["75dce5", "fffbe4", "318ed6"])
+            poly((a, b, cut), ["0f3854", "434384", "7adaff"])
+
+    for opened in (False, True):
+        group("daylight" if opened else "vault")
+        for center, _, _ in BREACHES:
+            for e in (-1, 1):
+                for a in (center - 8, center):
+                    points = []
+                    colors = []
+                    for t, k in ((a, 4), (a + 8, 4), (a + 8, 5), (a, 5)):
+                        x, y = wall(t, e)[k]
+                        points.append(locate(t, e * x, y))
+                        colors.append(palette(t, e, k))
+                    if opened:
+                        poly(points, ["ffd18a", "fff2cd", "ffffff", "fff7df"])
+                        p, q, r, t = points
+                        rim(p, q, r)
+                        if a < center:
+                            rim(p, t, r)
+                        else:
+                            rim(r, q, t)
+                    else:
+                        poly(points, colors, [(0, 0.8), (0.25, 0.8), (0.25, 0.36), (0, 0.36)])
 
     group("apertures")
     for d in SKYLIGHTS:
@@ -162,7 +207,7 @@ def fault(group, poly, mix, tint):
     for d in range(1120, 1888, 16):
         for e in (-1, 1):
             for k, n in [(0, 2), (2, 4), (4, 5)]:
-                if n == 5 and not ENTRANCE <= d < EXIT:
+                if n == 5 and (not ENTRANCE <= d < EXIT or d in lids or d + 8 in lids):
                     continue
                 pts, cs = [], []
                 for t, j in ((d, k), (d + 16, k), (d + 16, n), (d, n)):

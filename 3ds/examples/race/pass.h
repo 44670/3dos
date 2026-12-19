@@ -3,6 +3,9 @@
 #include "rain.h"
 #include "flood.h"
 #include "lantern.h"
+#include "pulse.h"
+#include "flare.h"
+#include "fracture.h"
 static bool in_port(void) {
     float d = gap(race.craft[0].distance, PORT_CENTER);
     return d > -476 && d < 275;
@@ -70,14 +73,27 @@ static void shoal(const C3D_Mtx *view) {
 }
 static void landmarks(const C3D_Mtx *view, bool reflected) {
     shoal(view);
+    if (visible_ice_count) {
+        if (!reflected)
+            set_material(&crystal);
+        for (unsigned i = 0; i < visible_ice_count; i++)
+            draw_mesh(view, visible_ice[i].solid);
+        set_material(NULL);
+    }
     if (vista()->rift.count) {
         if (reflected) {
             draw_mesh(view, RIFT_ECHO);
+            draw_mesh(view, vault);
+            draw_mesh(view, skylight);
         } else {
             set_material(&crystal);
-            draw_mesh(view, vista()->rift);
+            Mesh cliff = vista()->rift;
+            cliff.v = (const Vertex *)WALL_BASE;
+            draw_mesh(view, cliff);
+            draw_mesh(view, vault);
             set_material(NULL);
             draw_mesh(view, APERTURES);
+            draw_mesh(view, skylight);
         }
     }
     float d = gap(race.craft[0].distance, 292);
@@ -171,7 +187,7 @@ static C3D_Mtx place(const C3D_Mtx *m, Pose a, float bank, bool floor) {
     Mtx_RotateZ(&p, a.bank + bank, true);
     return p;
 }
-static void render(int eye) {
+static void render(int eye, bool split) {
     const Craft *player = &race.craft[0];
     opaque(true);
     flat_uv();
@@ -206,9 +222,12 @@ static void render(int eye) {
     project(race.yaw, race.x, race.y - 2 * player->pose.road, race.z);
     detail_map(DECK, offset);
     draw_road(&m);
-    Mesh stream = flood_window(176);
-    if (stream.count) {
+    if (split)
+        queue_first();
+    Mesh stream = undisturbed;
+    if (stream.count || disturbed.count) {
         ripple_map(&sunlight, offset);
+        draw_mesh(&m, disturbed);
         draw_mesh(&m, stream);
     }
     detail_map(0, offset);
@@ -277,6 +296,9 @@ static void render(int eye) {
     draw_mesh(&m, halos);
     set_material(NULL);
     port_lights(&m);
+    for (unsigned i = 0; i < visible_ice_count; i++)
+        draw_mesh(&m, visible_ice[i].luminous);
+    draw_mesh(&m, beams);
     lanterns(&m);
     draw_mesh(&m, wakes);
     draw_mesh(&m, streaks);
@@ -288,6 +310,12 @@ static void render(int eye) {
     Mtx_Scale(&jet, 1, 1, jet_length);
     draw_mesh(&jet, EXHAUST);
     draw_falls(&m);
+    if (visible_ice_count) {
+        blend(false);
+        set_material(&foam);
+        for (unsigned i = 0; i < visible_ice_count; i++)
+            draw_mesh(&m, visible_ice[i].mist);
+    }
     if (spray.count) {
         blend(false);
         set_material(&foam);

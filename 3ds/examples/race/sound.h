@@ -20,11 +20,14 @@ enum Sound {
     GLASS,
     KEYS,
     SURF,
+    CRACK,
+    CRASH,
     SOUNDS
 };
 enum { HZ = 16384, MUSIC_VOICE = 8, SURF_VOICE = 20, SIXTEENTH = 6 };
-static const unsigned length[SOUNDS] = {HZ,     HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4, HZ / 2, HZ,
-                                        HZ / 4, HZ / 4, HZ / 8, HZ / 4, HZ,     HZ / 2, HZ};
+static const unsigned length[SOUNDS] = {HZ,     HZ,     HZ,     HZ / 4, HZ / 2, HZ / 4,
+                                        HZ / 2, HZ,     HZ / 4, HZ / 4, HZ / 8, HZ / 4,
+                                        HZ,     HZ / 2, HZ,     HZ,     HZ};
 _Alignas(32) static int16_t pcm[SOUNDS][HZ];
 static float oscillator[1024];
 static bool sound_ready, music = true;
@@ -70,6 +73,16 @@ static void bake_audio(void) {
         pcm[GLASS][i] = sample16(
             saturate(t * 9) * decay *
             (wave(256 * t) * .47f + wave(258 * t) * .4f + wave(513 * t + .09f * wave(t)) * .12f));
+        // A short tensile snap, then scattered high shards over a falling rumble.
+        float snap =
+            falloff(t * 11) + .69f * falloff((t - .105f) * 24) + .54f * falloff((t - .158f) * 32);
+        float chime = wave(1273 * t + .026f * low) + .44f * wave(1840 * t) + .31f * wave(2424 * t);
+        pcm[CRACK][i] =
+            sample16(fade * (snap * (.53f * high + .34f * chime) + .22f * chime + 1.8f * slow));
+        float body =
+            wave(45 * t + 2.2f * (1 - 1 / (1 + 54 * t))) + .49f * wave(96 * t + .25f * slow);
+        pcm[CRASH][i] =
+            sample16(fade * (.51f * body + 2.02f * slow + .79f * low + (.32f - .2f * t) * high));
         if (i < HZ / 2) {
             float edge = saturate(t * 54) * sq(1 - 2 * t);
             pcm[BURST][i] =
@@ -185,6 +198,20 @@ static void soundtrack(bool hold) {
     for (int i = 0; i < FALL_COUNT; i++)
         if (race.ticks && race.hit[i][0].tick == race.ticks)
             play(6, SPRAY, HZ, 128, 0);
+    for (int k = 0; k < BREAK_COUNT; k++) {
+        if (!race.broken[k])
+            continue;
+        unsigned age = race.ticks - race.broken[k];
+        int side = breaches[k].side;
+        if (age == 0)
+            play(21 + (side > 0), CRACK, HZ - 640 + (k % 4) * 460, 77, side * 87);
+        if (age == IMPACT_FRAME) {
+            float offset = side * 5.6f - p->side;
+            int gain = 132 - (int)(fabsf(offset) * 3);
+            int pan = (int)clamp(offset * 16, -117, 117);
+            play(23 + (k & 1), CRASH, HZ - 900 + (k % 3) * 460, gain, pan);
+        }
+    }
     if (race.lap && race.ticks == race.splits[race.lap - 1])
         play(7, BELL, HZ, 119, 0);
     boost = p->boost;

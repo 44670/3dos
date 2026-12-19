@@ -9,6 +9,7 @@ static float depth_level;
 #include "hud.h"
 #include "falls.h"
 #include "trail.h"
+static void queue_first(void);
 #include "pass.h"
 static unsigned frames;
 static u32 previous;
@@ -75,20 +76,8 @@ static void tally(Times elapsed, unsigned bytes) {
         fflush(stdout);
     }
 }
-static void frame(u32 before) {
-    Times elapsed = {0};
-    calls = triangles = 0;
-    unsigned bytes[3] = {0};
-    bool first = !frames;
-    // Overlap each list with the work needed for the next pass.
-    // The mirror only reads immutable meshes. Both eyes share the effects.
-    clear_surface(reflection_target);
-    begin(0, reflection_target, first);
-    mirror();
-    bytes[0] = finish();
-    wait(DONE_FILLS);
-    submit(0, bytes[0]);
-    clear_surface(eye_target[0]);
+static void build_effects(void) {
+    build_patch();
     update_falls();
     update_spray();
     water_detail();
@@ -97,8 +86,38 @@ static void frame(u32 before) {
     light_hull();
     update_hud();
     update_lenses();
-    begin(1, eye_target[0], false);
-    render(0);
+}
+// Start the opaque world while the CPU builds the dynamic water and HUD.
+// The second list continues the first one's PICA state and render target.
+static void queue_first(void) {
+    unsigned bytes = finish();
+    wait(DONE_LIST | DONE_FILLS);
+    submit(3, bytes);
+    GPUCMD_SetBuffer(words[1], sizeof(words[1]) / 4, 0);
+    build_effects();
+}
+static void frame(u32 before, bool advanced) {
+    Times elapsed = {0};
+    calls = triangles = 0;
+    unsigned bytes[3] = {0};
+    bool first = !frames;
+    // Overlap each list with the work needed for the next pass.
+    course_d = race.craft[0].distance - race.lap * COURSE;
+    fracture();
+    bool split = course_d >= FLOOD_IN - 110 && course_d < FLOOD_OUT + 20;
+    clear_surface(reflection_target);
+    begin(0, reflection_target, first);
+    mirror();
+    bytes[0] = finish();
+    wait(DONE_FILLS);
+    submit(0, bytes[0]);
+    clear_surface(eye_target[0]);
+    if (advanced || !last_row)
+        update_waves();
+    if (!split)
+        build_effects();
+    begin(split ? 3 : 1, eye_target[0], false);
+    render(0, split);
     bytes[1] = finish();
     u32 now = d3_time_us();
     elapsed.cpu = now - before;
@@ -114,7 +133,7 @@ static void frame(u32 before) {
         submit(i + 1, bytes[i + 1]);
         if (!i && stereo) {
             begin(2, eye_target[1], false);
-            render(1);
+            render(1, false);
             bytes[2] = finish();
         }
         wait(DONE_LIST);
@@ -175,6 +194,10 @@ int main(void) {
     bake_flood();
     bake_lanterns();
     bake_audio();
+    bake_ice();
+    bake_wave_grid();
+    bake_glow();
+    load_patch();
     printf("Prebaked in %lu us\n", d3_time_us() - load);
     wait(D3_GPU_FILL0);
     reset_race();
@@ -210,7 +233,7 @@ int main(void) {
                 reset_race();
                 auto_drive = false;
                 race_time = (Timing){0};
-                remembered = oldest = drop_tick = 0;
+                remembered = oldest = drop_tick = last_row = 0;
                 redraw = true;
                 float d = wrap_index(atoi(command), COURSE);
                 for (int i = 0; i < PILOTS; i++) {
@@ -246,7 +269,7 @@ int main(void) {
         }
         if (down & D3_BUTTON_X) {
             reset_race();
-            remembered = oldest = 0;
+            remembered = oldest = drop_tick = last_row = 0;
             race_time = (Timing){0};
             freeze = false;
         }
@@ -255,7 +278,8 @@ int main(void) {
             x = -1;
         if (keys & D3_BUTTON_DPAD_RIGHT)
             x = 1;
-        if (!freeze && !race.paused && race.lap < LAPS) {
+        bool advanced = !freeze && !race.paused && race.lap < LAPS;
+        if (advanced) {
             redraw = true;
             int lap = race.lap;
             step_race(auto_drive ? pilot(0) : x, auto_drive || (keys & D3_BUTTON_A),
@@ -265,7 +289,7 @@ int main(void) {
         }
         soundtrack(freeze);
         if (redraw) {
-            frame(before);
+            frame(before, advanced);
             redraw = false;
         } else {
             // Reuse the last complete pair until input or depth changes.

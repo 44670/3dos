@@ -11,6 +11,18 @@ STEP = 4
 FALLS = (1, 4, 8, 16, 21)
 FLOOD_IN, FLOOD_OUT = 1296, 1824
 SKYLIGHTS = (1344, 1440, 1584, 1680)
+# Roof break center, side, racing lap. Each opening stays until the race resets.
+BREACHES = (
+    (1320, -1, 1),
+    (1376, 1, 2),
+    (1424, -1, 2),
+    (1472, 1, 3),
+    (1568, -1, 3),
+    (1616, 1, 1),
+    (1640, -1, 2),
+    (1712, -1, 3),
+    (1736, 1, 2),
+)
 PADS = tuple(
     2.35 * lane
     for lane in (0, -1, 1, 0, 1, 0, -1, 1, 0, -1, -1, 1, 0, 1, -1, 1, 0, -1, 0, 1, -1, 0, 1, -1)
@@ -122,6 +134,13 @@ def path_header():
         print(
             "static const int vents[] = {" + ",".join(str(x + 8) for x in SKYLIGHTS) + "};", file=f
         )
+        print(f"#define BREAK_COUNT {len(BREACHES)}", file=f)
+        print(
+            "static const struct Breach {int along, side, lap;} breaches[BREAK_COUNT] = {", file=f
+        )
+        for row in BREACHES:
+            print("    {%d,%d,%d}," % row, file=f)
+        print("};", file=f)
         print(f"#define FALL_COUNT {len(FALLS)}", file=f)
         print(
             f"enum {{ PORT_CENTER={CORE[0]}, PORT_SIDE={CORE[1]}, PORT_HEIGHT={CORE[2]} }};", file=f
