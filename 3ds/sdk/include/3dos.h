@@ -24,6 +24,12 @@ enum {
 uint32_t d3_3ds_boot_source(void);
 uint32_t d3_3ds_status(void);
 
+/* Switch between frames with DMA idle. Old selects 268 MHz without L2.
+ * New selects 804 MHz with L2 and requires a supported New 3DS.
+ * Returns true only when the requested profile is active. */
+enum { D3_CPU_MODE_OLD = 0, D3_CPU_MODE_NEW = 1 };
+bool d3_3ds_set_cpu_mode(uint32_t mode);
+
 /* Write an FCRAM range back through L1 and any active L2 for hardware reads.
  * A zero size does nothing. Nonempty ranges outside FCRAM return false. */
 bool d3_3ds_clean_data_cache(const void *data, uint32_t size);

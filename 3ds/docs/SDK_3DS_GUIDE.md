@@ -47,7 +47,7 @@ Call `d3_process_events_and_scan_input()` once per [game tick](../../docs/SDK_GE
 
 ## Frame budget
 
-The SDK runs on ARM11 core 0 by default. On supported New 3DS hardware it requests 804 MHz and enables L2. Check the actual [clock and cache settings](../sdk/README.md#application-contract) when comparing measurements.
+The SDK runs on ARM11 core 0 by default. On supported New 3DS hardware it requests 804 MHz and enables L2. Use `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` to profile at 268 MHz with L2 off. Verify the [actual clock and cache settings](../sdk/README.md#application-contract) before comparing results. This keeps the New 3DS memory configuration.
 
 At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the upper screen's pixel count.
 

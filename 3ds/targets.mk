@@ -171,7 +171,7 @@ $(OUT)/api.bin: $(OUT)/api.elf
 $(OUT)/api.3dox: $(OUT)/api.bin $(OUT)/api.elf $(D3_PACK)
 	$(PYTHON) $(D3_PACK) pack $< $@ --bss-from-elf $(OUT)/api.elf
 
-$(OUT)/stdio.elf: D3_LDLIBS := -Wl,-u,d3_exec,-u,d3_list_apps,-u,d3_3ds_set_top_mode,-u,d3_3ds_top_mode,-u,d3_screen_width,-u,d3_framebuffer,-u,d3_3ds_begin_frame,-u,exercise_writes,-u,buffer_save,-u,prepare_exit
+$(OUT)/stdio.elf: D3_LDLIBS := -Wl,-u,d3_3ds_set_cpu_mode,-u,d3_exec,-u,d3_list_apps,-u,d3_3ds_set_top_mode,-u,d3_3ds_top_mode,-u,d3_screen_width,-u,d3_framebuffer,-u,d3_3ds_begin_frame,-u,exercise_writes,-u,buffer_save,-u,prepare_exit
 $(OUT)/stdio.elf: 3ds/tests/stdio.c $(D3_FILES) $(RULES)
 	$(D3_LINK)
 

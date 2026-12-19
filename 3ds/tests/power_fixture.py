@@ -65,16 +65,23 @@ class Power:
         self.pdn_writes.append((addr, value))
 
     def wfi(self, u, pc, size, ctx):
-        assert half(u, MODE) == 5 and half(u, LGR) & 0x101 == 0x101
+        assert half(u, MODE) in (1, 5) and half(u, LGR) & 0x101 == 0x101
         assert u.reg_read(UC_ARM_REG_CPSR) & 0x80
-        assert word(u, GICD + 0x100) == 1 << 29
         assert word(u, GICD + 0x108) == 1 << 24
-        assert word(u, GICD + 0x858) == 1
-        assert self.reg(0x600) == 50000
-        assert self.reg(0x608) == (133 << 8) | 5
+        assert word(u, GICD + 0x858) & 0xFF == 1
+        runtime = self.reg(0x608) & 7 == 3
+        if runtime:
+            assert not self.ctrl
+            assert word(u, GICD + 0x100) == 1 << 30
+            assert self.reg(0x628) & 15 == 7
+        else:
+            assert half(u, MODE) == 5
+            assert word(u, GICD + 0x100) == 1 << 29
+            assert self.reg(0x600) == 50000
+            assert self.reg(0x608) == (133 << 8) | 5
         self.waits += 1
         if self.ack is None:
-            self.m.aux[0x60C] = 1
+            self.m.aux[0x62C if runtime else 0x60C] = 1
         else:
             u.mem_write(MODE, struct.pack("<H", self.ack))
         u.reg_write(UC_ARM_REG_PC, pc + 4)

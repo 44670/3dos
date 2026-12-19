@@ -72,6 +72,8 @@ pub mod video;
 #[cfg(target_arch = "arm")]
 pub use events::at_exit;
 #[cfg(target_arch = "arm")]
+pub use performance::{CpuMode, set_cpu_mode};
+#[cfg(target_arch = "arm")]
 pub use ffi::d3_3ds_enable_new3ds_inputs as enable_new3ds_inputs;
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_3ds_load_stick_calibration as load_stick_calibration;

@@ -76,6 +76,58 @@ class PowerTests(unittest.TestCase):
         self.assertEqual(p.reg(0x608), (200 << 8) | 3)
         self.assertEqual(p.reg(0x628), 0)
 
+    def test_change_profiles_without_resetting_time(self):
+        m = App("api")
+        p = Power(m, "api")
+        m.pico.stop_on_idle = False
+        main = symbols("api")["main"]
+        m.a11.emu_start(m.pc(), main, count=5_000_000)
+        self.assertEqual(m.pc(), main)
+
+        def change(mode):
+            return call(m, "d3_3ds_set_cpu_mode", mode, owner="api")
+
+        p.writes.clear()
+        self.assertFalse(change(2))
+        self.assertTrue(change(1))
+        self.assertFalse(p.writes)
+        self.assertEqual(p.waits, 1)
+        before = call(m, "d3_time_us", owner="api")
+        p.ack = 0x8001
+        self.assertTrue(change(0))
+        self.assertEqual(p.writes, [(FLUSH, 0xFFFF), (SYNC, 0), (CTRL, 0)])
+        self.assertEqual(call(m, "d3_3ds_status", owner="api"), 7)
+        self.assertEqual(p.reg(0x608), (66 << 8) | 3)
+        self.assertEqual(p.reg(0x628), 0)
+        self.assertTrue(change(0))
+        self.assertEqual(p.waits, 2)
+        self.assertGreater(call(m, "d3_time_us", owner="api"), before)
+        p.ack = 0x8005
+        self.assertTrue(change(1))
+        self.assertEqual(p.writes[-3:], [(INV, 0xFFFF), (SYNC, 0), (CTRL, 1)])
+        self.assertEqual(call(m, "d3_3ds_status", owner="api"), 31)
+        self.assertEqual(p.reg(0x608), (200 << 8) | 3)
+        self.assertEqual(p.reg(0x628), 0)
+        p.ack = None
+        self.assertFalse(change(0))
+        self.assertEqual(call(m, "d3_3ds_status", owner="api"), 31)
+        self.assertEqual(p.reg(0x628), 0)
+
+    def test_usb_timer_survives_profile_switch(self):
+        m = App("stdio", debug=True)
+        p = Power(m, "stdio")
+        m.pico.stop_on_idle = False
+        main = symbols("stdio")["main"]
+        m.a11.emu_start(m.pc(), main, count=5_000_000)
+        self.assertEqual(m.pc(), main)
+        for mode, ack, divider in [(0, 0x8001, 66), (1, 0x8005, 200)]:
+            p.ack = ack
+            self.assertTrue(call(m, "d3_3ds_set_cpu_mode", mode, owner="stdio"))
+            self.assertEqual(p.reg(0x608), (divider << 8) | 3)
+            self.assertEqual(p.reg(0x620), 20_000)
+            self.assertEqual(p.reg(0x628), (divider << 8) | 7)
+            self.assertEqual(p.ctrl, mode)
+
     def test_timer_extends_the_fast_counter(self):
         m = App("api")
         p = Power(m, "api", mode=5)
