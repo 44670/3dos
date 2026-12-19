@@ -435,6 +435,8 @@ extern "C" fn d3_3ds_enter_usb_debug() -> i32 {
         if busy() || crate::events::exiting() {
             return BUSY;
         }
+        // A card probe may poll POWER or hand both slots to the loader.
+        crate::mp::shutdown();
         if !crate::ffi::flush_output() || !fs::finish() {
             return error_code(tmio::CLOSE_FAILED);
         }

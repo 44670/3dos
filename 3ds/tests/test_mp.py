@@ -194,6 +194,16 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(signals, [0x20002])
                 self.assertFalse(word(m.a11, REQUEST))
 
+    def test_menu_stops_worker_before_probing_the_usb_card(self):
+        m = menu()
+        m.frame()
+        m.a9.mem_write(0x10000010, b"\1")  # No card. Return to the menu.
+        signals = hold(m)
+        self.assertEqual(call(m, "d3_3ds_enter_usb_debug"), 0x51)
+        self.assertEqual(signals, [0x20002])
+        self.assertFalse(word(m.a11, REQUEST))
+        m.frame()
+
     def test_leaving_stereo_keeps_the_shared_distributor_on_during_a_job(self):
         m = App("stdio")
         m.mcu.model = 4
