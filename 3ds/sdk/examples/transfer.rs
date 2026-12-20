@@ -18,7 +18,7 @@ const PUSH: u32 = 3;
 const MKDIR: u32 = 4;
 
 unsafe extern "C" {
-    static __d3_image_start: u8;
+    static __d3_payload_offset: u8;
     static mut __d3_payload: u8;
     static __d3_payload_end: u8;
 }
@@ -199,16 +199,18 @@ fn download(req: &Request, output: *mut u8) -> Result<(usize, u32, u32), Error> 
 }
 
 fn run(index: &mut u32) -> Result<(usize, u32, u32), Error> {
-    let base = (&raw const __d3_image_start).addr();
+    let offset = (&raw const __d3_payload_offset).addr();
     let area = (&raw mut __d3_payload).addr();
     let limit = (&raw const __d3_payload_end).addr();
-    let size = usb_image_size().ok_or(Error::InvalidPath)?;
+    let size = usb_image_size()
+        .and_then(|n| n.checked_sub(offset))
+        .ok_or(Error::InvalidPath)?;
     // Never inspect padding or leftover data when the template is started
     // alone, for example from a menu or by an ordinary USB reload.
-    if limit - area != HEADER + WINDOW || !(area + HEADER..=limit).contains(&(base + size)) {
+    if limit - area != HEADER + WINDOW || !(HEADER..=HEADER + WINDOW).contains(&size) {
         return Err(Error::InvalidPath);
     }
-    let mut input = unsafe { slice::from_raw_parts(area as *const u8, base + size - area) };
+    let mut input = unsafe { slice::from_raw_parts(area as *const u8, size) };
     let mut req = Request::parse(&mut input)?;
     fs::with_mount(|| {
         loop {

@@ -1,8 +1,8 @@
-# 3DOX v3 and USB v1
+# 3DOX v4 and USB v1
 
 ## Boot sequence
 
-Luma copies two SHA-256 protected FIRM sections, requests screen initialization and passes its framebuffer descriptors to ARM9. ARM9 enters at `0x08008000`. The ARM11 section starts at `0x200C0000` with a 512-byte mailbox followed by the entry at `0x200C0200`. The mailbox starts at zero. Word 18 at byte offset 72 is the debug session counter.
+Luma copies two SHA-256 protected FIRM sections, requests screen initialization and passes its framebuffer descriptors to ARM9. ARM9 enters at `0x08008000`. The ARM11 section starts at `0x200C0000`. Its first 4 KiB page holds the zeroed 512-byte mailbox. The next page contains the exception vectors at `0x200C1000` and the entry at `0x200C1400`. Word 18 at byte offset 72 is the debug session counter.
 
 `3dos.firm` contains the SD loader and the USB debugger. Cold boot tries the SD menu first. A debug reset stays in USB and waits for the host to upload a menu or an application.
 
@@ -56,39 +56,61 @@ The active SDK uses `[0x27EF9800, 0x28000000)` for two 525 KiB RGB565 pages. Eac
 
 ## 3DOX file
 
-The file has a fixed **64 KiB header** followed by the exact payload at byte offset `0x10000`. The first 512 bytes form the boot descriptor. All integers are little-endian. CRC-32 uses the convention of Python's `zlib.crc32`.
+The fixed **64 KiB header** contains a 512-byte boot descriptor, an optional icon and reserved space. The payload starts at file offset `0x10000`. All integers are little-endian. CRC-32 uses the convention of Python's `zlib.crc32`. Both loaders accept only v4. Install a matching FIRM, menu and applications together.
 
 | Offset | Type | Value |
 | --- | --- | --- |
 | 0x00 | 4 bytes | ASCII `3DOX` |
-| 0x04 | u16 | 3 |
+| 0x04 | u16 | 4 |
 | 0x06 | u16 | Header length in 512-byte sectors, exactly 128 |
-| 0x08 | u32 | Load address, `0x20100000` for an application or `0x20000000` for a menu |
-| 0x0C | u32 | Entry address, equal to the load address |
-| 0x10 | u32 | Payload length, 4 bytes through the size of the selected slot |
-| 0x14 | u32 | Flags, exactly 0 for an application or 1 for a menu |
-| 0x18 | u32 | CRC-32 of the payload alone |
-| 0x1C | u32 | BSS byte offset from the load address |
-| 0x20 | u32 | BSS byte length |
-| 0x24 | u32 | CRC-32 of header bytes 0 through 35 |
+| 0x08 | u32 | Base address, `0x20100000` for an application or `0x20000000` for a menu |
+| 0x0C | u32 | Entry address, equal to the base |
+| 0x10 | u32 | Payload length in the file, including padding between segments |
+| 0x14 | u32 | Role, 0 for an application or 1 for a menu |
+| 0x18 | u32 | Payload CRC-32 |
+| 0x1C | u32 | Segment count, 1 through 8 |
+| 0x20 | u32 | Bytes per segment descriptor, exactly 20 |
+| 0x24 | u32 | CRC-32 over `[0x00, 0x24)` followed by `[0x28, 0x200)` |
 | 0x28 | 4 bytes | ASCII `D3I1` for a 24 × 24 ARGB1555 icon, or zero |
 | 0x2C | u32 | Icon CRC-32, or zero without an icon |
-| 0x30 | 464 bytes | Zero |
+| 0x30 | 20 bytes each | Segment table, zero-fill unused space through 0xFF |
+| 0x100 | u32 | Architecture, [ELF machine number](https://gabi.xinuos.com/elf/a-emachine.html) `EM_ARM` (40) |
+| 0x104 | u32 | Platform, `0x03D5` for Nintendo 3DS |
+| 0x108 | 248 bytes | Reserved, zero |
 | 0x200 | 1,152 bytes | Optional icon, 576 little-endian pixels |
-| 0x680 | 63,872 bytes | Reserved for future metadata, written as zero |
-| 0x10000 | Payload length | Flat executable bytes |
+| 0x680 | 63,872 bytes | Reserved, written as zero |
+| 0x10000 | Payload length | Segment data in file order |
 
-The role flag and both addresses must agree. Both SD loaders check the descriptor and file length, then seek to `0x10000`. Only the executable bytes are loaded into the destination slot. There are no relocations, runtime imports or signatures. Rebuild older images with the v3 packer.
+The **256-byte target header** spans `[0x100, 0x200)`. Both SD and USB check the architecture and platform before writing to the destination. The USB host sends only the first sector and the payload. The SD loader checks the file length and seeks directly to the payload.
 
-The browser reads the descriptor and any icon on the current page. Pixel order is left to right, top to bottom. Bit 15 is opacity, bits 14–10 red, bits 9–5 green and bits 4–0 blue. The browser checks the icon CRC independently and uses a type icon on failure. Launching from SD does not read the icon or reserved area. The host validates any icon before upload and sends only the descriptor and payload. See [application icons](sdk/README.md#application-icons).
+The browser reads the descriptor and any icon on the current page. Pixel order is left to right, top to bottom. Bit 15 is opacity, bits 14–10 red, bits 9–5 green and bits 4–0 blue. The browser checks the icon CRC independently and uses a type icon on failure. See [application icons](sdk/README.md#application-icons).
 
-### BSS
+### Load segments
 
-Use offset and length `(0, 0)` for an empty BSS. Otherwise the offset must be at least the payload length and the exclusive end must be at most `0x07F00000` bytes from the application base or `0x000C0000` bytes from the menu base. The BSS occupies no file space. There is no rounding to a word, sector or page boundary. Both loaders reject an invalid range before accepting any payload bytes.
+Each entry contains five u32 fields. Its layout follows the loading rules of [ELF program headers](https://gabi.xinuos.com/elf/07-pheader.html).
 
-Only the declared range is zeroed. The alignment gap, heap, stack, `.noinit` and other memory outside the payload and BSS have unspecified contents at entry. They can contain data from an earlier failed load. A verified USB upload waiting for Execute has not initialized BSS yet.
+| Relative offset | Field | Meaning |
+| --- | --- | --- |
+| 0x00 | `offset` | Absolute file offset, zero for a segment with no file data |
+| 0x04 | `address` | Absolute load address in RAM |
+| 0x08 | `file_size` | Number of bytes to copy |
+| 0x0C | `memory_size` | Total extent in RAM, including any zero-filled tail |
+| 0x10 | `flags` | R (4), RX (5), RW (6) or NOINIT (`0x00100006`) |
 
-Both SD and USB accept only 3DOX v3. The USB protocol version is independent of the file version.
+The first entry is RX, starts at the image base and contains at least one ARM instruction. The loader validates every entry before accepting payload bytes. Memory ranges must be nonempty, ordered, disjoint and inside the selected slot. Each file-backed entry starts at the next 512-byte boundary. The first starts at `0x10000`. Padding bytes must be zero and count toward the file length and CRC. The file ends at the last initialized byte.
+
+### BSS and .noinit
+
+The loader copies `file_size` bytes to `address`. Only plain RW can have a zero-filled tail. The loader clears that tail immediately before entry, after verification and any USB Execute acknowledgement. It never rounds a memory write to a sector boundary.
+
+| Segment | Flags | File offset and length | RAM at entry |
+| --- | --- | --- | --- |
+| BSS | `0x00000006` | Both zero | Exactly `memory_size` bytes cleared |
+| NOINIT | `0x00100006` | Both zero | Exactly `memory_size` bytes reserved, untouched |
+
+NOINIT uses bit 20 in the ELF OS-specific flag range together with RW. A reservation counts toward overlap and slot checks even though it adds no payload. [Exozone Racing](examples/race/breaker.h) reserves a 50.2 MiB wave table this way and generates it at startup. Initialize each element before reading it. Contents from previous launches are unspecified.
+
+The exclusive end of the last segment gives the highest static RAM requirement. Subtract the base to get the span including alignment gaps. The first sector suffices for this check. Budget the runtime heap, stack and LCD buffers separately. The [SDK linker](sdk/3dos.ld) includes `.noinit` and `.noinit.*` in `__d3_static_end`, rounded up to 512 bytes.
 
 ### ARM11 entry
 
@@ -110,6 +132,10 @@ The entry must be an ARM instruction. The initial CPU is core 0 in SVC mode with
 
 ### SDK startup and cache ownership
 
+The [linker](sdk/3dos.ld) places writable application data at the next 1 MiB boundary after code and constants. The menu uses a 4 KiB boundary. Both loaders write the initial data directly to its final address. The alignment gap costs RAM only. The [SDK](sdk/src/mmu.rs) builds both cores' maps from the linked boundary `__d3_ro_end`. Normal applications and the USB transfer helper use 127 section descriptors for the full application slot. A custom 4 KiB-aligned boundary needs a small-page table only in its mixed section.
+
+Core 0 maps the reserved first MiB with 4 KiB pages. The idle menu slot, FIRM code, constants and D3AR page are read-only. The active menu owns its writable data and stack. The mailbox and exception stacks remain writable. Only the menu or an active USB session needs writable FIRM data and the FIRM stack. Core 1 can write active menu data but has read-only access to all FIRM pages. These permissions catch accidental CPU stores. DMA and privileged changes to the MMU are outside their scope.
+
 Application images may opt into [small-page mappings](sdk/src/mmu.rs) for guest data. The virtual ranges are `0x00010000..0x10000000` and `0x30000000..0x80000000`. A static coarse table maps 256 pages in one section. The SDK rejects unaligned addresses and occupied entries, cleans table writes and invalidates the MVA before returning. The caller must exclusively own and initialize the chosen FCRAM page. These mappings do not survive a new SDK startup.
 
 Only ARM11 core 0 initializes shared state. The SDK wakes core 1 on demand and leaves cores 2 and 3 in reset. On retail LGR2, when the extra cores are powered down, the SDK requests SoC mode 5 before enabling the MMU. The transition uses WFI, interrupt 88 and a private timer deadline. Failure restores the previous settings. A recognized PL310 is initialized with invalidated ways. The SDK keeps the common FCRAM map on both generations.
@@ -120,11 +146,16 @@ The [ARM11 physical map](https://www.3dbrew.org/wiki/Memory_layout) lists one 6 
 
 ### Protected I/O
 
-Core 0 splits the MiB at `0x10100000` into 4 KiB Device pages. The [I2C](https://www.3dbrew.org/wiki/I2C) pages at `0x10144000` and `0x10161000` have no identity mapping. Only their aliases at `0xF0044000` and `0xF0061000` exist in [Domain 1](https://support.arm.com/documentation/ddi0360/f/memory-management-unit/memory-access-control/domains?lang=en). The [SPI](https://docs.mikage.app/SPI_Registers/) page at `0x10160000` stays unmapped. Core 1 has neither I/O table.
+Core 0 splits the MiB at `0x10100000` into 4 KiB Device pages. The two [I2C](https://www.3dbrew.org/wiki/I2C) controllers have no identity mapping. Each has one page in its own virtual MiB so the coarse descriptors can select separate [ARM domains](https://support.arm.com/documentation/ddi0360/f/memory-management-unit/memory-access-control/domains?lang=en). The [SPI](https://docs.mikage.app/SPI_Registers/) page at `0x10160000` stays unmapped. Core 1 has none of these mappings.
 
-The [driver](boot/arm11/i2c.rs) checks the core and [allowed operations](boot/arm11/i2c_policy.rs) before touching the bus. A key selects a specific purpose. The register, direction, lengths and output values must match. A POWER mask update can only clear bit 0. With IRQ and FIQ masked, the driver changes DACR from `1` to `5` for one bounded operation, drains writes and restores `1` before restoring the interrupt mask. Both domains use client permissions. The tables stay fixed across calls. Fault handlers revoke access before entering Rust.
+| Bus | Physical page | Virtual page | Domain | DACR during transfer |
+| --- | --- | --- | --- | --- |
+| I2C2, MCU | `0x10144000` | `0xF0044000` | 1 | `0x05` |
+| I2C1, New 3DS barrier | `0x10161000` | `0xF0161000` | 2 | `0x11` |
 
-This catches accidental CPU accesses. Privileged code can reprogram the MMU and DMA uses physical addresses. Early FIRM runs with the MMU off and uses the same command checks. A live USB session negotiates guarded I/O through `D3D1` at `0x200C1028` and `INIT_GUARDED`. With an older monitor the SDK logs a warning and retains both I2C identity pages for its power and stereo handlers.
+The [driver](boot/arm11/i2c.rs) checks core 0 and the [allowed key, register, direction, length and value](boot/arm11/i2c_policy.rs). The MCU mask operation can only clear POWER bit 0. Early FIRM uses the same MCU checks before enabling the MMU. The separate I2C1 entry requires the MMU and ARM IRQ mode. Masking interrupts in SVC does not grant access.
+
+Each bounded operation masks IRQ and FIQ, enables one additional client domain, drains writes and restores DACR to `0x01` before restoring the interrupt mask. The descriptors stay fixed, so the change needs no TLB invalidation. Exception entry restores Domain 0 alone before entering Rust.
 
 On a New 3DS XL at 268 MHz with L2 off, 144 foreground scans at 60 Hz made 48 POWER reads. The reads took 166 µs each at the median and 227 µs at most, totaling 8.13 ms. The first panel query read 19 bytes in 1.12 ms. Later queries used the cached model.
 
@@ -145,7 +176,7 @@ Before cleanup or image replacement, core 0 allows a running job 17 ms to finish
 
 On core 0 the [service dispatcher](boot/arm11/service.rs) uses PPI 30 at 10 ms. The second private counter runs in ordinary timer mode only while requested. An existing watchdog or running counter is left alone. A global bit mask selects the New 3DS barrier and USB debugger independently. An inactive task performs no device transactions. The IRQ acknowledges the counter, updates the barrier first and services up to eight USB events when the foreground is running. A deliberate pause enters the monitor loop until resume or reset. Application callbacks and normal shutdown run in the foreground.
 
-A standalone application uses its own high vector and the reserved IRQ stack. A debug session uses the FIRM vectors and the same stack, with separate FIRM storage for the service flags. Interrupts stay masked in the handler. Never commandeer the counter or leave IRQs masked with an active New 3DS barrier. The [driver](boot/arm11/barrier.rs) completes each polarity pair before applying a pending position. It starts at fixed position 13, accepts manual positions 0–11 and leaves the panel transparent during a debugger pause. Failure disables the drive. Old 3DS models use LCD PWM alone.
+A standalone application uses its own high vector and the reserved IRQ stack. A debug session uses the FIRM vectors and the same stack, with separate FIRM storage for the service flags. Interrupts stay masked in the handler. Never commandeer the counter or leave IRQs masked with an active New 3DS barrier. Only PPI 30 initializes the New 3DS expander and writes the alternating masks. The [driver](boot/arm11/barrier.rs) starts at fixed position 13 and completes each polarity pair before applying a pending position from 0 through 11. A debugger pause, missed deadline, transfer failure or exit cuts the PWM and lowers GPIO3 bit 11 immediately, even when no further IRQ can arrive. The next two timer interrupts rearm and restart the drive on resume. Old 3DS models use LCD PWM alone.
 
 ## Direct SD handoff
 
@@ -153,7 +184,7 @@ On cold boot `3dos.firm` accepts either role at `/3dos/menu.3dox`. This lets the
 
 The browser passes the selected data file as a single absolute path argument to the [chosen subsystem](sdk/README.md#subsystem-associations). A Windows executable uses `/3dos/subsystems/wemu.3dox` by default. The application SDK remembers the selected file before calling `main`. On normal return it runs exit callbacks, closes files and reloads the menu with that path as the first extra argument. A failed flush or detach cancels the handoff. A direct cold boot or USB upload has no parent browser.
 
-The SDK copies arguments into a 4096-byte block on its own stack. It checks the header, slot, file size and BSS bounds, reads the body straight to the other image's link address, and checks its CRC. A development session also checks the target's debug marker. Neither direction needs a second payload buffer, a separate loader file or a relocation pass. The menu is loaded afresh on return. Its previous stack or static data is never resumed.
+The SDK copies arguments into a 4096-byte block on its own stack. It validates the header, slot, file length and segment table, loads each segment directly into the opposite slot and checks the payload CRC. A development session also checks the target's debug marker. Neither direction needs a second payload buffer, a separate loader file or a relocation pass. On return, core 0 temporarily enables writes only to the pages covering the current menu segment. It restores read-only permissions before checking the CRC or reporting a read error. Each permission change publishes the descriptors and invalidates the TLB with interrupts masked.
 
 The FIRM uses read-only FatFs. The SDK builds separate read/write objects. It flushes newlib output before acquiring the launch guard. A flush error cancels the launch. The loader closes its dedicated file even after a short read or invalid CRC. Directory scans close their directory handle. Game streams share the mount and keep independent cursors across scans and failed verification.
 
@@ -161,21 +192,20 @@ Each PIO command transfers at most 32 sectors. The SDK checks the card's CSD pro
 
 A verified launch closes all files before detaching. Each attempted `f_mount`, including a failed immediate mount, is paired with `f_unmount`. Teardown checks TMIO BUSY, gates the clock and issues a data synchronization barrier. A failure resets the controller and cancels the launch. The SDK declines USB pause, reset and new input during active SD operations. Local I/O can continue if the host disconnects.
 
-After successful teardown the SDK waits for any active control transfer. It masks interrupts, stops CSND, restores the 2D BGR8 boot displays, stops the timer and copies the argument block. It cleans all of L1 D-cache, cleans and invalidates every active PL310 way, synchronizes and disables L2. This publishes both the new payload and arguments. The [handoff code](sdk/handoff.S) runs in the outgoing slot, disables the MMU and data cache, invalidates stale translations and clears exactly the target BSS. It branches to the verified entry using the register contract above.
+After successful teardown the SDK waits for any active control transfer. It masks interrupts, stops CSND, restores the 2D BGR8 boot displays and stops the timer. It cleans L1 D-cache, cleans and invalidates every active PL310 way, synchronizes and disables L2. The [handoff code](sdk/handoff.S) runs in the outgoing slot. It disables the MMU and data cache, invalidates stale translations, copies the prepared argument block into D3AR and clears each exact zero-fill range before branching to the verified entry.
 
 A failed read, verification or teardown leaves the previous argument block and running program intact. The destination slot may contain an incomplete image. A successful branch never returns. Privileged programs must confine their own allocations and stacks to their slot.
 
 ### D3AR argument block
 
-The block starts at `0x200E0000`. Its vector at `0x200E0020` remains valid until the next successful switch.
+The block starts at `0x200E0000`. Its vector at `0x200E0020` remains valid until the next successful switch. SDK startup gives `main` a writable copy of the vector and strings on the application stack.
 
 | Offset | Type | Value |
 | --- | --- | --- |
 | 0x00 | 4 bytes | ASCII `D3AR` |
 | 0x04 | u32 | Verified target load and entry address |
 | 0x08 | u32 | Exact payload length |
-| 0x0C | u32 | BSS byte offset relative to the target load address |
-| 0x10 | u32 | BSS byte count |
+| 0x0C | 8 bytes | Reserved, zero |
 | 0x14 | u32 | Verified payload CRC-32 |
 | 0x18 | u32 | USB debug call table address or zero |
 | 0x1C | u32 | Argument count, 1 through 32 |
@@ -209,7 +239,9 @@ Debug Execute requires the eight bytes `44 33 44 42 02 00 00 00` at payload offs
 
 The [bare ARM client](tests/irq_only.S) demonstrates debug startup without linking the SDK. Install the high vector alias and IRQ stack, then call the gate with `r0 = INIT`, `r1 = &Init` and a null SD cleanup hook in `r2` if no filesystem is active. Keep the protected range, SD ownership flag and both stacks valid for the session. The monitor starts the timebase if the loader left it stopped. With PPI 30 available, the client can spin without any further service calls. Firmware control depends on intact mappings and interrupt delivery.
 
-The read-only high vector alias points to `0x200C1000` in a debug launch and to the current image's first page in a standalone launch. The ARM branch at `0x200C1020` dispatches SDK calls using the [shared ABI](boot/arm11/debug_abi.rs). The next branch saves the foreground poll context. Both use the reserved FIRM stack. IRQ and fault entry use their own banked stacks. The monitor receives the current image's private range and SD ownership flag during initialization. It rejects memory transfers overlapping the boot and service area and writes to the active page tables or private SDK state.
+The read-only high vector alias points to `0x200C1000` in a debug launch and to the current image's first page in a standalone launch. The ARM branch at `0x200C1020` dispatches SDK calls using the [shared ABI](boot/arm11/debug_abi.rs). The next branch saves the foreground poll context. Both use the reserved FIRM stack. IRQ and fault entry use their own banked stacks. The `D3V4` marker at `0x200C1028` precedes two words giving the address of the first writable FIRM page and the exclusive end of its data.
+
+The final two words of `Init` describe the read-only range. `__d3_ro_end` starts writable data and `__d3_rom_end` ends code and constants before any padding. Ordinary writes exclude the read-only prefix, idle menu, private SDK state and page tables. The boot and service area is inaccessible to all host memory requests.
 
 Debug requests use EP0. Tagged requests use the loader cookie and index. For addressed requests, the unsigned 32-bit argument is `(wIndex << 16) | wValue`. An IN request carries its byte count in `wLength`. An OUT write has a data phase followed by an IN status acknowledgement.
 
@@ -226,6 +258,14 @@ Debug requests use EP0. Tagged requests use the loader cookie and index. For add
 | Framebuffer addresses | 0xC0 | 0x5B | Tag | 8 or 16 bytes, little-endian u32 fields |
 | Console status | 0xC0 | 0x5C | Tag | 24 bytes |
 | Console line | 0x40 | 0x5D | Tag | 1–64 UTF-8 bytes |
+| Read patch range | 0xC0 | 0x5E | Tag | Two little-endian u32 addresses, start and exclusive end |
+| Patch code or constants | 0x40 | 0x5E | Address | 1–64 bytes within a single 4 KiB page |
+| Capture barrier | 0x40 | 0x5F | Tag | None |
+| Read barrier report | 0xC0 | 0x5F | Tag | 64 bytes |
+
+A [barrier capture](docs/USB_DEBUG.md#check-the-new-3ds-barrier) samples the next four active timer ticks. The report begins with four little-endian u32 values for state (0 off, 1 arming, 2 failed, 3 suspended, 4 active), PWM register, raw GPIO3 bit 11 and sample count. Each sample contains a u32 microsecond timestamp, u32 requested mask, u16 output latch and u16 pin levels. A failed read returns `0xFFFF` for that field. No diagnostic I2C reads occur between captures.
+
+[`write --unlock-ro`](docs/USB_DEBUG.md#patch-read-only-memory) uses the patch range of the active image. The monitor waits for a complete packet and requires core 1 to be idle. With interrupts masked, it temporarily enables writes on the matching identity descriptor, copies the bytes and restores the descriptor. It publishes both permission changes, cleans the data and invalidates the instruction and branch caches before acknowledging the write. No unlock state persists between packets.
 
 Debug status retains the loader record layout. Stages are 5 running, 6 paused and 7 stopped. The four values after the stage are the stop code, the wrapping end cursor for a 4096-byte log, payload length and the original CRC-32. The CRC identifies the uploaded file and stays constant when RAM changes. Stop codes are 1 undefined instruction, 2 prefetch abort, 3 data abort, 4 panic and 5 return from main. A stopped app can be inspected and replaced. Resume is only valid for a nonfatal pause.
 
@@ -249,7 +289,7 @@ Earlier monitors blocked SD access until the next SETUP after a stall. The PC to
 
 ### Console SD transfer application
 
-[The host](tools/transfer.py) appends a request batch to the [debug helper](sdk/examples/transfer.rs) at its next 512-byte boundary. The linker reserves 512 bytes plus 16 MiB before the helper's BSS using `D3_PAYLOAD_BYTES`. Both BSS fields remain unchanged. The host updates the payload length and both CRCs and uploads the resulting standard 3DOX v3 image. The helper checks the debug launch source and exact length from r2 before accessing the request. An unmodified template or an SD launch cannot replay stale requests.
+[The host](tools/transfer.py) replaces the start of the [transfer helper](sdk/examples/transfer.rs) NOINIT window with an RW request segment. The request starts at the next file sector and loads at `__d3_payload`. The unused suffix stays NOINIT. The linker reserves 512 bytes plus 16 MiB there using `D3_PAYLOAD_BYTES`. The BSS address stays fixed. The host repacks the v4 image, including both CRCs. The helper checks the debug launch source and the exact payload length in r2 before accessing the request. An unmodified template or an SD launch cannot replay stale requests.
 
 Each record starts with a 512-byte header. The first 32 bytes are little-endian `<4s7I` with magic `D3T1`, operation (1 list, 2 pull, 3 push, 4 mkdir), replacement flag, temporary filename token, offset, file size, data length and data CRC-32. A NUL-terminated absolute ASCII path follows, with zero padding. Push records carry their exact data bytes immediately after the header. One batch contains either a single list or pull request, or a sequence of mkdir and push records.
 

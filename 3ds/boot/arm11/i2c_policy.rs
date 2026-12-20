@@ -19,23 +19,28 @@ pub enum Action {
     ReadMcu,
     UnmaskPower,
     Shutdown,
-    ReadBarrier,
-    WriteBarrier([u8; 2]),
 }
 
 /// Only these exact requests can reach a bus. The mask operation takes no
 /// user data. The driver derives its one output byte from the current mask.
-pub fn check(key: Key, reg: u8, read: usize, write: &[u8]) -> Option<Action> {
+pub fn check_mcu(key: Key, reg: u8, read: usize, write: &[u8]) -> Option<Action> {
     match (key, reg, read, write) {
         (Key::PANEL, 0x08, 1, []) | (Key::PANEL, 0x7f, 19, []) => Some(Action::ReadMcu),
         (Key::POWER_EVENT, 0x10, 1, []) => Some(Action::ReadMcu),
         (Key::POWER_MASK, 0x18, 0, []) => Some(Action::UnmaskPower),
         (Key::LCD_OFF, 0x22, 0, [1]) | (Key::POWER_OFF, 0x20, 0, [1]) => Some(Action::Shutdown),
-        (Key::BARRIER, 6, 2, []) => Some(Action::ReadBarrier),
-        (Key::BARRIER, 6, 0, [0, 0]) => Some(Action::WriteBarrier([0, 0])),
-        (Key::BARRIER, 2, 0, &[lo, hi]) if hi & !0x1f == 0 => Some(Action::WriteBarrier([lo, hi])),
         _ => None,
     }
+}
+
+// The expander has two adjacent eight-bit ports. Reads are restricted
+// to pins, output latch and direction. The IR LED pins must remain low.
+pub fn check_barrier(key: Key, reg: u8, value: Option<u16>) -> bool {
+    key == Key::BARRIER
+        && matches!(
+            (reg, value),
+            (0 | 2 | 6, None) | (6, Some(0)) | (2, Some(0..=0x1fff))
+        )
 }
 
 #[cfg(test)]
@@ -62,31 +67,36 @@ mod tests {
                         | (Key::PANEL, 0x7f, 19)
                         | (Key::POWER_EVENT, 0x10, 1) => Some(Action::ReadMcu),
                         (Key::POWER_MASK, 0x18, 0) => Some(Action::UnmaskPower),
-                        (Key::BARRIER, 6, 2) => Some(Action::ReadBarrier),
                         _ => None,
                     };
-                    assert_eq!(check(key, reg, n, &[]), expected);
-                    assert_eq!(check(key, reg, n + 1, &[1]), None);
+                    assert_eq!(check_mcu(key, reg, n, &[]), expected);
+                    assert_eq!(check_mcu(key, reg, n + 1, &[1]), None);
                 }
                 for value in 0..=255 {
                     let allowed = value == 1
                         && matches!((key, reg), (Key::LCD_OFF, 0x22) | (Key::POWER_OFF, 0x20));
                     assert_eq!(
-                        check(key, reg, 0, &[value]),
+                        check_mcu(key, reg, 0, &[value]),
                         allowed.then_some(Action::Shutdown)
                     );
                 }
-                assert_eq!(check(key, reg, 0, &[1, 0, 0]), None);
-                if key != Key::BARRIER {
-                    assert_eq!(check(key, reg, 0, &[1, 0]), None);
-                }
+                assert_eq!(check_mcu(key, reg, 0, &[1, 0, 0]), None);
+                assert_eq!(check_mcu(key, reg, 0, &[1, 0]), None);
+                assert_eq!(check_mcu(key, reg, 0, &[0, 0]), None);
+                assert_eq!(
+                    check_barrier(key, reg, None),
+                    key == Key::BARRIER && matches!(reg, 0 | 2 | 6)
+                );
+                assert_eq!(
+                    check_barrier(key, reg, Some(0)),
+                    key == Key::BARRIER && matches!(reg, 2 | 6)
+                );
+                assert_eq!(
+                    check_barrier(key, reg, Some(0x1fff)),
+                    key == Key::BARRIER && reg == 2
+                );
+                assert!(!check_barrier(key, reg, Some(0x2000)));
             }
         }
-        assert_eq!(check(Key::BARRIER, 6, 0, &[0, 1]), None);
-        assert_eq!(check(Key::BARRIER, 2, 0, &[0, 0x20]), None);
-        assert_eq!(
-            check(Key::BARRIER, 2, 0, &[255, 0x1f]),
-            Some(Action::WriteBarrier([255, 0x1f]))
-        );
     }
 }

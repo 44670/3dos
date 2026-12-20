@@ -10,7 +10,7 @@ from pathlib import Path
 
 ARM9 = 0x08008000
 ARM11 = 0x200C0000
-ENTRY11 = ARM11 + 512
+ENTRY11 = ARM11 + 0x1400
 
 
 def pack(directory):
@@ -29,7 +29,7 @@ def pack(directory):
         ):
             raise ValueError(f"{cpu} ELF has an unexpected entry point")
         raw = (directory / (cpu + ".bin")).read_bytes()
-        if entry - base + 4 > len(raw) or (base == ARM11 and any(raw[:512])):
+        if entry - base + 4 > len(raw) or (base == ARM11 and any(raw[:4096])):
             raise ValueError(f"Invalid {cpu} flat image layout")
         section = raw + bytes(-len(raw) % 512)
         if base + len(section) > end:

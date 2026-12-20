@@ -8,6 +8,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
     static __d3_l1: u8;
+    static __d3_rom_end: u8;
     static __d3_private_end: u8;
 }
 
@@ -41,23 +42,16 @@ pub fn init(gate: u32, size: u32, crc: u32) {
         private_start: (&raw const __d3_l1).addr(),
         private_end: (&raw const __d3_private_end).addr(),
         sd_busy: &raw const exec::SD_BUSY,
+        readonly_end: crate::mmu::readonly_end(),
+        patch_end: (&raw const __d3_rom_end).addr(),
     };
     let detach: DetachSd = crate::fs::shutdown;
-    let op = if guarded_monitor() {
-        INIT_GUARDED
-    } else {
-        INIT
-    };
     // crt0 still masks interrupts. INIT owns the transition to a live timer
     // and may enable IRQs, so do not restore the old mask after it returns.
-    let ready = dispatch(op, (&raw const config).addr(), detach as usize) == 1;
+    let ready = dispatch(INIT, (&raw const config).addr(), detach as usize) == 1;
     ACTIVE.store(ready, Ordering::Release);
     if ready {
-        // Also dim sessions started by an earlier FIRM monitor.
         hw::without_irq(hw::dim_usb);
-        if op == INIT {
-            log(b"Older USB monitor: I2C identity mappings retained. Update 3dos.firm.\n");
-        }
     }
 }
 

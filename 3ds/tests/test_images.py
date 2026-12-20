@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Exercise the v3 file layout separately from the USB block protocol."""
+"""Exercise the v4 file layout separately from the USB block protocol."""
 
 import gc
 import struct
@@ -12,7 +12,8 @@ from pathlib import Path
 
 import d3ox
 from fixture import BASE, BUILD, Console, fat_card, u32
-from test_switch import KEYS, SCRATCH, call, menu
+from sdk_fixture import App, symbols
+from test_switch import KEYS, SCRATCH, call, execute, menu
 
 SIZE = 0x10000
 
@@ -23,10 +24,11 @@ class ImageTests(unittest.TestCase):
 
     def test_payload_offset_and_usb_wire_size(self):
         self.assertEqual(d3ox.HEADER_SIZE, SIZE)
-        self.assertEqual(KEYS[:8], b"3DOX\x03\x00\x80\x00")
-        body = (BUILD / "hello.bin").read_bytes()
+        self.assertEqual(KEYS[:8], b"3DOX\x04\x00\x80\x00")
+        body = KEYS[SIZE:]
         self.assertEqual(len(KEYS), SIZE + len(body))
-        self.assertEqual(KEYS[SIZE:], body)
+        self.assertEqual(struct.unpack_from("<II", KEYS, 0x100), (40, 0x03D5))
+        self.assertFalse(any(KEYS[0x108:512]))
         self.assertEqual(d3ox.check(KEYS), (len(body), zlib.crc32(body)))
         self.assertEqual(KEYS[40:44], b"D3I1")
         bitmap = d3ox.read_icon(Path("3ds/examples/keys/hello.icon"))
@@ -41,9 +43,130 @@ class ImageTests(unittest.TestCase):
         d3ox.upload(m, KEYS)
         transfers = sum(cmd[0] == 0xEA for cmd in m.pico.commands[start:])
         self.assertEqual(transfers, 1 + (len(body) + 511) // 512)
-        self.assertEqual(m.a11.mem_read(BASE, len(body)), body)
+        for seg in d3ox.parse_header(KEYS).segments:
+            self.assertEqual(
+                m.a11.mem_read(seg.address, seg.file_size), seg.contents(KEYS)
+            )
 
-    def test_sd_loader_skips_padding_and_rejects_a_v2_descriptor(self):
+    def test_data_arrives_at_the_mib_boundary_before_startup(self):
+        layout = symbols("hello")
+        code, data, zero = d3ox.parse_header(KEYS).segments
+        self.assertEqual((code.flags, data.flags, zero.flags), (5, 6, 6))
+        self.assertEqual(data.address, layout["__d3_ro_end"])
+        self.assertEqual(data.address, BASE + 0x100000)
+        self.assertEqual(data.offset % 512, 0)
+        self.assertLess(data.offset - code.offset - code.file_size, 512)
+        self.assertGreater(data.file_size, 0)
+        self.assertEqual(data.address + data.file_size, layout["__d3_data_end"])
+        self.assertEqual(zero.address, layout["__d3_l1"])
+        self.assertEqual(zero.file_size, 0)
+        for usb in (False, True):
+            m = App(usb=usb)
+            self.assertEqual(
+                m.a11.mem_read(data.address, data.file_size), data.contents(KEYS)
+            )
+            self.assertEqual(
+                m.a11.mem_read(zero.address, zero.memory_size), bytes(zero.memory_size)
+            )
+
+    def test_all_loaders_preserve_noinit_and_clear_each_exact_tail(self):
+        parts = [
+            (BASE, b"code!", 5, d3ox.RX),
+            (BASE + 16, b"table", 5, d3ox.R),
+            (BASE + 21, b"", 7, d3ox.NOINIT),
+            (BASE + 29, b"ab", 10, d3ox.RW),
+            (BASE + 45, b"", 7, d3ox.RW),
+            (BASE + 61, b"last", 13, d3ox.RW),
+            (BASE + 75, b"", 18, d3ox.NOINIT),
+        ]
+        image = d3ox.pack_segments(BASE, parts)
+        seed = bytes(range(96))
+        loaded, ready = bytearray(seed), bytearray(seed)
+        self.assertEqual(d3ox.parse_header(image).memory_end, BASE + 93)
+        for address, data, size, flags in parts:
+            if flags == d3ox.NOINIT:
+                continue
+            p = address - BASE
+            loaded[p : p + len(data)] = data
+            ready[p : p + size] = data.ljust(size, b"\0")
+        for path in ("sd", "usb", "menu"):
+            with self.subTest(path=path):
+                if path == "menu":
+                    m = menu(app=image)
+                    m.frame()
+                    m.a11.mem_write(BASE, seed)
+                    execute(m, success=True)
+                else:
+                    m = Console(fat_card(image) if path == "sd" else None)
+                    m.a11.mem_write(BASE, seed)
+                    m.run()
+                    if path == "usb":
+                        m.enumerate()
+                        d3ox.upload(m, image, False)
+                        self.assertEqual(m.a11.mem_read(BASE, len(seed)), loaded)
+                        m.request(d3ox.EXECUTE)
+                self.assertEqual(m.pc(), BASE)
+                self.assertEqual(m.a11.mem_read(BASE, len(seed)), ready)
+
+    def test_noinit_counts_toward_slot_limit_without_adding_file_bytes(self):
+        for base, capacity in d3ox.SLOTS.items():
+            end = base + capacity
+            code = base, b"code", 4, d3ox.RX
+            image = d3ox.pack_segments(base, [code, (end - 4, b"", 4, d3ox.NOINIT)])
+            self.assertEqual(len(image), SIZE + 4)
+            self.assertEqual(d3ox.parse_header(image).memory_end, end)
+            for invalid in (
+                (end - 4, b"", 5, d3ox.NOINIT),
+                (end - 4, b"x", 4, d3ox.NOINIT),
+                (base + 2, b"", 9, d3ox.NOINIT),
+                (base + 4, b"", 0, d3ox.NOINIT),
+            ):
+                with self.assertRaises(ValueError):
+                    d3ox.pack_segments(base, [code, invalid])
+            # Forge an out-of-bounds final reservation with a valid CRC.
+            data = bytearray(image)
+            struct.pack_into("<I", data, d3ox.TABLE + d3ox.SEGMENT.size + 12, 5)
+            data[36:40] = u32(d3ox.descriptor_crc(data))
+            m = Console(fat_card(bytes(data)))
+            m.a11.mem_write(base, b"seed")
+            m.run()
+            self.assertEqual(m.sd_error, 0x35)
+            m.enumerate()
+            m.request(d3ox.BEGIN)
+            m.write(bytes(data[:512]))
+            self.assertEqual(m.status()[:2], (4, 0x35))
+            self.assertEqual(m.a11.mem_read(base, 4), b"seed")
+
+    def test_elf_noinit_is_distinct_from_bss(self):
+        api = BUILD / "api.3dox"
+        header = d3ox.parse_header(api.read_bytes())
+        zero, reserve = header.segments[-2:]
+        self.assertEqual(zero.flags, d3ox.RW)
+        self.assertEqual(reserve, (0, symbols("api")["preserved"], 0, 4, d3ox.NOINIT))
+        info = subprocess.check_output(
+            [sys.executable, "3ds/tools/d3ox.py", "info", api], text=True
+        )
+        self.assertIn("NOINIT", info)
+        self.assertIn(f"Static RAM [{BASE:#010x}, {reserve.address + 4:#010x})", info)
+
+    def test_nonzero_sector_padding_is_rejected_even_with_matching_crc(self):
+        parts = [(BASE, b"code", 4, d3ox.RX), (BASE + 32, b"data", 4, d3ox.RW)]
+        image = bytearray(d3ox.pack_segments(BASE, parts))
+        image[SIZE + 4] = 1
+        image[24:28] = u32(zlib.crc32(image[SIZE:]))
+        image[36:40] = u32(d3ox.descriptor_crc(image))
+        with self.assertRaisesRegex(ValueError, "padding"):
+            d3ox.check(image)
+        m = Console(fat_card(bytes(image)))
+        m.run()
+        self.assertEqual(m.sd_error, 0x34)
+        m.enumerate()
+        m.request(d3ox.BEGIN)
+        m.write(bytes(image[:512] + image[SIZE : SIZE + 512]))
+        self.assertEqual(m.status()[:2], (4, 0x62))
+        self.assertEqual(m.a11.mem_read(BASE + 32, 4), b"\xa5" * 4)
+
+    def test_sd_loader_skips_padding_and_rejects_older_descriptors(self):
         demo = (BUILD / "demo.3dox").read_bytes()
         m = Console(fat_card(demo))
         m.run()
@@ -51,10 +174,10 @@ class ImageTests(unittest.TestCase):
         self.assertIn((2852, 1), m.sd.reads)
         self.assertIn((2852 + 64 * 6, 1), m.sd.reads)
         self.assertFalse(any(2852 < sector < 2852 + 64 * 6 for sector, _ in m.sd.reads))
-        for version, blocks in [(2, 512), (3, 127), (3, 129)]:
+        for version, blocks in [(2, 512), (3, 128), (4, 127), (4, 129)]:
             bad = bytearray(demo)
             struct.pack_into("<HH", bad, 4, version, blocks)
-            bad[36:40] = u32(zlib.crc32(bad[:36]))
+            bad[36:40] = u32(d3ox.descriptor_crc(bad))
             with self.assertRaises(ValueError):
                 d3ox.check(bad)
             m = Console(fat_card(bytes(bad)))
@@ -115,7 +238,7 @@ class ImageTests(unittest.TestCase):
             info = subprocess.check_output(
                 [sys.executable, "3ds/tools/d3ox.py", "info", image], text=True
             )
-            self.assertIn("3DOX v3  65540 bytes", info)
+            self.assertIn("3DOX v4  65540 bytes", info)
             self.assertIn("Header 65536 bytes  Payload offset 0x10000", info)
             self.assertIn("Payload 4 bytes at 0x20100000", info)
             self.assertIn("Icon 24x24, ARGB1555", info)

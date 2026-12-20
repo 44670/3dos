@@ -283,6 +283,36 @@ impl File {
         }
     }
 
+    /// Stream directly to the validated destinations. Only sector padding
+    /// goes through a temporary buffer. CRC includes the exact file bytes.
+    pub fn read_image(
+        &mut self,
+        header: &crate::image::Header,
+        mut load: impl FnMut(&mut Self, &crate::image::Segment, u32) -> Result<u32, u32>,
+    ) -> Result<(), u32> {
+        use crate::image::{BLOCK, HEADER_SIZE, crc32};
+        self.seek_payload()?;
+        let mut position = HEADER_SIZE;
+        let mut crc = 0;
+        for seg in header.files() {
+            let skip = (seg.offset - position) as usize;
+            if skip != 0 {
+                let mut padding = [0; BLOCK];
+                self.read_exact(&mut padding[..skip], 0x33)?;
+                if padding[..skip].iter().any(|&v| v != 0) {
+                    return Err(0x34);
+                }
+                crc = crc32(crc, &padding[..skip]);
+            }
+            crc = load(self, seg, crc)?;
+            position = seg.offset + seg.file_size;
+        }
+        if crc != header.crc {
+            return Err(0x34);
+        }
+        Ok(())
+    }
+
     pub fn read_exact(&mut self, dest: &mut [u8], code: u32) -> Result<(), u32> {
         if unsafe { d3_volume_read(dest.as_mut_ptr(), dest.len() as u32) } == 0 {
             Ok(())

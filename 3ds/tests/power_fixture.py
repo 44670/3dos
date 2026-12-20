@@ -54,7 +54,7 @@ class Power:
         if image is None:
             image = (BUILD / (name + ".3dox")).read_bytes()
         base = d3ox.image_base(image)
-        binary = image[d3ox.HEADER_SIZE :]
+        binary = d3ox.parse_header(image).segments[0].contents(image)
         for offset in range(0, len(binary) - 3, 4):
             if binary[offset : offset + 4] == b"\x03\xf0\x20\xe3":
                 pc = base + offset

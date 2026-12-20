@@ -69,7 +69,7 @@ If several match, choose a subsystem or press B to cancel.
 See games/windows/README.txt. No commercial games or native AOT modules
 are included. Use only trusted programs, modules and SD cards.
 
-Keep 3dos.firm and the 3DOX v3 files together when upgrading.
+Keep 3dos.firm and the 3DOX v4 files together when upgrading.
 For matching 3DOS and wemu sources, open this version's release notes at
 https://github.com/44670/3dos/releases
 See COPYING.txt for licensing and credits.

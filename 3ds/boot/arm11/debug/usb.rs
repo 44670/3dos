@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! EP0 debug protocol. No endpoint is reopened during a normal handoff.
 use super::link::{Transfer, command, event, receive, send};
-use super::{Frame, reset, valid_region};
+use super::{Frame, reset};
 use crate::{
     audio,
     debug_abi::{DetachSd, Init},
@@ -34,9 +34,14 @@ enum Pending {
     Resume,
     Reset,
     Stalled,
-    Write(usize, usize),
+    Write {
+        address: usize,
+        len: usize,
+        patch: bool,
+    },
     ConsoleData(usize),
     ConsoleAck,
+    CaptureBarrier,
 }
 
 pub struct Session {
@@ -58,6 +63,9 @@ pub struct Session {
     consumed: u32,
     generation: u32,
     pub handling_line: bool,
+    capture: bool,
+    samples: usize,
+    trace: [[u32; 3]; 4],
 }
 
 impl Session {
@@ -85,6 +93,9 @@ impl Session {
             generation,
             detach_sd,
             handling_line: false,
+            capture: false,
+            samples: 0,
+            trace: [[0; 3]; 4],
         }
     }
 
@@ -92,6 +103,19 @@ impl Session {
         for &byte in bytes {
             self.log[self.end as usize & (LOG_SIZE - 1)] = byte;
             self.end = self.end.wrapping_add(1);
+        }
+    }
+
+    // Called only by the timer ISR, after the normal polarity write.
+    pub fn sample_barrier(&mut self) {
+        if self.capture {
+            if let Some(sample) = crate::barrier::sample_irq() {
+                self.trace[self.samples] = sample;
+                self.samples += 1;
+                self.capture = self.samples < self.trace.len();
+            } else {
+                self.capture = false;
+            }
         }
     }
 
@@ -285,20 +309,45 @@ impl Session {
                 }
                 return self.reply(&buf, n);
             }
-            (0xc0, 0x58) if self.paused && valid_region(&self.config, address, n, false) => {
+            (0xc0, 0x58) if self.paused && self.config.valid_region(address, n, false) => {
                 for (i, dest) in buf[..n].iter_mut().enumerate() {
                     *dest = read8(address + i);
                 }
                 return self.reply(&buf, n);
             }
+            (0x40, 0x5f) if tagged && n == 0 => self.pending = Pending::CaptureBarrier,
+            (0xc0, 0x5f) if tagged && n == 64 => {
+                let fields = crate::barrier::report()
+                    .into_iter()
+                    .chain([self.samples as u32])
+                    .chain(self.trace.iter().flatten().copied());
+                for (slot, value) in buf.chunks_exact_mut(4).zip(fields) {
+                    slot.copy_from_slice(&value.to_le_bytes());
+                }
+                return self.reply(&buf, n);
+            }
+            (0xc0, 0x5e) if tagged && self.paused && n == 8 && self.config.patch_end != 0 => {
+                buf[..4].copy_from_slice(&self.config.base.to_le_bytes());
+                buf[4..8].copy_from_slice(&self.config.patch_end.to_le_bytes());
+                return self.reply(&buf, n);
+            }
             // Pause freezes core 0. A bounded worker may still be finishing
             // the current batch, so wait for its release before patching.
-            (0x40, 0x59)
-                if self.paused
-                    && !crate::worker::busy()
-                    && valid_region(&self.config, address, n, true) =>
-            {
-                self.pending = Pending::Write(address, n);
+            (0x40, 0x59 | 0x5e) if self.paused && !crate::worker::busy() => {
+                let patch = req == 0x5e;
+                let valid = if patch {
+                    self.config.valid_patch(address, n)
+                } else {
+                    self.config.valid_region(address, n, true)
+                };
+                if !valid {
+                    return self.stall();
+                }
+                self.pending = Pending::Write {
+                    address,
+                    len: n,
+                    patch,
+                };
                 return command(0x10, 0, 0, n as u32);
             }
             (0xc0, 0x5a) if self.paused && (1..=64).contains(&n) => {
@@ -351,14 +400,25 @@ impl Session {
                 self.pending = Pending::ConsoleAck;
                 return send(&[]);
             }
-            if let Pending::Write(address, expected) = self.pending {
+            if let Pending::Write {
+                address,
+                len: expected,
+                patch,
+            } = self.pending
+            {
                 self.pending = Pending::None;
                 if n != expected {
                     return self.stall();
                 }
                 let bytes = receive()?;
-                for (i, &byte) in bytes[..n].iter().enumerate() {
-                    write8(address + i, byte);
+                if patch {
+                    if !self.config.patch(address, &bytes[..n]) {
+                        return self.stall();
+                    }
+                } else {
+                    for (i, &byte) in bytes[..n].iter().enumerate() {
+                        write8(address + i, byte);
+                    }
                 }
                 if address >= 0x2000_0000 {
                     clean(address, n);
@@ -385,15 +445,20 @@ impl Session {
                     self.show_link();
                 }
                 Pending::ConsoleAck if n == 0 => self.accepted = self.accepted.wrapping_add(1),
+                Pending::CaptureBarrier if n == 0 => {
+                    self.samples = 0;
+                    self.trace = [[0; 3]; 4];
+                    self.capture = !self.paused && crate::barrier::status() == 1;
+                }
                 Pending::Pause if n == 0 && !self.paused => self.pause(*frame),
                 Pending::Resume if n == 0 && self.paused && self.frame.cause == 0 => {
                     write16(MASTER, self.saved_audio);
                     self.paused = false;
                 }
                 Pending::Reset if n == 0 => {
-                    crate::worker::stop();
                     crate::service::stop_barrier();
                     force_mono();
+                    crate::worker::stop();
                     audio::mute();
                     audio::stop_all();
                     // No I/O can start between accepting Reset and this ACK.

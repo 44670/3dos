@@ -39,13 +39,34 @@ start:
     add r2, r2, #0x100000
     cmp r2, ip
     blo 2b
-    ldr r2, =0x10110416
-    add r3, r0, #0x400
+    ldr r2, =0x10210416
+    ldr r3, =table + 0x404
     ldr ip, =0x10500000
 3:  str r2, [r3, #4]!
     add r2, r2, #0x100000
     cmp r2, ip
     blo 3b
+    @ Do not leave an identity alias for either I2C bus or SPI1.
+    ldr r3, =io_table
+    orr r2, r3, #1
+    str r2, [r0, #0x404]
+    ldr r2, =0x10100417
+    mov ip, #0
+4:  cmp ip, #0x44
+    cmpne ip, #0x60
+    cmpne ip, #0x61
+    strne r2, [r3, ip, lsl #2]
+    add r2, r2, #0x1000
+    add ip, ip, #1
+    cmp ip, #256
+    blo 4b
+    @ The monitor's POWER poll needs the single Domain 1 MCU page.
+    ldr r3, =mcu_table
+    orr r2, r3, #0x21
+    ldr ip, =table + 0x3c00
+    str r2, [ip]
+    ldr r2, =0x10144417
+    str r2, [r3, #0x110]
     ldr r2, =0x17e10416
     str r2, [r0, #0x5f8]
     add r3, r0, #0x4000
@@ -76,11 +97,15 @@ spin:
 
 .section .data, "aw"
 config:
-    .word _start, 0, 0, table, end_private, sd_busy
+    .word _start, 0, 0, table, end_private, sd_busy, 0, 0
 .section .bss, "aw", %nobits
 .balign 16384
 table:
     .space 16384 + 1024
+io_table:
+    .space 1024
+mcu_table:
+    .space 1024
 sd_busy:
     .space 4
 end_private:

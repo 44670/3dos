@@ -39,7 +39,6 @@ pub unsafe fn enable_mmu(debug: bool) {
     const XN: u32 = 1 << 4;
     const DEVICE: u32 = SECTION | XN | 4;
     const NORMAL_NC: u32 = SECTION | XN | (1 << 12);
-    const NORMAL_WB: u32 = SECTION | (1 << 12) | 12;
 
     let table_ptr = &raw mut __d3_l1;
     let vector_ptr = &raw mut __d3_vectors_l2;
@@ -49,12 +48,12 @@ pub unsafe fn enable_mmu(debug: bool) {
         let attr = match section {
             0x102..=0x104 | 0x17e => DEVICE,
             0x180..=0x185 => NORMAL_NC,
-            0x200..=0x27f => NORMAL_WB,
             _ => continue,
         };
         *entry = (section as u32) << 20 | attr;
     }
-    crate::mmu::map_io(l1, debug);
+    crate::mmu::map_io(l1);
+    crate::mmu::map_fcram(l1, debug);
     // Standalone exceptions use the current 3DOX. A live USB session
     // uses the FIRM vector page, outside both replaceable images.
     let vectors_base = if debug {
@@ -62,7 +61,7 @@ pub unsafe fn enable_mmu(debug: bool) {
     } else {
         image_base()
     };
-    vectors[0xf0] = vectors_base as u32 | (1 << 10) | (1 << 9) | (1 << 6) | (1 << 4) | 0xe;
+    vectors[0xf0] = vectors_base as u32 | PAGE_RO;
     l1[0xfff] = vectors.as_ptr() as u32 | 1;
     dsb();
 
@@ -99,7 +98,6 @@ pub unsafe fn enable_mmu(debug: bool) {
             options(nostack, preserves_flags)
         );
     }
-    crate::i2c::set_guarded(true);
 }
 
 #[unsafe(no_mangle)]

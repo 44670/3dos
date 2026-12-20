@@ -29,9 +29,11 @@ python3 3ds/tools/d3ox.py pack build/demo.bin build/test.3dox --bss-from-elf bui
 python3 3ds/tools/d3ox.py info build/test.3dox
 ```
 
-The v3 packer infers the image role from the ELF entry and reads the final writable `.bss` section. Collect all zero-initialized data in this output section. Keep `.noinit` separate. For a raw binary without an ELF, supply `--menu` only for a menu, `--bss-size` in bytes and, if there is an alignment gap, `--bss-offset` relative to the selected load address. The default offset for a nonempty BSS is the payload length. Omitting all BSS options declares an empty BSS.
+The [v4 packer](../BOOT.md#load-segments) infers the image role from the ELF entry. It checks the flat binary against each initialized `PT_LOAD` segment and uses the linked virtual address as the destination. Collect all zero-initialized data in the writable `.bss` output section. Use a separate writable `NOLOAD` section named `.noinit` or `.noinit.*` for [untouched reservations](../BOOT.md#bss-and-noinit). The `info` command shows the complete static RAM span including these ranges. Each segment with initial data starts at a 512-byte file boundary regardless of its RAM alignment.
 
-Use a same-name [ARGB1555 bitmap](../sdk/README.md#application-icons) to embed an icon. The loader and host tools accept only v3 images. The loader clears only the declared BSS immediately before entry. Explicitly initialize other buffers before use.
+For a raw binary without an ELF, supply `--menu` only for a menu, `--bss-size` in bytes and, if there is an alignment gap, `--bss-offset` relative to the selected load address. The default offset for a nonempty BSS is the payload length. Omitting all BSS options declares an empty BSS.
+
+Use a same-name [ARGB1555 bitmap](../sdk/README.md#application-icons) to embed an icon. The loader and host tools accept only v4 images. The loader clears only the declared BSS immediately before entry. Explicitly initialize other buffers before use.
 
 ## Verification
 

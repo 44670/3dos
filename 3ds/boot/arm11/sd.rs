@@ -17,12 +17,12 @@ pub fn menu(ram: &mut crate::image::Storage) -> Result<Header, u32> {
             if len != HEADER_SIZE + header.size {
                 return Err(0x32);
             }
-            file.seek_payload()?;
-            let dest = &mut ram.slot(&header)[..header.size as usize];
-            file.read_exact(dest, 0x33)?;
-            if crc32(0, dest) != header.crc {
-                return Err(0x34);
-            }
+            file.read_image(&header, |file, seg, crc| {
+                let start = seg.address as usize - header.base;
+                let dest = &mut ram.slot(&header)[start..start + seg.file_size as usize];
+                file.read_exact(dest, 0x33)?;
+                Ok(crc32(crc, dest))
+            })?;
             Ok(header)
         })
     })

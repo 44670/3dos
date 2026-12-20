@@ -20,7 +20,7 @@ sha256sum build/3dos-3ds-copy-to-sd.zip
 
 The [packager](tools/release.py) snapshots the current 3DOS tree and the committed ARM build inputs from [wemu](https://github.com/44670/wemu). In a Git checkout it prefers `../wemu-public-git` when available. Otherwise it uses `../wemu`. Use `WEMU=/path/to/checkout` to select a different tree or `WEMU_REV=<commit>` to override `HEAD`. Record both tested revisions before tagging.
 
-`make release` builds the ZIP without the simulator checks. `make check-release` also verifies the FIRM section hashes, v3 images, dependency checksums, file list and notices. It boots the archived FIRM against the archived SD files, plays a note in Hello 3DOS, launches and exits Exozone Racing, returns from the wemu EXE prompt, enters USB Debug and reloads an application. The simulator acknowledges GPU commands without rasterizing them. Check game visuals and frame times on a console.
+`make release` builds the ZIP without the simulator checks. `make check-release` also verifies the FIRM section hashes, v4 images, dependency checksums, file list and notices. It boots the archived FIRM against the archived SD files, plays a note in Hello 3DOS, launches and exits Exozone Racing, returns from the wemu EXE prompt, enters USB Debug and reloads an application. The simulator acknowledges GPU commands without rasterizing them. Check game visuals and frame times on a console.
 
 ## Rebuild a release
 

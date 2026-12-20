@@ -52,30 +52,41 @@ def template():
     if not image.is_file():
         raise ValueError("Build transfer.3dox with 'make sdk' in the 3DOS source tree")
     data = d3ox.read_file(image)
-    size, _ = d3ox.check(data)
-    _, _, offset, length = d3ox.parse_header(data)
-    start = (size + HEADER - 1) & -HEADER
+    d3ox.check(data)
+    header = d3ox.parse_header(data)
+    if not 3 <= len(header.segments) < d3ox.MAX_SEGMENTS:
+        raise ValueError(f"Invalid transfer helper: {image}")
+    *files, area, bss = header.segments
     if (
-        d3ox.image_base(data) != d3ox.BASE
-        or data[d3ox.HEADER_SIZE + 32 : d3ox.HEADER_SIZE + 40] != d3ox.DEBUG_HEADER
-        or not length
-        or offset < start + WINDOW + HEADER
+        header.base != d3ox.BASE
+        or not d3ox.debug_capable(data)
+        or area.flags != d3ox.NOINIT
+        or area.memory_size != HEADER + WINDOW
+        or bss.flags != d3ox.RW
+        or bss.file_size
         or b"D3T1 OK" not in data
     ):
         raise ValueError(f"Invalid transfer helper: {image}")
-    return data[d3ox.HEADER_SIZE :].ljust(start, b"\0"), offset, length
+    parts = [(s.address, s.contents(data), s.memory_size, s.flags) for s in files]
+    return parts, area.address, (bss.address, b"", bss.memory_size, bss.flags)
 
 
 class Transfer:
     def __init__(self, dev):
         self.dev = dev
-        self.code, self.bss, self.zero = template()
+        self.parts, self.area, self.bss = template()
 
     def run(self, records):
-        body = self.code + b"".join(records)
-        if not records or len(body) > len(self.code) + HEADER + WINDOW:
+        payload = b"".join(records)
+        if not records or len(payload) > HEADER + WINDOW:
             raise ValueError("Invalid transfer batch size")
-        image = d3ox.pack(body, bss_offset=self.bss, bss_size=self.zero)
+        request = self.area, payload, len(payload), d3ox.RW
+        # Initialize the request but keep the unused window reserved.
+        parts = [*self.parts, request]
+        unused = HEADER + WINDOW - len(payload)
+        if unused:
+            parts.append((self.area + len(payload), b"", unused, d3ox.NOINIT))
+        image = d3ox.pack_segments(d3ox.BASE, [*parts, self.bss])
         status = d3ox.reload_app(self.dev, image)
         identity = status[3:]
         deadline = time.monotonic() + 60 + len(records)
@@ -110,7 +121,7 @@ class Transfer:
             length, total, checksum = int(fields[2]), int(fields[3]), int(fields[4], 16)
             if not 0 <= length <= WINDOW or not 0 <= total <= 0xFFFFFFFF:
                 raise OSError("Invalid transfer result")
-            address = d3ox.BASE + len(self.code) + HEADER
+            address = self.area + HEADER
             data = d3ox.fetch(self.dev, d3ox.READ, address, length)
             if len(data) != length or zlib.crc32(data) != checksum:
                 raise OSError("USB download CRC mismatch")

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded polled transfers. A transaction has one owner on each bus.
 use crate::hw::*;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::arch::asm;
 
 #[path = "i2c_policy.rs"]
 mod policy;
@@ -10,20 +10,11 @@ pub use policy::Key;
 
 pub const I2C1: usize = 0x1016_1000;
 pub const I2C2: usize = 0x1014_4000;
-pub const GUARDED_BASE: usize = 0xf000_0000;
-const MCU: Device = Device(I2C2, 0x4a);
-const BARRIER: Device = Device(I2C1, 0x40);
+pub const MCU_BASE: usize = 0xf000_0000;
+pub const BARRIER_BASE: usize = 0xf010_0000;
+const BARRIER: Device = Device(BARRIER_BASE | (I2C1 & 0xfffff), 0x40);
 const EXTHID: Device = Device(0x1014_8000, 0x54);
 struct Device(usize, u8);
-
-// FIRM runs with the MMU off at boot and borrows the client's mappings
-// during USB debugging. Each image owns its own copy of this flag.
-#[unsafe(link_section = ".bss.d3_private")]
-static GUARDED: AtomicBool = AtomicBool::new(false);
-
-pub fn set_guarded(enabled: bool) {
-    GUARDED.store(enabled, Ordering::Relaxed);
-}
 
 const START: u8 = 2;
 const STOP: u8 = 1;
@@ -35,49 +26,83 @@ const BUSY: u8 = 0x80;
 pub fn read<const N: usize>(key: Key, register: u8) -> Option<[u8; N]> {
     const { assert!(N > 0) };
     let mut out = [0; N];
-    transfer(key, register, &mut out, &[])?;
+    mcu_transfer(key, register, &mut out, &[])?;
     Some(out)
 }
 
 pub fn write(key: Key, register: u8, bytes: &[u8]) -> bool {
-    !bytes.is_empty() && transfer(key, register, &mut [], bytes).is_some()
+    !bytes.is_empty() && mcu_transfer(key, register, &mut [], bytes).is_some()
 }
 
 pub fn unmask_power(key: Key) -> bool {
-    transfer(key, 0x18, &mut [], &[]).is_some()
+    mcu_transfer(key, 0x18, &mut [], &[]).is_some()
 }
 
-// One checked entry point for all protected operations. Keep the caller's
-// key and lengths live across the call even in optimized images.
+#[inline(always)]
+fn translated() -> bool {
+    let control: u32;
+    unsafe {
+        asm!("mrc p15, 0, {}, c1, c0, 0", out(reg) control, options(nostack, preserves_flags))
+    };
+    control & 1 != 0
+}
+
+// Both domains are clients. Never add access to one while the other is open.
+#[inline(always)]
+fn transaction<const DACR: u32, T>(op: impl FnOnce() -> T) -> T {
+    with_interrupts_masked(|| {
+        unsafe {
+            asm!("mcr p15, 0, {v}, c3, c0, 0", "mcr p15, 0, {v}, c7, c5, 4",
+                v = in(reg) DACR, options(nostack, preserves_flags));
+        }
+        let result = op();
+        dsb();
+        domain_zero_only();
+        result
+    })
+}
+
 #[inline(never)]
-fn transfer(key: Key, reg: u8, read: &mut [u8], write: &[u8]) -> Option<()> {
+fn mcu_transfer(key: Key, reg: u8, read: &mut [u8], write: &[u8]) -> Option<()> {
     if core_id() != 0 {
         return None;
     }
-    let action = policy::check(key, reg, read.len(), write)?;
-    let mut bus = match action {
-        Action::ReadMcu | Action::UnmaskPower | Action::Shutdown => MCU,
-        Action::ReadBarrier | Action::WriteBarrier(_) => BARRIER,
-    };
-    with_interrupts_masked(|| {
-        let since = raw_ticks();
-        let guarded = GUARDED.load(Ordering::Relaxed);
-        if guarded {
-            bus.0 = GUARDED_BASE | (bus.0 & 0xfffff);
-            unsafe {
-                core::arch::asm!(
-                    "mcr p15, 0, {v}, c3, c0, 0",
-                    "mcr p15, 0, {v}, c7, c5, 4",
-                    v = in(reg) 5u32, options(nostack, preserves_flags)
-                );
-            }
+    let action = policy::check_mcu(key, reg, read.len(), write)?;
+    if translated() {
+        let bus = Device(MCU_BASE | (I2C2 & 0xfffff), 0x4a);
+        transaction::<0x05, _>(|| bus.run(action, reg, read, raw_ticks()))
+    } else {
+        // Only the early loader runs without translation.
+        with_interrupts_masked(|| Device(I2C2, 0x4a).run(action, reg, read, raw_ticks()))
+    }
+}
+
+/// I2C1 is dedicated to the New 3DS expander. Masked SVC code, faults
+/// and the other CPUs cannot open Domain 2 through this entry point.
+#[inline(never)]
+pub fn barrier_irq(key: Key, reg: u8, value: Option<u16>) -> Option<u16> {
+    let cpsr: u32;
+    unsafe { asm!("mrs {}, cpsr", out(reg) cpsr, options(nostack, preserves_flags)) };
+    if cpsr & 0x1f != 0x12
+        || core_id() != 0
+        || !translated()
+        || !policy::check_barrier(key, reg, value)
+    {
+        return None;
+    }
+    transaction::<0x11, _>(|| {
+        let start = raw_ticks();
+        BARRIER.select(reg, start)?;
+        if let Some(bits) = value {
+            let [lo, hi] = bits.to_le_bytes();
+            BARRIER.send(lo, 0, start)?;
+            BARRIER.send(hi, STOP, start)?;
+            Some(bits)
+        } else {
+            let mut bytes = [0; 2];
+            BARRIER.receive(&mut bytes, start)?;
+            Some(u16::from_le_bytes(bytes))
         }
-        let result = bus.run(action, reg, read, since);
-        if guarded {
-            dsb();
-            domain_zero_only();
-        }
-        result
     })
 }
 
@@ -87,7 +112,7 @@ impl Device {
     fn run(&self, action: Action, reg: u8, read: &mut [u8], since: u32) -> Option<()> {
         self.select(reg, since)?;
         match action {
-            Action::ReadMcu | Action::ReadBarrier => self.receive(read, since),
+            Action::ReadMcu => self.receive(read, since),
             Action::UnmaskPower => {
                 let mut mask = [0];
                 self.receive(&mut mask, since)?;
@@ -98,10 +123,6 @@ impl Device {
                 Some(())
             }
             Action::Shutdown => self.send(1, STOP, since),
-            Action::WriteBarrier([lo, hi]) => {
-                self.send(lo, 0, since)?;
-                self.send(hi, STOP, since)
-            }
         }
     }
 

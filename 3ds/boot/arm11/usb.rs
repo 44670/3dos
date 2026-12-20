@@ -74,14 +74,23 @@ impl Upload {
         if self.stage != Stage::Data {
             return Err(0x60);
         }
-        let pos = self.done as usize;
-        let n = BLOCK.min(self.image.size as usize - pos);
-        if data[n..].iter().any(|x| *x != 0) {
+        // A sector never spans two destinations. Do not store padding
+        // in a RAM gap or in the tail that must be zeroed only on Execute.
+        let offset = crate::image::HEADER_SIZE + self.done;
+        let seg = self
+            .image
+            .files()
+            .find(|s| offset < s.offset + s.file_size)
+            .ok_or(0x62u32)?;
+        let within = offset - seg.offset;
+        let written = BLOCK.min((seg.file_size - within) as usize);
+        if data[written..].iter().any(|&v| v != 0) {
             return Err(0x62);
         }
-        let dest = &mut ram.slot(&self.image)[pos..pos + n];
-        dest.copy_from_slice(&data[..n]);
-        self.crc = crc32(self.crc, dest);
+        let start = (seg.address + within) as usize - self.image.base;
+        ram.slot(&self.image)[start..start + written].copy_from_slice(&data[..written]);
+        let n = BLOCK.min((self.image.size - self.done) as usize);
+        self.crc = crc32(self.crc, &data[..n]);
         self.done += n as u32;
         if self.done == self.image.size {
             if self.crc != self.image.crc {
@@ -226,8 +235,10 @@ impl Usb {
             {
                 let debug = req == 0x53;
                 if debug
-                    && (self.upload.image.size < 40
-                        || &ram.slot(&self.upload.image)[32..40] != crate::image::DEBUG_MARKER)
+                    && !self
+                        .upload
+                        .image
+                        .debug_capable(ram.slot(&self.upload.image))
                 {
                     return self.stall();
                 }

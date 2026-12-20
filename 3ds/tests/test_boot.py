@@ -22,12 +22,15 @@ from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_AR
 
 DEMO = (BUILD / "demo.3dox").read_bytes()
 BODY = DEMO[d3ox.HEADER_SIZE :]
+BSS = d3ox.parse_header(DEMO).segments[1]
+BSS_RANGE = BSS.address - BASE, BSS.memory_size
+SECOND = d3ox.TABLE + d3ox.SEGMENT.size
 
 
 def altered(image, pos, value):
     data = bytearray(image)
     data[pos : pos + 4] = u32(value)
-    data[36:40] = u32(zlib.crc32(data[:36]))
+    data[36:40] = u32(d3ox.descriptor_crc(data))
     return bytes(data)
 
 
@@ -37,7 +40,7 @@ class BootTests(unittest.TestCase):
         gc.collect()
 
     def assert_demo_bss(self, m, previous=None):
-        offset, size = struct.unpack_from("<II", DEMO, 28)
+        offset, size = BSS_RANGE
         self.assertGreater(offset, len(BODY))
         self.assertEqual(size, 4)
         end = offset + size
@@ -73,7 +76,7 @@ class BootTests(unittest.TestCase):
             self.assertFalse(m.pico.commands)
             self.assertEqual(word(m.a9, 0x1000000C) & 0xFFFF, 0x113)
         if body == BODY:
-            offset, length = struct.unpack_from("<II", DEMO, 28)
+            offset, length = BSS_RANGE
             self.assertEqual(m.a11.mem_read(BASE + offset, length), bytes(length))
             # Execute the actual menu entry up to the next column of pixels.
             m.a11.emu_start(BASE, 0x28000000, count=40000)
@@ -85,7 +88,7 @@ class BootTests(unittest.TestCase):
         raw = (BUILD / "3dos.firm").read_bytes()
         self.assertEqual(raw[:4], b"FIRM")
         arm11, arm9, screen = struct.unpack_from("<IIB", raw, 8)
-        self.assertEqual((arm11, arm9, screen), (BOOT + 512, 0x08008000, 1))
+        self.assertEqual((arm11, arm9, screen), (BOOT + 0x1400, 0x08008000, 1))
         self.assertEqual(raw[0xA0:512], bytes(352))
         tail = 512
         for i, (entry, base, name) in enumerate(
@@ -107,14 +110,14 @@ class BootTests(unittest.TestCase):
 
     def test_valid_sd_menu_takes_priority_over_connected_cartridge(self):
         menu = (BUILD / "menu.3dox").read_bytes()
-        self.assertEqual((BUILD / "arm11.bin").read_bytes()[:512], bytes(512))
+        self.assertEqual((BUILD / "arm11.bin").read_bytes()[:4096], bytes(4096))
         m = Console(fat_card(menu))
         m.run()
         self.assertEqual(m.pc(), MENU_BASE)
-        self.assertEqual(
-            m.a11.mem_read(MENU_BASE, len(menu) - d3ox.HEADER_SIZE),
-            menu[d3ox.HEADER_SIZE :],
-        )
+        for seg in d3ox.parse_header(menu).segments:
+            self.assertEqual(
+                m.a11.mem_read(seg.address, seg.file_size), seg.contents(menu)
+            )
         self.assertFalse(m.pico.commands)
         self.assertEqual(m.power_requests, 0)
 
@@ -171,7 +174,7 @@ class BootTests(unittest.TestCase):
             (DEMO[:-1], 0x32),
             (DEMO + b"x", 0x32),
             (altered(DEMO, 8, BASE + 4), 0x31),
-            (altered(DEMO, 28, len(BODY) - 1), 0x35),
+            (altered(DEMO, SECOND + 4, BASE + len(BODY) - 1), 0x35),
         ]:
             with self.subTest(length=len(file)):
                 m = Console(fat_card(file))
@@ -289,7 +292,7 @@ class BootTests(unittest.TestCase):
         m.request(d3ox.EXECUTE)
         self.assertTrue(m.pico.connected)
         self.assertNotEqual(m.pc(), BASE)
-        offset, size = struct.unpack_from("<II", DEMO, 28)
+        offset, size = BSS_RANGE
         self.assertEqual(m.a11.mem_read(BASE + offset, size), b"\xa5" * size)
         m.pico.hold_ack = False
         m.enumerate()  # invalidate the old request before its completion
@@ -333,13 +336,22 @@ class BootTests(unittest.TestCase):
             (altered(DEMO, 16, 0), 0x32),
             (altered(DEMO, 16, d3ox.LIMIT + 4), 0x32),
             (altered(DEMO, 20, 1), 0x31),
+            (altered(DEMO, 28, 0), 0x31),
+            (altered(DEMO, 28, 9), 0x31),
+            (altered(DEMO, 32, 24), 0x31),
+            (altered(DEMO, 0x100, 183), 0x31),
+            (altered(DEMO, 0x104, 0), 0x31),
+            (altered(DEMO, d3ox.TABLE, 0), 0x35),
+            (altered(DEMO, d3ox.TABLE + 16, d3ox.RW), 0x35),
+            (altered(DEMO, SECOND, 512), 0x35),
+            (altered(DEMO, SECOND + 16, 7), 0x35),
             (DEMO[:40] + b"x" + DEMO[41:], 0x31),
             (DEMO[:36] + bytes(4) + DEMO[40:], 0x31),
-            (altered(DEMO, 28, len(BODY) - 1), 0x35),
-            (altered(DEMO, 28, d3ox.LIMIT - 3), 0x35),
-            (altered(DEMO, 28, 0xFFFFFFFE), 0x35),
-            (altered(DEMO, 32, 0xFFFFFFFF), 0x35),
-            (altered(DEMO, 32, 0), 0x35),
+            (altered(DEMO, SECOND + 4, BASE + len(BODY) - 1), 0x35),
+            (altered(DEMO, SECOND + 4, BASE + d3ox.LIMIT - 3), 0x35),
+            (altered(DEMO, SECOND + 4, 0xFFFFFFFE), 0x35),
+            (altered(DEMO, SECOND + 12, 0xFFFFFFFF), 0x35),
+            (altered(DEMO, SECOND + 12, 0), 0x35),
         ]
         for data, expected in images:
             with self.assertRaises(ValueError):
@@ -422,10 +434,11 @@ class BootTests(unittest.TestCase):
 
     def test_packer_checks_bss(self):
         self.assertEqual(
-            d3ox.elf_bss(BUILD / "demo.elf"), struct.unpack_from("<II", DEMO, 28)
+            d3ox.elf_layout(BUILD / "demo.elf")[1][-1], (BSS.address, b"", 4, d3ox.RW)
         )
         self.assertEqual(
-            d3ox.parse_header(d3ox.pack(BODY, bss_size=7))[2:], (len(BODY), 7)
+            d3ox.parse_header(d3ox.pack(BODY, bss_size=7)).segments[1],
+            (0, BASE + len(BODY), 0, 7, d3ox.RW),
         )
         for offset, size in [
             (0, 1),
@@ -448,7 +461,12 @@ class BootTests(unittest.TestCase):
             (altered(low, 20, 0), 0x31),  # Former low-linked application.
             (altered(low, 12, BASE), 0x31),
             (altered(low, 16, room + 1), 0x32),
-            (altered(altered(low, 28, room - 1), 32, 2), 0x35),
+            (
+                altered(
+                    d3ox.pack(BODY, base=MENU_BASE, bss_size=2), SECOND + 4, BOOT - 1
+                ),
+                0x35,
+            ),
             (altered(altered(DEMO, 8, BOOT), 12, BOOT), 0x31),
             (altered(altered(DEMO, 8, BASE + 4096), 12, BASE + 4096), 0x31),
         ):

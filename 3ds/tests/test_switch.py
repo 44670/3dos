@@ -22,7 +22,7 @@ from fixture import (
 )
 from sdk_fixture import FB_BASE, App, half, pages, symbols
 from test_sdk import API, KEYS, HostStub
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn import UC_ERR_EXCEPTION, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UcError
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
     UC_ARM_REG_PC,
@@ -299,10 +299,20 @@ class SwitchTests(unittest.TestCase):
                 m = menu(debug=debug)
                 m.frame()
                 execute(m, extra=extra, success=True)
+                u = m.a11
+                main = symbols("hello")["main"]
+                u.emu_start(m.pc(), main, count=5_000_000)
+                self.assertEqual(m.pc(), main)
+                argv = u.reg_read(UC_ARM_REG_R1)
+                self.assertTrue(u.reg_read(UC_ARM_REG_SP) <= argv < FB_BASE)
+                self.assertEqual(word(u, argv + 8), 0)
+                text = word(u, argv)
+                self.assertEqual(u.mem_read(text, len(PATH) + 1), PATH + b"\0")
                 m.frame()
                 # C owns argv. Changing it must not change the launch context.
-                m.a11.mem_write(PARAMS + 32, bytes(8))
-                m.a11.mem_write(PARAMS + 164, bytes(64))
+                u.mem_write(argv, bytes(8))
+                u.mem_write(text, bytes(64))
+                self.assertEqual(args(u), [PATH, *extra])
                 m.keys(4)
                 m.frame()
                 self.assertEqual(args(m.a11), [b"/3dos/menu.3dox", focus])
@@ -321,14 +331,19 @@ class SwitchTests(unittest.TestCase):
             reads = []
             copies = []
             detached = []
-            payload = image[d3ox.HEADER_SIZE :]
+            parts = [
+                (s.address, s.contents(image))
+                for s in d3ox.parse_header(image).segments
+                if s.file_size
+            ]
 
             def read(uc, pc, size, records):
                 records.append((uc.reg_read(UC_ARM_REG_R0), uc.reg_read(UC_ARM_REG_R1)))
 
-            def unmount(uc, pc, size, records, address=dest, data=payload):
-                # The entire payload must already be at its link address.
-                records.append(bytes(uc.mem_read(address, len(data))) == data)
+            def unmount(uc, pc, size, records, expected=parts):
+                records.append(
+                    all(uc.mem_read(addr, len(data)) == data for addr, data in expected)
+                )
 
             def write(uc, access, address, size, value, records, seen=detached):
                 if seen:
@@ -341,21 +356,25 @@ class SwitchTests(unittest.TestCase):
             ]:
                 pc = table[func]
                 hooks.append(u.hook_add(UC_HOOK_CODE, observer, records, pc, pc))
-            hooks.append(
-                u.hook_add(
-                    UC_HOOK_MEM_WRITE, write, copies, dest, dest + len(payload) - 1
+            for addr, data in parts:
+                hooks.append(
+                    u.hook_add(
+                        UC_HOOK_MEM_WRITE, write, copies, addr, addr + len(data) - 1
+                    )
                 )
-            )
             u.ctl_flush_tb()
             path = PATH if owner == "menu" else b"/3dos/menu.3dox"
             execute(m, path, success=True, owner=owner)
-            self.assertEqual(len(reads), 2)
             self.assertEqual(reads[0][1], 512)
-            self.assertEqual(reads[1], (dest, len(payload)))
+            self.assertEqual(
+                [op for op in reads if op[0] in dict(parts)],
+                [(addr, len(data)) for addr, data in parts],
+            )
             self.assertEqual(detached, [True])
             self.assertFalse(copies, "Payload rewritten after FatFs teardown")
             self.assertEqual(word(u, PARAMS + 4), dest)
-            self.assertEqual(u.mem_read(dest, len(payload)), payload)
+            for addr, data in parts:
+                self.assertEqual(u.mem_read(addr, len(data)), data)
             for hook in hooks:
                 u.hook_del(hook)
 
@@ -381,6 +400,72 @@ class SwitchTests(unittest.TestCase):
         call(m, "d3_return_to_menu", 0, 0, owner="hello", success=True)
         self.assertEqual(args(m.a11), [b"/3dos/menu.3dox"])
         m.frame()
+
+    def test_menu_load_window_closes_after_read_error(self):
+        m = App(debug=True, disk=disk())
+        m.frame()
+        u = m.a11
+        names = symbols("hello")
+        pages = word(u, names["__d3_l1"] + 4 * 0x200) & ~1023
+        seen = []
+
+        def fail(uc, pc, size, ctx):
+            if uc.reg_read(UC_ARM_REG_R0) == MENU_BASE:
+                seen.append(bytes(uc.mem_read(pages, 1024)))
+                uc.reg_write(UC_ARM_REG_R0, 1)
+                uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+        read = names["d3_volume_read"]
+        u.hook_add(UC_HOOK_CODE, fail, None, read, read)
+        u.ctl_flush_tb()
+        original = bytes(u.mem_read(pages, 1024))
+        self.assertEqual(call(m, "d3_return_to_menu", 0, 0, owner="hello"), -9)
+        count = (d3ox.parse_header(MENU).segments[0].file_size + 4095) // 4096
+        writable = b"".join(u32(MENU_BASE + i * 4096 + 0x45E) for i in range(count))
+        self.assertEqual(seen, [writable + original[count * 4 :]])
+        self.assertEqual(u.mem_read(pages, 1024), original)
+        self.assertEqual(m.status()[0], d3ox.RUNNING)
+
+    def test_protected_stores_on_arm11(self):
+        # A host mem_write bypasses ARM translations. Execute STR r1, [r0].
+        boot = symbols("arm11")
+        for name, debug in [("menu", False), ("hello", False), ("hello", True)]:
+            with self.subTest(name=name, debug=debug):
+                m = App(name, debug=debug)
+                m.frame()
+                u = m.a11
+                u.mem_write(SCRATCH, u32(0xE5801000))
+                layout = symbols(name)
+                end = layout["__d3_ro_end"]
+                services = debug or name == "menu"
+                for address, allowed in (
+                    (MENU_BASE, False),
+                    (BOOT - 4, name == "menu"),
+                    (BOOT, True),
+                    (BOOT + 0x1000, False),
+                    (boot["_start"], False),
+                    (boot["__firm_ro_end"] - 4, False),
+                    (boot["__firm_ro_end"], services),
+                    (PARAMS - 4, False),
+                    (PARAMS, False),
+                    (PARAMS + 4096, True),
+                    (BASE - 4, services),
+                    (BASE, name == "menu"),
+                    (end - 4, False),
+                    (end, True),
+                ):
+                    original = word(u, address)
+                    u.reg_write(UC_ARM_REG_R0, address)
+                    u.reg_write(UC_ARM_REG_R1, original ^ 1)
+                    if allowed:
+                        u.emu_start(SCRATCH, SCRATCH + 4, count=1)
+                        self.assertEqual(word(u, address), original ^ 1, hex(address))
+                        u.mem_write(address, u32(original))
+                    else:
+                        with self.assertRaises(UcError, msg=hex(address)) as fault:
+                            u.emu_start(SCRATCH, SCRATCH + 4, count=1)
+                        self.assertEqual(fault.exception.errno, UC_ERR_EXCEPTION)
+                        self.assertEqual(word(u, address), original)
 
     def test_touch_and_alternate_fat(self):
         m = menu(fat32=False, partition=0)

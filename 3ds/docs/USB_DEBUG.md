@@ -4,7 +4,7 @@ Use a DSpico cartridge to load applications, inspect a running game or transfer 
 
 ## Test the USB route
 
-1. On Linux, install the libusb 1.0 shared library. Open your [3DOS checkout](https://github.com/44670/3dos) or the source linked in the release notes. The Python host tools need no additional packages. Run `make` with the [build dependencies](BUILD_AND_TEST.md#building) to build the examples, or use an existing v3 image.
+1. On Linux, install the libusb 1.0 shared library. Open your [3DOS checkout](https://github.com/44670/3dos) or the source linked in the release notes. The Python host tools need no additional packages. Run `make` with the [build dependencies](BUILD_AND_TEST.md#building) to build the examples, or use an existing v4 image.
 2. Insert a DSpico with a USB data port, a readable FAT32 microSD and LNH-compatible firmware with USB commands. Plug it into a trusted computer with a data cable. The loader accepts privileged native code without authentication.
 3. In the [3DOS browser](../../README.md#quick-start), press **START**, select **USB Debug** and press **A**. A failed probe leaves the browser available. A successful probe enters `USB WAIT`.
 4. If you use a VM, pass device `cafe:3d05` through to the guest. When the host configures the device, the loader shows `USB READY` and dims both screens.
@@ -53,6 +53,24 @@ python3 3ds/tools/d3ox.py reload build/menu.3dox
 python3 3ds/tools/d3ox.py reset
 ```
 
+### Check the New 3DS barrier
+
+Run `python3 3ds/tools/d3ox.py barrier` or `:barrier` in a live debug session. The command keeps the application running. For each of four consecutive PPI 30 interrupts, compare the requested mask with the [expander](https://www.ti.com/lit/ds/symlink/tca6416a.pdf) output latch and input pins. With a fixed viewing position the low 13 bits alternate between `0x0E0F` and `0x11F0` about 10 ms apart. The readback covers the digital pins only.
+
+In the 2D browser expect `off` and PWM zero. GPIO3.11 is the raw pin state and can be high before the first stereo session. A debugger pause reports `suspended` and cuts the drive until resume. An in-game pause leaves the timer running. Old 3DS models use LCD PWM alone.
+
+On a New 3DS XL, 96 samples in Exozone Racing (268 MHz, L2 off) and Hello 3DOS matched the requested masks at both the latch and pins. The 72 intervals within captures were 9.990–10.009 ms. USB pause and return to the browser both left PWM and GPIO3.11 low.
+
+### Patch read-only memory
+
+Use `write` for writable data or VRAM. To edit the active program's code or constants in RAM, add `--unlock-ro` to that command. Use the address from the matching ELF or map file.
+
+```sh
+python3 3ds/tools/d3ox.py write "$ADDRESS" --unlock-ro --file patch.bin
+```
+
+The interactive form is `:write ADDRESS --unlock-ro --hex "01 02"`. The host pauses the program, checks the full range, verifies each write and restores the previous pause state on success. A failed patch leaves the program paused. Inspect the bytes before resuming or reload the image to discard all patches. Use an updated [FIRM monitor](#update-the-usb-monitor) and a rebuilt debug image. The option never permits access to FIRM, the inactive menu or runtime tables.
+
 The [Rust examples](../sdk/README.md#rust-examples) and [CPU framebuffer benchmark](../sdk/README.md#measuring-cpu-rendering) can run entirely from USB.
 
 ## Transfer files to the console SD
@@ -72,7 +90,7 @@ The host batches uploads into 16 MiB windows. Larger files span multiple launche
 
 ## Update the USB monitor
 
-Start at `USB READY` with the matching host tools. These commands update the 3DOS payload and verify its contents after reopening the SD card.
+For a file format upgrade, install the complete [SD package](../../README.md#quick-start). For a monitor update within v4, start at `USB READY` with matching host tools. These commands update the 3DOS payload and verify its contents after reopening the SD card.
 
 ```sh
 make build/3dos.firm
@@ -114,9 +132,9 @@ The upper screen shows hexadecimal results. The loader falls back to DSpico if i
 | --- | --- |
 | `04` | The menu file or its directory is missing. |
 | `20` | ARM9 could not route the external SD slot to ARM11. |
-| `30` / `31` / `32` | Short header, invalid header, or invalid file size. |
-| `33` / `34` | Payload read failed or payload CRC mismatch. |
-| `35` | Invalid BSS offset or length. Check payload overlap and the bounds of the selected image slot. |
+| `30` / `31` / `32` | Short header, invalid descriptor or target, or invalid file size. |
+| `33` / `34` | Payload read failed, nonzero segment padding or payload CRC mismatch. |
+| `35` | Invalid segment table. Check file offsets, permissions, overlaps and slot bounds. |
 | `36` / `37` / `38` | File close failed, volume detach failed, or TMIO did not become idle. |
 | `41` / `43` / `45` / `47` | ARM9 mailbox timeout at startup, power, command preparation or parking. |
 | `50` / `51` | Slot power error or waiting for a cartridge. |

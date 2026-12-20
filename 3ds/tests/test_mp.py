@@ -64,7 +64,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(word(m.a11, STATE), COLD)
         self.assertEqual(word(m.a11, STATE + 4), 0xA5A5A5A5)
         entry = word(m.a11, RELEASE)
-        self.assertTrue(BOOT + 512 <= entry < BOOT + 0x20000)
+        self.assertTrue(BOOT + 0x1400 <= entry < symbols("arm11")["__firm_ro_end"])
         before[RELEASE - page : RELEASE - page + 4] = u32(entry)
         self.assertEqual(m.a11.mem_read(page, 4096), before)
 
@@ -147,9 +147,11 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(join(3))
         self.assertFalse(scratch())
         table = names["__d3_mp_l1"]
-        for slot in (0, 0x101, 0x180, 0x1F0, 0x1FF, 0x280, 0xF00):
+        for slot in (0, 0x101, 0x180, 0x1F0, 0x1FF, 0x280, 0xF00, 0xF01):
             self.assertEqual(word(u, table + 4 * slot), 0)
-        self.assertEqual(word(u, table + 4 * 0x201), 0x2011140E)
+        self.assertEqual(word(u, table + 4 * 0x200), 0x2001940E)
+        self.assertEqual(word(u, table + 4 * 0x201), 0x2011940E)
+        self.assertEqual(word(u, table + 4 * 0x202), 0x2021140E)
         u.mem_write(REQUEST, u32(0) + u32(1))
         self.assertFalse(start())  # Retain the previous result until join.
         self.assertTrue(join())
@@ -189,6 +191,8 @@ class WorkerTests(unittest.TestCase):
                     d3ox.change_pause(m, True)
                     with self.assertRaises(OSError):
                         m.control(d3ox.WRITE, SCRATCH, payload=b"busy")
+                    with self.assertRaises(OSError):
+                        m.control(d3ox.PATCH_RO, BASE, payload=b"busy")
                     self.assertEqual(d3ox.reset(m)[0], 0)
                     self.assertEqual(m.status()[0], 0)
                 self.assertEqual(signals, [0x20002])

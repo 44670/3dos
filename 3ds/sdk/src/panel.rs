@@ -59,15 +59,15 @@ pub fn enable(panel: Panel) -> bool {
     }
     // PWM for the top LCD is common to both families.
     hw::write32(0x1020_2004, 0x0a39_0a39);
-    hw::write32(0x1020_2000, 0x0001_0001);
-    hw::dsb();
     if panel == Panel::Old {
+        hw::write32(0x1020_2000, 0x0001_0001);
+        hw::dsb();
         hw::backlight::refresh_top();
         return true;
     }
     if start() {
         // Verify real interrupt delivery while the top screen is blank.
-        // A bounded wait also covers stale monitors and masked interrupts.
+        // Bound the wait if IRQ delivery fails.
         let began = hw::now();
         loop {
             match status() {
@@ -114,7 +114,7 @@ pub fn stop() {
 #[unsafe(no_mangle)]
 pub extern "C" fn __d3_panel_fault() {
     unsafe { asm!("cpsid aif", options(nostack, preserves_flags)) };
-    crate::mp::shutdown();
     stop();
     hw::force_mono();
+    crate::mp::shutdown();
 }

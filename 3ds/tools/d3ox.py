@@ -24,19 +24,27 @@ BASE = 0x20100000
 LIMIT = 127 * 1024 * 1024
 SLOTS = {BASE: LIMIT, MENU: BOOT - MENU}
 BLOCK = 512
-VERSION = 3
+VERSION = 4
 HEADER_SIZE = 64 * 1024
 ICON_MAGIC = b"D3I1"
 ICON_SIDE = 24
 ICON_BYTES = 2 * ICON_SIDE**2
-PREFIX = struct.Struct("<4sHH5I")
+PREFIX = struct.Struct("<4sHH7I")
+TARGET = 0x100
+EM_ARM = 40
+PLATFORM_3DS = 0x03D5
+TABLE = 0x30
+SEGMENT = struct.Struct("<5I")
+MAX_SEGMENTS = 8
+R, RX, RW = 4, 5, 6  # ELF PF_R, PF_R | PF_X, PF_R | PF_W
+NOINIT = RW | 0x00100000  # 3DOX reservation in the ELF OS-specific flag range
 REPORT = struct.Struct("<4s6I")
 VID, PID = 0xCAFE, 0x3D05
 LIBUSB_ERROR_PIPE = -9
 STATUS, BEGIN, EXECUTE = 0x50, 0x51, 0x52
 DEBUG_EXECUTE, PAUSE, RESUME, RESET = 0x53, 0x54, 0x55, 0x56
 LOG, READ, WRITE, REGS, DISPLAYS = 0x57, 0x58, 0x59, 0x5A, 0x5B
-CONSOLE_INFO, CONSOLE_LINE = 0x5C, 0x5D
+CONSOLE_INFO, CONSOLE_LINE, PATCH_RO, BARRIER = 0x5C, 0x5D, 0x5E, 0x5F
 CONSOLE_REPORT = struct.Struct("<4sHHIIII")
 DEBUG_HEADER = b"D3DB\x02\0\0\0"
 LOG_SIZE = 4096
@@ -54,13 +62,64 @@ STAGES = (
 )
 
 
-def validate_bss(size, offset, length, base=BASE):
-    if offset == length == 0:
-        return
-    if not (size <= offset < SLOTS[base] and 0 < length <= SLOTS[base] - offset):
-        raise ValueError(
-            "BSS must follow the payload and fit in the selected image slot"
-        )
+class Segment(NamedTuple):
+    offset: int
+    address: int
+    file_size: int
+    memory_size: int
+    flags: int
+
+    def contents(self, data):
+        return data[self.offset : self.offset + self.file_size]
+
+
+class Header(NamedTuple):
+    base: int
+    size: int
+    crc: int
+    segments: tuple[Segment, ...]
+
+    @property
+    def memory_end(self):
+        last = self.segments[-1]
+        return last.address + last.memory_size
+
+
+def descriptor_crc(data):
+    return zlib.crc32(data[40:BLOCK], zlib.crc32(data[:36]))
+
+
+def validate_segments(header):
+    base, size, _, segments = header
+    if base not in SLOTS or not 4 <= size <= SLOTS[base]:
+        raise ValueError("Invalid 3DOX address or payload length")
+    if not 1 <= len(segments) <= MAX_SEGMENTS:
+        raise ValueError("Invalid 3DOX segment count")
+    first = segments[0]
+    if first.address != base or first.flags != RX or first.file_size < 4:
+        raise ValueError("Entry must start the executable segment")
+    cursor = HEADER_SIZE
+    end = base
+    for seg in segments:
+        if (
+            seg.flags not in (RX, R, RW, NOINIT)
+            or seg.address < end
+            or seg.memory_size <= 0
+            or seg.address + seg.memory_size > base + SLOTS[base]
+            or not 0 <= seg.file_size <= seg.memory_size
+            or (seg.flags in (R, RX) and seg.memory_size != seg.file_size)
+            or (seg.flags == NOINIT and seg.file_size != 0)
+        ):
+            raise ValueError("Invalid 3DOX segment bounds or flags")
+        if seg.file_size:
+            if seg.offset != (cursor + BLOCK - 1) & -BLOCK:
+                raise ValueError("Invalid 3DOX segment file offset")
+            cursor = seg.offset + seg.file_size
+        elif seg.offset:
+            raise ValueError("A zero-fill segment has no file offset")
+        end = seg.address + seg.memory_size
+    if cursor != HEADER_SIZE + size:
+        raise ValueError("Segments do not cover the 3DOX file")
 
 
 def read_icon(path):
@@ -82,15 +141,23 @@ def read_icon(path):
     return bytes(icon)
 
 
-def pack(body, *, bss_size=0, bss_offset=None, base=BASE, icon=None):
-    if base not in SLOTS or not 4 <= len(body) <= SLOTS[base]:
-        raise ValueError("Expected a valid menu or application load address and size")
-    if body[:4] in (b"\x7fELF", b"3DOX", b"FIRM"):
-        raise ValueError("Input must be a flat ARM11 binary")
-    if bss_offset is None:
-        bss_offset = len(body) if bss_size else 0
-    validate_bss(len(body), bss_offset, bss_size, base)
-    prefix = PREFIX.pack(
+def pack_segments(base, parts, icon=None):
+    """Parts are (load address, initial bytes, memory size, ELF flags)."""
+    body = bytearray()
+    segments = []
+    for address, data, memory_size, flags in parts:
+        offset = 0
+        if data:
+            body.extend(bytes(-len(body) % BLOCK))
+            offset = HEADER_SIZE + len(body)
+            body.extend(data)
+        segments.append(Segment(offset, address, len(data), memory_size, flags))
+    crc = zlib.crc32(body)
+    validate_segments(Header(base, len(body), crc, tuple(segments)))
+    header = bytearray(HEADER_SIZE)
+    PREFIX.pack_into(
+        header,
+        0,
         b"3DOX",
         VERSION,
         HEADER_SIZE // BLOCK,
@@ -98,91 +165,155 @@ def pack(body, *, bss_size=0, bss_offset=None, base=BASE, icon=None):
         base,
         len(body),
         int(base == MENU),
-        zlib.crc32(body),
+        crc,
+        len(segments),
+        SEGMENT.size,
     )
-    prefix += struct.pack("<II", bss_offset, bss_size)
-    header = prefix + struct.pack("<I", zlib.crc32(prefix))
+    for i, seg in enumerate(segments):
+        SEGMENT.pack_into(header, TABLE + i * SEGMENT.size, *seg)
+    struct.pack_into("<II", header, TARGET, EM_ARM, PLATFORM_3DS)
     if icon is not None:
         if len(icon) != ICON_BYTES:
             raise ValueError("Invalid 3DOX icon")
-        header += ICON_MAGIC + struct.pack("<I", zlib.crc32(icon))
-        header = header.ljust(BLOCK, b"\0") + icon
-    return header.ljust(HEADER_SIZE, b"\0") + body
+        struct.pack_into("<4sI", header, 40, ICON_MAGIC, zlib.crc32(icon))
+        header[BLOCK : BLOCK + ICON_BYTES] = icon
+    struct.pack_into("<I", header, 36, descriptor_crc(header))
+    return bytes(header + body)
+
+
+def pack(body, *, bss_size=0, bss_offset=None, base=BASE, icon=None):
+    """Pack a raw executable with an optional, exact zero-fill range."""
+    if body[:4] in (b"\x7fELF", b"3DOX", b"FIRM"):
+        raise ValueError("Input must be a flat ARM11 binary")
+    parts = [(base, body, len(body), RX)]
+    if bss_size:
+        offset = len(body) if bss_offset is None else bss_offset
+        parts.append((base + offset, b"", bss_size, RW))
+    elif bss_offset:
+        raise ValueError("Empty BSS must have zero offset")
+    return pack_segments(base, parts, icon)
 
 
 def parse_header(data):
     if len(data) < HEADER_SIZE:
         raise ValueError("Truncated 3DOX header")
-    magic, ver, hdr, addr, entry, size, flags, crc = PREFIX.unpack_from(data)
+    magic, ver, hdr, base, entry, size, role, crc, count, stride = PREFIX.unpack_from(
+        data
+    )
     if (
         (magic, ver, hdr) != (b"3DOX", VERSION, HEADER_SIZE // BLOCK)
-        or addr not in SLOTS
-        or entry != addr
-        or flags != int(addr == MENU)
+        or entry != base
+        or role != int(base == MENU)
+        or not 1 <= count <= MAX_SEGMENTS
+        or stride != SEGMENT.size
     ):
         raise ValueError("Unsupported 3DOX format or address")
-    offset, length, hcrc = struct.unpack_from("<III", data, 28)
-    reserved = 40
+    if struct.unpack_from("<II", data, TARGET) != (EM_ARM, PLATFORM_3DS):
+        raise ValueError("Unsupported architecture or platform")
+    if (
+        descriptor_crc(data) != struct.unpack_from("<I", data, 36)[0]
+        or any(data[TABLE + count * stride : TARGET])
+        or any(data[TARGET + 8 : BLOCK])
+    ):
+        raise ValueError("Invalid reserved bytes or descriptor CRC")
     if data[40:44] == ICON_MAGIC:
-        reserved = 48
         icon = data[BLOCK : BLOCK + ICON_BYTES]
         if zlib.crc32(icon) != struct.unpack_from("<I", data, 44)[0]:
-            raise ValueError("Invalid 3DOX icon or icon CRC")
-    if any(data[reserved:BLOCK]) or zlib.crc32(data[:36]) != hcrc:
-        raise ValueError("Invalid reserved bytes or header CRC")
-    if size + HEADER_SIZE != len(data) or not 4 <= size <= SLOTS[addr]:
+            raise ValueError("Invalid 3DOX icon CRC")
+    elif any(data[40:48]):
+        raise ValueError("Invalid 3DOX icon descriptor")
+    if size + HEADER_SIZE != len(data):
         raise ValueError("Invalid 3DOX payload length")
-    validate_bss(size, offset, length, addr)
-    return size, crc, offset, length
+    segments = tuple(
+        Segment(*SEGMENT.unpack_from(data, TABLE + i * stride)) for i in range(count)
+    )
+    header = Header(base, size, crc, segments)
+    validate_segments(header)
+    return header
 
 
 def image_base(data):
-    parse_header(data)
-    return struct.unpack_from("<I", data, 8)[0]
+    return parse_header(data).base
 
 
 def check(data):
-    size, crc, _, _ = parse_header(data)
-    if zlib.crc32(memoryview(data)[HEADER_SIZE:]) != crc:
+    header = parse_header(data)
+    cursor = HEADER_SIZE
+    for seg in header.segments:
+        if seg.file_size:
+            if any(data[cursor : seg.offset]):
+                raise ValueError("Nonzero segment padding")
+            cursor = seg.offset + seg.file_size
+    if zlib.crc32(memoryview(data)[HEADER_SIZE:]) != header.crc:
         raise ValueError("3DOX payload CRC mismatch")
-    return size, crc
+    return header.size, header.crc
 
 
-def elf_layout(path):
-    """Read the final output .bss, excluding alignment gaps and .noinit."""
+def elf_layout(path, binary=None):
+    """Map PT_LOAD bytes at their VMAs and distinguish BSS from reservations."""
     data = path.read_bytes()
     if (
         len(data) < 52
-        or data[:6] != b"\x7fELF\x01\x01"
-        or struct.unpack_from("<HH", data, 16) != (2, 40)
+        or data[:7] != b"\x7fELF\x01\x01\x01"
+        or struct.unpack_from("<HH", data, 16) != (2, EM_ARM)
     ):
         raise ValueError("Expected a little-endian ARM ELF32 executable")
-    entry, _, table = struct.unpack_from("<III", data, 24)
-    stride, count, strings = struct.unpack_from("<HHH", data, 46)
+    entry, phoff, shoff = struct.unpack_from("<III", data, 24)
+    phsize, phnum, shsize, shnum, strings = struct.unpack_from("<5H", data, 42)
     if (
         entry not in SLOTS
-        or stride != 40
-        or not 0 < strings < count
-        or table + count * stride > len(data)
+        or phsize != 32
+        or not phnum
+        or phoff + phnum * phsize > len(data)
+        or shsize != 40
+        or not 0 < strings < shnum
+        or shoff + shnum * shsize > len(data)
     ):
-        raise ValueError("Bad ELF entry point or section table")
-    names, size = struct.unpack_from("<II", data, table + strings * stride + 16)
+        raise ValueError("Bad ELF entry point or tables")
+    parts = []
+    binary_end = 0
+    for i in range(phnum):
+        kind, pos, address, load, size, mem, flags, _ = struct.unpack_from(
+            "<8I", data, phoff + i * phsize
+        )
+        if kind != 1 or not size:
+            continue
+        if pos + size > len(data) or size > mem:
+            raise ValueError("Invalid ELF load segment")
+        initial = data[pos : pos + size]
+        # objcopy uses the physical load address. The v4 loader uses the
+        # linked virtual address, with no initializer copy in startup.
+        start = load - entry
+        if binary is not None and (
+            start < 0 or binary[start : start + size] != initial
+        ):
+            raise ValueError("Flat binary does not match ELF")
+        binary_end = max(binary_end, start + size)
+        parts.append((address, initial, size, flags))
+    if binary is not None and len(binary) != binary_end:
+        raise ValueError("Flat binary length does not match ELF")
+    names, size = struct.unpack_from("<II", data, shoff + strings * shsize + 16)
     if names + size > len(data):
         raise ValueError("Truncated ELF section names")
     labels = data[names : names + size]
-    for i in range(count):
-        label, kind, flags, address, _, nbytes = struct.unpack_from(
-            "<6I", data, table + i * stride
+    for i in range(shnum):
+        label, kind, flags, address, _, size = struct.unpack_from(
+            "<6I", data, shoff + i * shsize
         )
-        if labels[label : label + 5] == b".bss\0":
-            if kind != 8 or flags & 3 != 3:
-                raise ValueError("Expected a writable, allocated NOBITS .bss")
-            return (entry, address - entry, nbytes) if nbytes else (entry, 0, 0)
-    return entry, 0, 0
-
-
-def elf_bss(path):
-    return elf_layout(path)[1:]
+        if not size:
+            continue
+        name = labels[label : label + 8]
+        if name.startswith((b".bss\0", b".bss.")):
+            mode = RW
+        elif name.startswith((b".noinit\0", b".noinit.")):
+            mode = NOINIT
+        else:
+            continue
+        if kind != 8 or flags & 3 != 3:
+            raise ValueError("Expected writable, allocated NOBITS for BSS or NOINIT")
+        parts.append((address, b"", size, mode))
+    parts.sort(key=lambda p: p[0])
+    return entry, parts
 
 
 def read_file(path):
@@ -362,9 +493,17 @@ def wait_for(dev, stage, minimum=0):
         time.sleep(0.01)
 
 
+def debug_capable(image):
+    first = parse_header(image).segments[0]
+    return (
+        first.file_size >= 40
+        and image[HEADER_SIZE + 32 : HEADER_SIZE + 40] == DEBUG_HEADER
+    )
+
+
 def upload(dev, data, run=True, *, debug=False):
     size, crc = check(data)
-    if debug and data[HEADER_SIZE + 32 : HEADER_SIZE + 40] != DEBUG_HEADER:
+    if debug and not debug_capable(data):
         raise ValueError("Rebuild the application with D3_DEBUG=1")
     status = dev.status()
     if status[:2] == (STOPPED, 5):
@@ -413,7 +552,7 @@ def reset(dev):
 def reload_app(dev, image):
     # Never abandon a working session for an invalid local file.
     check(image)
-    if image[HEADER_SIZE + 32 : HEADER_SIZE + 40] != DEBUG_HEADER:
+    if not debug_capable(image):
         raise ValueError("Rebuild the application with D3_DEBUG=1")
     reset(dev)
     return upload(dev, image, debug=True)
@@ -440,13 +579,16 @@ def change_pause(dev, pause):
 
 
 @contextmanager
-def halted(dev):
+def halted(dev, *, resume_on_error=True):
     """Preserve an explicit pause while taking a consistent snapshot."""
     resume = session(dev)[0] == RUNNING
     if resume:
         change_pause(dev, True)
     try:
         yield
+    except BaseException:
+        resume = resume and resume_on_error
+        raise
     finally:
         if resume and dev.status()[0] == PAUSED:
             change_pause(dev, False)
@@ -473,14 +615,32 @@ def read_memory(dev, address, length):
         return fetch(dev, READ, address, length)
 
 
-def write_memory(dev, address, data):
+def write_memory(dev, address, data, *, unlock_ro=False):
     check_region(address, len(data))
-    with halted(dev):
-        for i in range(0, len(data), 64):
-            block = data[i : i + 64]
-            dev.control(WRITE, address + i, payload=block)
-            if dev.control(READ, address + i, len(block)) != block:
-                raise OSError(f"Readback failed at {address + i:#x}")
+    # Never restart code after an interrupted or unverifiable patch.
+    with halted(dev, resume_on_error=not unlock_ro):
+        if unlock_ro:
+            try:
+                start, end = struct.unpack("<II", dev.control(PATCH_RO, COOKIE, 8))
+            except OSError as error:
+                if str(error) not in ("LIBUSB_ERROR_PIPE", "USB stall"):
+                    raise
+                raise OSError(
+                    "Read-only patches require an updated 3dos.firm and SDK image"
+                ) from error
+            if not start <= address < address + len(data) <= end:
+                raise ValueError(
+                    f"--unlock-ro requires active code or constants in [{start:#x}, {end:#x})"
+                )
+        pos = 0
+        while pos < len(data):
+            target = address + pos
+            limit = min(64, 4096 - (target & 4095)) if unlock_ro else 64
+            block = data[pos : pos + limit]
+            dev.control(PATCH_RO if unlock_ro else WRITE, target, payload=block)
+            if dev.control(READ, target, len(block)) != block:
+                raise OSError(f"Readback failed at {target:#x}")
+            pos += len(block)
 
 
 def logs(dev, cursor=None):
@@ -627,8 +787,8 @@ class DebugConsole:
         if not words or words[0] == "help":
             print(
                 "Plain text goes to the application. Use :: for a leading colon.\n"
-                ":status  :pause  :resume  :regs [--elf FILE]  :screen top|bottom|right FILE\n"
-                ":read ADDRESS LENGTH  :write ADDRESS --hex BYTES  :reset\n"
+                ":status  :pause  :resume  :regs [--elf FILE]  :barrier  :screen top|bottom|right FILE\n"
+                ":read ADDRESS LENGTH  :write ADDRESS --hex BYTES [--unlock-ro]  :reset\n"
                 ":ls [REMOTE]  :push LOCAL REMOTE  :pull REMOTE LOCAL  (replace the active app)\n"
                 ":reload [FILE]  :restart  :quit",
                 flush=True,
@@ -761,6 +921,61 @@ def capture(dev, screen):
     return rgb_png(pixels, width)
 
 
+class BarrierSample(NamedTuple):
+    time_us: int
+    mask: int
+    latch: int
+    pins: int
+
+
+class BarrierReport(NamedTuple):
+    state: str
+    pwm: int
+    enabled: bool
+    samples: tuple[BarrierSample, ...]
+
+
+def barrier_report(dev):
+    data = dev.control(BARRIER, COOKIE, 64)
+    state, pwm, enabled, count = struct.unpack_from("<4I", data)
+    states = ("off", "arming", "failed", "suspended", "active")
+    if state >= len(states) or count > 4 or enabled > 1:
+        raise OSError("Invalid barrier report")
+    samples = tuple(
+        BarrierSample(*struct.unpack_from("<IIHH", data, 16 + i * 12))
+        for i in range(count)
+    )
+    return BarrierReport(states[state], pwm, bool(enabled), samples)
+
+
+def capture_barrier(dev):
+    """Leave the game running. A debugger pause disables the expander."""
+    session(dev)
+    dev.request(BARRIER)
+    deadline = time.monotonic() + 0.5
+    while True:
+        report = barrier_report(dev)
+        if report.state != "active" or len(report.samples) == 4:
+            return report
+        if time.monotonic() >= deadline:
+            raise OSError("No complete barrier trace from PPI 30")
+        time.sleep(0.01)
+
+
+def show_barrier(dev):
+    report = capture_barrier(dev)
+    print(
+        f"Barrier {report.state}  PWM {report.pwm:#x}  GPIO3.11 {int(report.enabled)}"
+    )
+    previous = None
+    for time_us, mask, latch, pins in report.samples:
+        delta = "-" if previous is None else str((time_us - previous) & 0xFFFFFFFF)
+        print(
+            f"{time_us:10d} us  delta {delta:>5}  mask {mask:04x}  latch {latch:04x}  pins {pins:04x}"
+        )
+        previous = time_us
+
+
 def number(value):
     return int(value, 0)
 
@@ -813,6 +1028,9 @@ def debug_actions(actions, interactive=False):
             default=1.0,
             help="Wait for the next application poll or launch, zero to only enqueue",
         )
+    actions.add_parser(
+        "barrier", help="Sample four New 3DS barrier phases without pausing"
+    )
     p = actions.add_parser("regs", help="Show ARM11 registers at a pause or exception")
     p.add_argument("--elf", type=Path)
     p = actions.add_parser("read", help="Read application memory or VRAM")
@@ -821,6 +1039,11 @@ def debug_actions(actions, interactive=False):
     p.add_argument("-o", "--output", type=Path)
     p = actions.add_parser("write", help="Write bytes and verify by readback")
     p.add_argument("address", type=number)
+    p.add_argument(
+        "--unlock-ro",
+        action="store_true",
+        help="Patch only the active image's code or constants for this write. Errors keep the app paused.",
+    )
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument("--hex", dest="hex_bytes")
     source.add_argument("--file", type=Path)
@@ -859,8 +1082,10 @@ def debug_command(dev, args):
                 print(f"{args.address + i:08x}  {data[i : i + 16].hex(' ')}")
     elif args.action == "write":
         data = read_file(args.file) if args.file else bytes.fromhex(args.hex_bytes)
-        write_memory(dev, args.address, data)
+        write_memory(dev, args.address, data, unlock_ro=args.unlock_ro)
         print(f"Verified {len(data)} bytes at {args.address:#x}")
+    elif args.action == "barrier":
+        show_barrier(dev)
     elif args.action == "regs":
         show_regs(dev, args.elf)
     elif args.action == "screen":
@@ -898,7 +1123,7 @@ def main():
     p.add_argument(
         "--bss-from-elf",
         type=Path,
-        help="Read .bss from the corresponding linked ARM ELF",
+        help="Read segment addresses, flags and .bss from the matching ARM ELF",
     )
     p.add_argument(
         "--bss-offset",
@@ -923,26 +1148,27 @@ def main():
     if args.action == "pack":
         if args.binary.resolve() == args.output.resolve():
             raise ValueError("Input and output must differ")
-        base = MENU if args.menu else BASE
-        offset, length = args.bss_offset, args.bss_size
-        if args.bss_from_elf:
-            if offset is not None or length is not None:
-                parser.error("Choose the ELF or explicit BSS parameters")
-            if args.bss_from_elf.resolve() == args.output.resolve():
-                raise ValueError("Output would overwrite the linked ELF")
-            base, offset, length = elf_layout(args.bss_from_elf)
-            if args.menu and base != MENU:
-                raise ValueError("The linked ELF is not a menu")
         icon = args.icon or args.output.with_suffix(".icon")
         if icon.resolve() == args.output.resolve():
             raise ValueError("Output would overwrite the icon")
-        data = pack(
-            read_file(args.binary),
-            bss_size=length or 0,
-            bss_offset=offset,
-            base=base,
-            icon=read_icon(icon) if args.icon or icon.is_file() else None,
-        )
+        bitmap = read_icon(icon) if args.icon or icon.is_file() else None
+        if args.bss_from_elf:
+            if args.bss_offset is not None or args.bss_size is not None:
+                parser.error("Choose the ELF or explicit BSS parameters")
+            if args.bss_from_elf.resolve() == args.output.resolve():
+                raise ValueError("Output would overwrite the linked ELF")
+            base, parts = elf_layout(args.bss_from_elf, read_file(args.binary))
+            if args.menu and base != MENU:
+                raise ValueError("The linked ELF is not a menu")
+            data = pack_segments(base, parts, bitmap)
+        else:
+            data = pack(
+                read_file(args.binary),
+                bss_size=args.bss_size or 0,
+                bss_offset=args.bss_offset,
+                base=MENU if args.menu else BASE,
+                icon=bitmap,
+            )
         args.output.write_bytes(data)
         print(f"{args.output}  {len(data)} bytes")
         return
@@ -953,8 +1179,18 @@ def main():
         print(f"{args.image}  3DOX v{VERSION}  {len(data)} bytes")
         print(f"Header {HEADER_SIZE} bytes  Payload offset {HEADER_SIZE:#x}")
         print(f"Payload {size} bytes at {base:#x}  CRC32 {crc:08x}")
-        _, _, offset, length = parse_header(data)
-        print(f"BSS {length} bytes at {base + offset:#x}" if length else "BSS 0 bytes")
+        print(f"EM_ARM ({EM_ARM})  Platform 3DS ({PLATFORM_3DS:#06x})")
+        header = parse_header(data)
+        print(
+            f"Static RAM [{base:#010x}, {header.memory_end:#010x})  {header.memory_end - base} bytes"
+        )
+        for seg in header.segments:
+            flags = {R: "R", RX: "RX", RW: "RW", NOINIT: "NOINIT"}[seg.flags]
+            if not seg.file_size and seg.flags == RW:
+                flags = "BSS"
+            print(
+                f"{flags:6s}  file {seg.offset:#010x} + {seg.file_size:#x}  RAM {seg.address:#010x} + {seg.memory_size:#x}"
+            )
         if data[40:44] == ICON_MAGIC:
             print("Icon 24x24, ARGB1555")
         if args.action == "info":

@@ -8,7 +8,7 @@ import unittest
 import zlib
 
 import d3ox
-from fixture import BASE, BOOT, BUILD, Console, word
+from fixture import BASE, BOOT, BUILD, MENU_BASE, Console, word
 from sdk_fixture import FB_BASE, App, half, pages, symbols
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import (
@@ -120,7 +120,8 @@ class SdkTests(unittest.TestCase):
             (0x102, 0x10416),
             (0x17E, 0x10416),
             (0x180, 0x11412),
-            (0x200, 0x1140E),
+            (0x201, 0x1940E),
+            (0x202, 0x1140E),
             (0x27F, 0x1140E),
         ]:
             self.assertEqual(word(u, ttbr + 4 * section), (section << 20) | attr)
@@ -130,31 +131,29 @@ class SdkTests(unittest.TestCase):
         self.assertTrue(u.reg_read(UC_ARM_REG_CPSR) & 0x80)
         self.assertTrue(BASE < u.reg_read(UC_ARM_REG_SP) < FB_BASE)
 
-    def test_guarded_io_tables_and_legacy_monitor(self):
-        for debug, legacy in ((False, False), (True, False), (True, True)):
-            with self.subTest(debug=debug, legacy=legacy):
+    def test_separate_mcu_and_barrier_domains(self):
+        for debug in (False, True):
+            with self.subTest(debug=debug):
                 m = App(debug=debug)
                 u = m.a11
-                if legacy:
-                    u.mem_write(BOOT + 0x1028, bytes(4))
                 m.frame()
                 table = symbols("hello")["__d3_l1"]
                 end = symbols("hello")["__d3_private_end"]
-                for slot, attr in ((0x101, 1), (0xF00, 0x21)):
+                for slot, attr in ((0x101, 1), (0xF00, 0x21), (0xF01, 0x41)):
                     entry = word(u, table + 4 * slot)
                     self.assertEqual(entry & 1023, attr)
                     base = entry & ~1023
                     self.assertTrue(table <= base <= end - 1024)
                     for i in range(256):
-                        i2c = i in (0x44, 0x61)
-                        mapped = (
-                            i2c if slot == 0xF00 else i != 0x60 and (legacy or not i2c)
-                        )
+                        mapped = {
+                            0x101: i not in (0x44, 0x60, 0x61),
+                            0xF00: i == 0x44,
+                            0xF01: i == 0x61,
+                        }[slot]
                         expected = 0x10100417 + 4096 * i if mapped else 0
                         self.assertEqual(word(u, base + 4 * i), expected, hex(i))
                 self.assertEqual(u.cpr_read(15, 0, 3, 0, 0, 0, False), 1)
                 if debug:
-                    self.assertEqual(b"Older USB monitor" in d3ox.logs(m)[1], legacy)
                     self.assertEqual(d3ox.reset(m)[0], 0)
 
     def test_codec_and_pcm(self):
@@ -337,6 +336,11 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(m.status()[0], d3ox.RUNNING)
         d3ox.change_pause(m, True)
         l1 = symbols("hello")["__d3_l1"]
+        data = symbols("hello")["__d3_ro_end"]
+        self.assertEqual(
+            d3ox.read_memory(m, BASE, 4), KEYS[d3ox.HEADER_SIZE : d3ox.HEADER_SIZE + 4]
+        )
+        initial = d3ox.read_memory(m, data, 4)
         for addr in [
             0,
             0x10000000,
@@ -344,9 +348,12 @@ class SdkTests(unittest.TestCase):
             0x185FFFFF,
             0x18600000,
             0x1FF80000,
+            MENU_BASE,
             BOOT,
             BOOT + 0x1020,
             BASE - 1,
+            BASE,
+            data - 1,
             0x27FFFFFF,
             0xFFFFFFFF,
             l1 - 1,
@@ -356,6 +363,10 @@ class SdkTests(unittest.TestCase):
         ]:
             with self.subTest(addr=addr), self.assertRaises(OSError):
                 m.control(d3ox.WRITE, addr, payload=b"ABCD")
+        self.assertEqual(d3ox.read_memory(m, data, 4), initial)
+        d3ox.write_memory(m, data, b"data")
+        self.assertEqual(d3ox.read_memory(m, data, 4), b"data")
+        d3ox.write_memory(m, data, initial)
         for addr in [0, 0x10103000, 0x17FFFFFF, 0x185FFFFF, 0x27FFFFFF, 0xFFFFFFFF]:
             with self.assertRaises(ValueError):
                 d3ox.read_memory(m, addr, 4)
@@ -368,6 +379,66 @@ class SdkTests(unittest.TestCase):
         m.pico.hold_ack = False
         m.enumerate()
         self.assertEqual(m.status()[0], d3ox.PAUSED)
+        self.assertEqual(d3ox.reset(m)[0], 0)
+
+    def test_one_shot_rom_patch_for_sections_and_pages(self):
+        for name, base in [("hello", BASE), ("menu", MENU_BASE)]:
+            with self.subTest(name=name):
+                m = App(name, debug=True)
+                m.frame()
+                u = m.a11
+                layout = symbols(name)
+                entry = layout["__d3_l1"] + 4 * (base >> 20)
+                if name == "menu":
+                    entry = word(u, entry) & ~1023
+                expected = bytes(u.mem_read(entry, 8))
+                addr = base + 4093
+                blob = bytes(range(127))
+                old = d3ox.read_memory(m, addr, len(blob))
+                with self.assertRaises(OSError):
+                    m.control(d3ox.PATCH_RO, base, payload=b"!")
+                d3ox.change_pause(m, True)
+                # Neither a rejected setup nor a short data phase opens a page.
+                with self.assertRaises(OSError):
+                    m.control(d3ox.PATCH_RO, addr, payload=b"1234")
+                m.pico.control_data = b"x"
+                with self.assertRaises(OSError):
+                    m.setup(0x40, d3ox.PATCH_RO, 0, base >> 16, 4)
+                self.assertEqual(u.mem_read(entry, 8), expected)
+                d3ox.write_memory(m, addr, blob, unlock_ro=True)
+                self.assertEqual(d3ox.read_memory(m, addr, len(blob)), blob)
+                self.assertEqual(u.mem_read(entry, 8), expected)
+                self.assertEqual(m.status()[0], d3ox.PAUSED)
+                with self.assertRaises(OSError):
+                    m.control(d3ox.WRITE, addr, payload=b"!")
+                d3ox.write_memory(m, addr, old, unlock_ro=True)
+                d3ox.change_pause(m, False)
+                m.frame()
+                self.assertEqual(m.status()[0], d3ox.RUNNING)
+
+    def test_rom_patch_checks_the_whole_range_before_writing(self):
+        m = App(debug=True)
+        m.frame()
+        layout = symbols("hello")
+        end = layout["__d3_rom_end"]
+        original = d3ox.read_memory(m, end - 80, 80)
+        with self.assertRaisesRegex(ValueError, "--unlock-ro"):
+            d3ox.write_memory(m, end - 80, bytes(81), unlock_ro=True)
+        self.assertEqual(m.status()[0], d3ox.PAUSED)
+        self.assertEqual(d3ox.read_memory(m, end - 80, 80), original)
+        for addr in (
+            MENU_BASE,
+            BOOT,
+            BOOT + 0x1020,
+            0x200E0000,
+            end,
+            layout["__d3_ro_end"],
+            layout["__d3_l1"],
+            0x18000000,
+            0xFFFFFFFF,
+        ):
+            with self.subTest(addr=addr), self.assertRaises(OSError):
+                m.control(d3ox.PATCH_RO, addr, payload=b"abcd")
         self.assertEqual(d3ox.reset(m)[0], 0)
 
     def test_irq_context_and_resume(self):

@@ -77,9 +77,16 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn(str(Path.cwd()).encode(), image)
             if name != MENU:
                 self.assertEqual(image[40:44], d3ox.ICON_MAGIC)
+        # The travel wave table is generated at launch. Keep it out of
+        # the payload and the BSS clear, but include it in the RAM budget.
+        reservation = d3ox.parse_header(files[RACE]).segments[-1]
+        self.assertEqual(reservation.flags, d3ox.NOINIT)
+        self.assertGreater(reservation.memory_size, 0)
         firm = files[FIRM]
         self.assertEqual(firm[:4], b"FIRM")
-        self.assertEqual(struct.unpack_from("<II", firm, 8), (BOOT + 512, 0x08008000))
+        self.assertEqual(
+            struct.unpack_from("<II", firm, 8), (BOOT + 0x1400, 0x08008000)
+        )
         for i in (0, 1):
             start, _, n, _, digest = struct.unpack_from("<4I32s", firm, 64 + i * 48)
             self.assertEqual(hashlib.sha256(firm[start : start + n]).digest(), digest)

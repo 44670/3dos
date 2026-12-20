@@ -17,17 +17,30 @@ SECTIONS {
         KEEP(*(.entry))
         *(.text .text.*)
     } > FCRAM :code
-    .rodata : { *(.rodata .rodata.*) } > FCRAM :code
-    .data : { *(.data .data.*) } > FCRAM :data
-    /* An optional tail in the uploaded payload. The host may append up
-       to this many bytes without moving the application's BSS. */
-    .payload (NOLOAD) : ALIGN(512) {
+    .rodata : {
+        *(.rodata .rodata.*)
+        __d3_rom_end = .;
+        . = ALIGN(4);
+        __d3_data_load = .;
+    } > FCRAM :code
+    /* Only the in-memory protection boundary needs section alignment.
+       Store the initial values directly after the constants in the file. */
+    __d3_ro_end = ALIGN(__d3_data_load, __menu ? 4096 : 1M);
+    .data __d3_ro_end : AT(__d3_data_load) {
+        *(.data .data.*)
+        . = ALIGN(4);
+        __d3_data_end = .;
+    } > FCRAM :data
+    /* The USB transfer helper appends an RW segment in the next file
+       sector. Its RAM address follows the linked data, not the file. */
+    __d3_payload_offset = ALIGN(__d3_data_load - ORIGIN(FCRAM), 512) + ALIGN(SIZEOF(.data), 512);
+    .noinit.payload ALIGN(__d3_data_end, 512) (NOLOAD) : {
         __d3_payload = .;
         . += DEFINED(D3_PAYLOAD_BYTES) ? D3_PAYLOAD_BYTES : 0;
         __d3_payload_end = .;
     } > FCRAM :data
     /* The loader clears this one section. No second zero pass in crt0. */
-    .bss (NOLOAD) : ALIGN(16384) {
+    .bss ALIGN(__d3_payload_end, 16384) (NOLOAD) : ALIGN(16384) {
         __d3_l1 = .;
         . += 16384;
         __d3_vectors_l2 = .;

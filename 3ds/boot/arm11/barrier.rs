@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! New 3DS viewing positions. One owner on core 0, with IRQs masked for I2C.
+//! New 3DS viewing positions. Only core 0 PPI 30 touches I2C1.
 //! The SDK owns it on SD. The USB monitor owns it in a debug session.
 use crate::{
     hw::*,
@@ -18,40 +18,40 @@ const INVERT: u32 = 0x1fff;
 const OFF: u32 = 0;
 const ARMED: u32 = 1;
 const FAILED: u32 = 2;
+const SUSPENDED: u32 = 3;
 static PHASE: AtomicU32 = AtomicU32::new(OFF);
 static NEXT_MASK: AtomicU32 = AtomicU32::new(0);
 static LAST: AtomicU32 = AtomicU32::new(0);
 
-fn output(bits: u32) -> bool {
-    i2c::write(Key::BARRIER, OUTPUT, &(bits as u16).to_le_bytes())
+#[inline(always)]
+fn port(reg: u8, value: Option<u16>) -> Option<u16> {
+    // Keep the key in the caller even when the compiler sees every call.
+    i2c::barrier_irq(core::hint::black_box(Key::BARRIER), reg, value)
 }
 
-fn fail() {
-    // Do not retry a stalled bus in IRQ context. A partial two-byte
-    // transfer can leave an arbitrary pattern, so reset the expander.
-    PHASE.store(FAILED, Relaxed);
+fn output(bits: u32) -> bool {
+    port(OUTPUT, Some(bits as u16)).is_some()
+}
+
+// This path must work from SVC, a fault, or a paused USB session, even
+// when no further IRQ can arrive. Cut the drive and hold the expander reset.
+fn disable(state: u32) {
+    PHASE.store(state, Relaxed);
     backlight::disable_barrier();
     write16(GPIO3, read16(GPIO3) & !ENABLE);
     dsb();
 }
 
-pub fn start() -> bool {
+fn arm() {
     write16(GPIO3 + 2, read16(GPIO3 + 2) | ENABLE);
     write16(GPIO3, read16(GPIO3) | ENABLE);
     dsb();
-    // Preload equal potentials before making any line an output.
-    if !output(0)
-        || !i2c::write(Key::BARRIER, DIRECTION, &[0, 0])
-        || i2c::read::<2>(Key::BARRIER, DIRECTION) != Some([0, 0])
-    {
-        fail();
-        PHASE.store(OFF, Relaxed);
-        return false;
-    }
-    // Only a real timer interrupt can produce the first nonzero mask.
-    NEXT_MASK.store(FIXED_MASK, Relaxed);
     PHASE.store(ARMED, Relaxed);
-    true
+}
+
+pub fn start() {
+    NEXT_MASK.store(FIXED_MASK, Relaxed);
+    arm();
 }
 
 pub fn owned() -> bool {
@@ -61,7 +61,7 @@ pub fn owned() -> bool {
 pub fn status() -> i32 {
     match PHASE.load(Relaxed) {
         OFF | FAILED => -1,
-        ARMED => 0,
+        ARMED | SUSPENDED => 0,
         _ => 1,
     }
 }
@@ -86,13 +86,25 @@ pub fn tick() {
     if phase == OFF || phase == FAILED {
         return;
     }
+    if phase == SUSPENDED {
+        // Leave a timer period between releasing reset and the first write.
+        arm();
+        return;
+    }
+    if phase == ARMED {
+        // Preload equal potentials before making any line an output.
+        if !output(0) || port(DIRECTION, Some(0)).is_none() || port(DIRECTION, None) != Some(0) {
+            disable(FAILED);
+            return;
+        }
+    }
     let time = raw_ticks();
     // Both timer owners program the same 10 ms period. A missed
     // reversal must never be replayed as a burst of short pulses.
     if phase != ARMED
         && time.wrapping_sub(LAST.load(Relaxed)) >= ticks_for_us(2 * SERVICE_PERIOD_US)
     {
-        fail();
+        disable(FAILED);
         return;
     }
     // Finish the exact inverse of the last write before moving the slit.
@@ -103,30 +115,59 @@ pub fn tick() {
         phase ^ INVERT
     };
     if output(bits) {
+        if phase == ARMED {
+            write32(0x1020_2000, 0x0001_0001);
+            backlight::refresh_top();
+        }
         PHASE.store(bits, Relaxed);
         LAST.store(time, Relaxed);
     } else {
-        fail();
+        disable(FAILED);
     }
 }
 
-/// A debugger pause can last indefinitely with IRQs disabled. Equalize
-/// both ports until the first timer interrupt following resume.
+#[allow(dead_code)]
 pub fn suspend() {
-    if status() == 1 {
-        if output(0) {
-            PHASE.store(ARMED, Relaxed);
-        } else {
-            fail();
-        }
+    if status() >= 0 {
+        disable(SUSPENDED);
     }
 }
 
 pub fn stop() {
     if owned() {
-        backlight::disable_barrier();
-        suspend();
-        PHASE.store(OFF, Relaxed);
-        dsb();
+        disable(OFF);
     }
+}
+
+// A debug capture requests four consecutive samples. A missing ACK
+// reads as 0xffff, outside the valid thirteen-bit mask.
+#[allow(dead_code)]
+pub fn sample_irq() -> Option<[u32; 3]> {
+    if status() != 1 {
+        return None;
+    }
+    let time = now();
+    let latch = port(OUTPUT, None).unwrap_or(u16::MAX);
+    let pins = port(0, None).unwrap_or(u16::MAX);
+    Some([
+        time,
+        PHASE.load(Relaxed),
+        u32::from(latch) | (u32::from(pins) << 16),
+    ])
+}
+
+#[allow(dead_code)]
+pub fn report() -> [u32; 3] {
+    let state = match PHASE.load(Relaxed) {
+        OFF => 0,
+        ARMED => 1,
+        FAILED => 2,
+        SUSPENDED => 3,
+        _ => 4,
+    };
+    [
+        state,
+        read32(0x1020_2000),
+        u32::from(read16(GPIO3) & ENABLE != 0),
+    ]
 }

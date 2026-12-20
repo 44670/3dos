@@ -3,7 +3,7 @@
 //! the opposite image directly, leaving the running code and stack intact.
 use crate::{
     audio, fs, hw,
-    image::{APP, BLOCK, DEBUG_MARKER, HEADER_SIZE, Header, ICON_SIZE, MENU, crc32},
+    image::{APP, BLOCK, HEADER_SIZE, Header, ICON_SIZE, MENU, Segment, crc32},
     tmio, video,
 };
 use core::{
@@ -12,7 +12,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const PARAMS: usize = 0x200e_0000;
+pub(crate) const PARAMS: usize = 0x200e_0000;
 const MENU_PATH: &CStr = c"/3dos/menu.3dox";
 const MAX_ARGS: usize = 32;
 const MAX_TEXT: usize = 4096 - 32 - 4 * (MAX_ARGS + 1);
@@ -26,7 +26,7 @@ const READ_ERROR: u32 = 0x33;
 const BAD_IMAGE: u32 = 0x31;
 
 unsafe extern "C" {
-    fn __d3_handoff() -> !;
+    fn __d3_handoff(params: *const Parameters, segments: *const Segment, count: usize) -> !;
     fn d3_volume_dir_open(path: *const c_char) -> u32;
     fn d3_volume_dir_next(name: *mut u8) -> u32;
     fn d3_volume_dir_close() -> u32;
@@ -46,8 +46,7 @@ struct Parameters {
     magic: u32,
     entry: u32,
     size: u32,
-    bss: u32,
-    zero: u32,
+    reserved: [u32; 2],
     crc: u32,
     gate: u32,
     argc: u32,
@@ -212,7 +211,7 @@ fn read_app(
     target: usize,
     params: &mut Parameters,
     released: &mut Option<video::ReleasedPages>,
-) -> Result<(), u32> {
+) -> Result<Header, u32> {
     volume.open(path, |file, len| {
         let mut sector = [0; BLOCK];
         let header = read_header(file, len, &mut sector)?;
@@ -222,25 +221,30 @@ fn read_app(
         if header.base != target {
             return Err(WRONG_TARGET);
         }
-        file.seek_payload()?;
-        let length = header.size.max(header.bss_offset + header.bss_size);
-        *released = video::ReleasedPages::before_load(target + length as usize)
-            .map_err(|_| tmio::STILL_BUSY)?;
-        let payload =
-            unsafe { core::slice::from_raw_parts_mut(target as *mut u8, header.size as usize) };
-        file.read_exact(payload, READ_ERROR)?;
-        if crc32(0, payload) != header.crc {
-            return Err(BAD_IMAGE);
-        }
-        if params.gate != 0 && payload.get(32..40) != Some(DEBUG_MARKER) {
-            return Err(NEED_DEBUG);
-        }
+        *released =
+            video::ReleasedPages::before_load(header.memory_end()).map_err(|_| tmio::STILL_BUSY)?;
+        file.read_image(&header, |file, seg, crc| {
+            let address = seg.address as usize;
+            let size = seg.file_size as usize;
+            let mut read = || {
+                let dest = unsafe { core::slice::from_raw_parts_mut(address as *mut u8, size) };
+                file.read_exact(dest, READ_ERROR)
+            };
+            if target == MENU {
+                crate::mmu::load_menu(address, size, read)?;
+            } else {
+                read()?;
+            }
+            let bytes = unsafe { core::slice::from_raw_parts(address as *const u8, size) };
+            if params.gate != 0 && address == target && !header.debug_capable(bytes) {
+                return Err(NEED_DEBUG);
+            }
+            Ok(crc32(crc, bytes))
+        })?;
         params.entry = target as u32;
         params.size = header.size;
-        params.bss = header.bss_offset;
-        params.zero = header.bss_size;
         params.crc = header.crc;
-        Ok(())
+        Ok(header)
     })
 }
 
@@ -311,7 +315,7 @@ fn acquire(local_io: bool) -> Option<SdGuard> {
     }
 }
 
-fn commit(params: &Parameters) -> ! {
+fn commit(params: &Parameters, header: &Header) -> ! {
     // No call below this point can use FatFs or return to the old program.
     unsafe { asm!("cpsid aif", options(nostack)) };
     #[cfg(feature = "usb-debug")]
@@ -320,9 +324,9 @@ fn commit(params: &Parameters) -> ! {
     audio::stop_all();
     video::boot_display();
     hw::stop_timer();
-    unsafe { core::ptr::copy_nonoverlapping(params, PARAMS as *mut Parameters, 1) };
     hw::finish_caches();
-    unsafe { __d3_handoff() }
+    let segments = header.segments();
+    unsafe { __d3_handoff(params, segments.as_ptr(), segments.len()) }
 }
 
 fn switch(path: &CStr, params: &mut Parameters) -> i32 {
@@ -348,14 +352,15 @@ fn switch(path: &CStr, params: &mut Parameters) -> i32 {
     let loaded = guard.with_volume(true, |volume| {
         read_app(volume, path, target, params, &mut released)
     });
-    if let Err(code) = loaded {
-        return error_code(code);
-    }
+    let header = match loaded {
+        Ok(header) => header,
+        Err(code) => return error_code(code),
+    };
     let start = hw::now();
     loop {
         hw::without_irq(|| {
             if link(false) == Some(gate) {
-                commit(params);
+                commit(params, &header);
             }
         });
         if hw::elapsed(start, 50_000) {

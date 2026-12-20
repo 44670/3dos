@@ -32,10 +32,8 @@ fn tables() {
         }
         (*l1)[0x1ff] = axi;
         (*l1)[0x17e] = 0x17e1_0416;
-        for section in 0x200..0x280 {
-            (*l1)[section] = (section as u32) << 20 | 0x1140e;
-        }
-        (*l2)[0xf0] = (&raw const __d3_mp_vectors).addr() as u32 | 0x65e;
+        crate::mmu::map_worker_fcram(&mut *l1);
+        (*l2)[0xf0] = (&raw const __d3_mp_vectors).addr() as u32 | hw::PAGE_RO;
         (*l1)[0xfff] = l2.addr() as u32 | 1;
     }
     hw::clean(l1.addr(), 16384);

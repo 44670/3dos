@@ -218,6 +218,19 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(m.status()[0], d3ox.RUNNING)
         self.assertEqual(m.status()[3:], d3ox.check(MENU))
 
+    def test_console_patches_only_the_loaded_copy(self):
+        m = menu(debug=True)
+        m.frame()
+        addr = NAMES["__d3_image_start"] + 32
+        with redirect_stdout(io.StringIO()):
+            cli = d3ox.DebugConsole(m)
+            cli.process(f':write {addr:#x} --unlock-ro --hex "55 53 42 21"')
+        self.assertEqual(m.status()[0], d3ox.RUNNING)
+        self.assertEqual(d3ox.read_memory(m, addr, 4), b"USB!")
+        self.assertEqual(m.status()[3:], d3ox.check(MENU))
+        d3ox.reload_app(m, MENU)
+        self.assertEqual(d3ox.read_memory(m, addr, 4), b"D3DB")
+
     def test_restart_uses_cached_image_and_reload_reads_disk(self):
         m = menu(debug=True)
         m.frame()

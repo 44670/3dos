@@ -8,7 +8,7 @@ from pathlib import Path
 
 import d3ox
 from fixture import BUILD, Console, fat_card, word
-from unicorn import UcError
+from unicorn import UC_HOOK_MEM_WRITE, UcError
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
     UC_ARM_REG_LR,
@@ -187,7 +187,13 @@ class Display:
         struct.pack_into("<I", self.regs, off, value)
         # The DMA size is shared by both slots, even before the next swap.
         # Publishing an FCRAM address with size 3 can black out that LCD.
-        if off & 0xF00 in (0x400, 0x500) and off & 255 in (0x68, 0x6C, 0x70, 0x94, 0x98):
+        if off & 0xF00 in (0x400, 0x500) and off & 255 in (
+            0x68,
+            0x6C,
+            0x70,
+            0x94,
+            0x98,
+        ):
             port = off & 0xF00
             if self.reg(port + 0x70) & 0x300 == 0x300:
                 slots = (0x68, 0x6C, 0x94, 0x98) if port == 0x400 else (0x68, 0x6C)
@@ -278,12 +284,28 @@ class Expander:
         self.nack = False
         self.deliver = True
         self.awaiting_irq = False
+        self.accesses = 0
+        self.reads = []
+        self.latch = 0xFFFF
+
+    def gpio(self, uc, kind, addr, size, value, ctx):
+        self.awaiting_irq = bool(value & 0x800)
+        if not self.awaiting_irq:
+            self.request.clear()
+            self.config = self.latch = 0xFFFF
+
+    def check(self, uc):
+        self.accesses += 1
+        assert uc.reg_read(UC_ARM_REG_CPSR) & 0xDF == 0xD2
+        assert uc.cpr_read(15, 0, 3, 0, 0, 0, False) == 0x11
 
     def read(self, uc, offset, size, context):
+        self.check(uc)
         assert size == 1 and offset in (0, 1)
         return self.control if offset else self.data
 
     def write(self, uc, offset, size, value, context):
+        self.check(uc)
         assert half(uc, 0x10147022) & half(uc, 0x10147020) & 0x800
         if offset in (2, 4):
             assert size == 2 and value == (2 if offset == 2 else 5 << 8)
@@ -297,10 +319,13 @@ class Expander:
             self.control = 0
             return
         if value & 0x20:
-            assert self.request[:3] == [0x40, 6, 0x41]
+            reg = self.request[1]
+            assert self.request[:3] == [0x40, reg, 0x41] and reg in (0, 2, 6)
             assert value == (0xB0 if len(self.request) == 3 else 0xA1)
-            self.awaiting_irq = value == 0xA1
-            self.data = (self.config >> (8 * (len(self.request) - 3))) & 255
+            if value == 0xA1:
+                self.reads.append(reg)
+            result = self.config if reg == 6 else self.latch
+            self.data = (result >> (8 * (len(self.request) - 3))) & 255
             self.control = 0
         else:
             assert value in (0x80, 0x81, 0x82)
@@ -314,6 +339,7 @@ class Expander:
                 self.config = word
             else:
                 assert word == 0 or self.config == 0
+                self.latch = word
                 self.outputs.append(word)
         if value & 1:
             self.request.clear()
@@ -344,11 +370,15 @@ class App(Console):
         super().__init__(None if usb else disk, firm=firm)
         # Include the entire BSS and following .noinit even when the linker
         # moves them past the first 64 KiB seeded by the loader fixture.
-        base = d3ox.image_base(image)
-        _, _, offset, length = d3ox.parse_header(image)
-        self.a11.mem_write(
-            base + offset, b"\xa5" * min(length + 256, d3ox.SLOTS[base] - offset)
-        )
+        header = d3ox.parse_header(image)
+        base = header.base
+        for seg in header.segments:
+            if seg.memory_size > seg.file_size:
+                start = seg.address + seg.file_size
+                length = seg.memory_size - seg.file_size
+                self.a11.mem_write(
+                    start, b"\xa5" * min(length + 256, base + d3ox.SLOTS[base] - start)
+                )
         self.run()
         if usb:
             self.enumerate()
@@ -378,6 +408,7 @@ class App(Console):
         uc.mmio_map(0x10400000, 4096, self.display.read, None, self.display.write, None)
         self.extra = ExtraHid(uc)
         self.expander = Expander()
+        uc.hook_add(UC_HOOK_MEM_WRITE, self.expander.gpio, None, 0x10147020, 0x10147020)
         uc.mmio_map(
             0x10161000, 4096, self.expander.read, None, self.expander.write, None
         )

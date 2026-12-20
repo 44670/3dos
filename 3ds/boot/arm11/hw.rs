@@ -63,7 +63,7 @@ pub fn with_interrupts_masked<T>(op: impl FnOnce() -> T) -> T {
     result
 }
 
-// Domains are per CPU. Only the I2C driver may add Domain 1 as a client.
+// Domains are per CPU. Only the I2C driver may enable Domain 1 or 2.
 // The descriptors stay fixed, so changing the DACR needs no TLB invalidation.
 #[inline(always)]
 pub fn domain_zero_only() {
@@ -194,6 +194,25 @@ pub fn clean(start: usize, bytes: usize) {
             }
             sync_l2();
         }
+    }
+}
+
+pub const SECTION_RW: u32 = 0x1140e; // Shared write-back, privileged RW.
+pub const SECTION_RO: u32 = SECTION_RW | (1 << 15); // APX, AP = 01.
+pub const PAGE_RW: u32 = 0x45e; // Same memory attributes on the 4 KiB boundary pages.
+pub const PAGE_RO: u32 = PAGE_RW | (1 << 9);
+
+/// Publish changed descriptors with interrupts masked and CPU1 idle.
+/// Invalidate core 0 permissions. CPU1 flushes its TLB at every job entry.
+pub fn publish_mappings(address: usize, bytes: usize) {
+    clean(address, bytes);
+    unsafe {
+        asm!(
+            "mcr p15, 0, {v}, c8, c7, 0",
+            "mcr p15, 0, {v}, c7, c10, 4",
+            "mcr p15, 0, {v}, c7, c5, 4",
+            v = in(reg) 0u32, options(nostack, preserves_flags)
+        );
     }
 }
 

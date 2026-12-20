@@ -32,21 +32,46 @@ _start:
     ldr sp, =0x200f0000
     cps #0x13
     ldr sp, =__d3_stack
+    @ The loader placed all segments at their final addresses and
+    @ cleared their exact memory tails before entry.
     mov r0, r4              @ Debug call table, zero outside a debug launch.
     mov r3, r5              @ CRC of the loaded bytes.
     @ Only a menu handoff has a live argument block. Pass the validated
     @ count to the runtime before main can edit its argument strings.
     mov r4, #0
-    adr r5, .Lempty
+    sub sp, sp, #8
+    mov r5, sp
+    str r4, [r5]            @ Writable argv[0] for a direct launch.
     ldr r12, =0x52413344
     cmp r6, r12
     bne 2f
     ldr r12, =0x200e0020
     cmp r8, r12
     bne 2f
+    cmp r7, #0
+    beq 2f
     cmp r7, #32
-    movls r4, r7
-    movls r5, r8
+    bhi 2f
+    mov r4, r7
+    @ The original D3AR page is read-only under the MMU. Copy its vector
+    @ and strings to the application's stack and adjust the live pointers.
+    sub sp, sp, #4064
+    mov r5, sp
+    mov r9, r5
+    mov r10, r8
+    mov r11, #4064
+3:  ldmia r10!, {r6, r7, r12, lr}
+    stmia r9!, {r6, r7, r12, lr}
+    subs r11, r11, #16
+    bne 3b
+    sub r9, r5, r8
+    mov r10, r4
+4:  subs r10, r10, #1
+    bmi 2f
+    ldr r11, [r5, r10, lsl #2]
+    add r11, r11, r9
+    str r11, [r5, r10, lsl #2]
+    b 4b
 2:
     push {r4, r5}
     bl __d3_init
@@ -74,8 +99,6 @@ _start:
     str r0, [r1, #0x800]
     mcr p15, 0, r0, c7, c10, 4
     b .Lpark
-.Lempty:
-    .word 0
     .ltorg
 .size _start, .-_start
 

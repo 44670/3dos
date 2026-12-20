@@ -36,15 +36,25 @@ class TransferTests(unittest.TestCase):
         t = transfer.Transfer(m)
         layout = symbols("transfer")
         start = layout["__d3_payload"]
-        self.assertEqual(start, BASE + len(t.code))
+        self.assertEqual(start, t.area)
+        template = d3ox.parse_header((BUILD / "transfer.3dox").read_bytes())
+        self.assertEqual(
+            template.segments[-2],
+            (0, start, 0, transfer.HEADER + transfer.WINDOW, d3ox.NOINIT),
+        )
         self.assertEqual(
             layout["__d3_payload_end"] - start, transfer.HEADER + transfer.WINDOW
         )
-        self.assertGreaterEqual(BASE + t.bss, layout["__d3_payload_end"])
+        self.assertGreaterEqual(t.bss[0], layout["__d3_payload_end"])
         m.a11.mem_write(start, transfer.record(transfer.PUSH, "/test.bin", token=1))
         state = d3ox.reload_app(m, (BUILD / "transfer.3dox").read_bytes())
         self.assertEqual(state[:2], (d3ox.STOPPED, 5))
         self.assertIn(b"D3T1 ERR", d3ox.logs(m)[1])
+        # The request is a separate segment, with no mixed page table.
+        l1 = layout["__d3_l1"]
+        self.assertEqual(start, BASE + 0x100000)
+        self.assertEqual(word(m.a11, l1 + 4 * 0x201), 0x2011940E)
+        self.assertEqual(word(m.a11, l1 + 4 * 0x202), 0x2021140E)
         self.assertFalse(m.sd.cmds)
         bad = transfer.record(transfer.PUSH, "/test.bin", data=b"xx", total=2, token=1)
         for data in (bad[:-1], bad[:-1] + b"y", b"X" + bad[1:]):

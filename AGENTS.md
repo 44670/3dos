@@ -28,7 +28,7 @@ Always write source code, comments, documentation, tests and commit messages in 
 - Verify pixels with [fbbench](3ds/tests/fbbench.c). Time copies and synchronization on hardware. Separate display waits, dependent-load latency and streaming bandwidth.
 - Keep [GPU notes](docs/3DS_GPU_NOTES.md) concise. Record reproducible PICA findings, including the machine and workload. Distinguish emulator behavior from console results.
 - Use signed XInput stick axes with right and up positive. Keep dead zones and response curves in applications.
-- Keep `d3_time_us()` on the free-running private counter. Share core 0 PPI 30 at 10 ms between USB debugging and the New 3DS barrier. Keep IRQ work bounded and leave application callbacks to the foreground.
+- Keep `d3_time_us()` on the free-running private counter. Share core 0 PPI 30 at 10 ms between USB debugging and the New 3DS barrier. Keep IRQ work bounded and leave application callbacks to the foreground. Reserve Domain 1 for the MCU on I2C2 and Domain 2 for the New 3DS barrier on I2C1. Only PPI 30 may access I2C1.
 - Process foreground events in `d3_process_events_and_scan_input()` and `d3_debug_readline()`. Only the former advances input. Keep `d3_present()` free of application callbacks.
 - Let applications return from `main`. The SDK runs exit callbacks and restores the parent browser or direct USB debug session.
 
@@ -38,7 +38,7 @@ Develop every wemu target directly in the sibling `../wemu-public-git` checkout.
 
 ## Building and checking changes
 
-Use `tmp/` for local scratch files and `refs/` for research checkouts. Keep these and `build/` out of version control. Preserve the fixed-address 3DOX v3 handoff with a 64 KiB file header, exact BSS clearing and the core 0 checks on exported SDK calls.
+Use `tmp/` for local scratch files and `refs/` for research checkouts. Keep these and `build/` out of version control. Keep the fixed-address 3DOX v4 handoff with a 64 KiB file header. Load segments directly, clear only RW tails and include untouched NOINIT reservations in slot checks. Keep core 0 checks on exported SDK calls.
 
 Keep the first 1 MiB of FCRAM reserved for the menu with its integrated loader, the FIRM boot code, USB monitor, argument block and service stacks. Link applications at `0x20100000`. Keep both SDK stacks below the shared display pages at `0x27EF9800`. Load SD images directly into the opposite slot and close all handles, unmount FatFs and stop the SD controller before handoff. See [BOOT.md](3ds/BOOT.md) for the exact bounds.
 

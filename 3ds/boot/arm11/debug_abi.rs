@@ -2,18 +2,27 @@
 //! Fixed ARM entry points supplied by the debug FIRM in a live USB session.
 pub const VECTORS: usize = 0x200c_1000;
 pub const GATE: u32 = VECTORS as u32 + 0x20;
-// The two ARM branches are followed by the monitor's I2C capability.
-// Only a live debug session runs the FIRM under application page tables.
-pub const INIT_GUARDED: u32 = 10;
+// The two branches precede the v4 monitor signature and data bounds.
 #[allow(dead_code)]
-pub fn guarded_monitor() -> bool {
-    crate::hw::read32(GATE as usize + 8) == u32::from_le_bytes(*b"D3D1")
+pub fn monitor_data() -> core::ops::Range<usize> {
+    let gate = GATE as usize;
+    let start = crate::hw::read32(gate + 12) as usize;
+    let end = crate::hw::read32(gate + 16) as usize;
+    assert!(
+        crate::hw::read32(gate + 8) == u32::from_le_bytes(*b"D3V4")
+            && start & 4095 == 0
+            && start > VECTORS
+            && start <= end
+            && end <= 0x200e_0000
+    );
+    start..end
 }
+
 // Mailbox word 20 advertises the call gate only while an SD menu may
-// acquire the cartridge. A USB upload or an older FIRM leaves it zero.
+// acquire the cartridge. A USB upload leaves it zero.
 pub const MENU_GATE: usize = 0x200c_0050;
 // INIT takes &Init and an optional in-image SDK function to detach idle
-// open streams on USB reset. Older clients pass zero for the function.
+// open streams on USB reset. A client without SD passes zero.
 pub const INIT: u32 = 1;
 pub type DetachSd = extern "C" fn();
 pub const LOG: u32 = 2;
@@ -34,6 +43,9 @@ pub struct Init {
     pub private_start: usize,
     pub private_end: usize,
     pub sd_busy: *const core::sync::atomic::AtomicBool,
+    pub readonly_end: usize,
+    // Exclude the alignment gap and compact initializers from ROM patches.
+    pub patch_end: usize,
 }
 
 // New 3DS barrier. Only the owner of PPI 30 may drive the expander.

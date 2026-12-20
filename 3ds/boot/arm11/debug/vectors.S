@@ -18,7 +18,9 @@
 __d3_debug_gate:
     b .Ldispatch
     b __d3_save_and_poll
-    .ascii "D3D1"
+    .ascii "D3V4"
+    .word __firm_ro_end
+    .word __end
     .ltorg
 
 .macro domain_zero reg

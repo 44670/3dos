@@ -33,10 +33,7 @@ pub fn start_barrier() -> bool {
     if requested(BARRIER) || !enable(BARRIER) {
         return false;
     }
-    if !barrier::start() {
-        disable(BARRIER);
-        return false;
-    }
+    barrier::start();
     true
 }
 

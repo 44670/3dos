@@ -33,29 +33,87 @@ impl Frame {
     }
 }
 
-fn valid_region(config: &Init, address: usize, n: usize, writing: bool) -> bool {
-    if !(1..=64).contains(&n) {
-        return false;
+impl Init {
+    fn valid_region(&self, address: usize, n: usize, writing: bool) -> bool {
+        if !(1..=64).contains(&n) {
+            return false;
+        }
+        let Some(end) = address.checked_add(n) else {
+            return false;
+        };
+        if address >= 0x1800_0000 && end <= 0x1860_0000 {
+            return true;
+        }
+        // The boot image, mailbox, argument block and debug stacks are private.
+        if !(address >= image::MENU && end <= image::BOOT
+            || address >= image::APP && end <= image::END)
+        {
+            return false;
+        }
+        !writing
+            || (address >= self.readonly_end
+                && (end <= self.private_start || address >= self.private_end))
     }
-    let Some(end) = address.checked_add(n) else {
-        return false;
-    };
-    if address >= 0x1800_0000 && end <= 0x1860_0000 {
-        return true;
+
+    // A ROM packet must fit in one mapping and target the active image.
+    fn valid_patch(&self, address: usize, n: usize) -> bool {
+        (1..=64).contains(&n)
+            && address >= self.base
+            && (address & 4095) + n <= 4096
+            && address
+                .checked_add(n)
+                .is_some_and(|end| end <= self.patch_end)
     }
-    // The boot image, mailbox, argument block and debug stacks are private.
-    if !(address >= image::MENU && end <= image::BOOT || address >= image::APP && end <= image::END)
-    {
-        return false;
+
+    fn patch(&self, address: usize, bytes: &[u8]) -> bool {
+        if !self.valid_patch(address, bytes.len()) || crate::worker::busy() {
+            return false;
+        }
+        // Only modify a known identity descriptor in the current SDK tables.
+        let ttbr: usize;
+        unsafe {
+            asm!("mrc p15, 0, {}, c2, c0, 0", out(reg) ttbr, options(nostack, preserves_flags))
+        };
+        let l1 = ttbr & !0x3fff;
+        if l1 != self.private_start || l1 + 16384 > self.private_end {
+            return false;
+        }
+        let slot = l1 + 4 * (address >> 20);
+        let desc = read32(slot);
+        let section = address as u32 & !0xfffff;
+        let (slot, old, new) = if desc == (section | SECTION_RO) {
+            (slot, desc, section | SECTION_RW)
+        } else {
+            let table = (desc & !1023) as usize;
+            if desc & 1023 != 1 || table < l1 + 16384 || table > self.private_end - 1024 {
+                return false;
+            }
+            let page = address as u32 & !4095;
+            let slot = table + 4 * ((address >> 12) & 255);
+            if read32(slot) != (page | PAGE_RO) {
+                return false;
+            }
+            (slot, page | PAGE_RO, page | PAGE_RW)
+        };
+        // Never wait for USB or call application code inside this window.
+        with_interrupts_masked(|| {
+            write32(slot, new);
+            publish_mappings(slot, 4);
+            for (i, &byte) in bytes.iter().enumerate() {
+                write8(address + i, byte);
+            }
+            write32(slot, old);
+            publish_mappings(slot, 4);
+        });
+        true
     }
-    !writing || end <= config.private_start || address >= config.private_end
 }
 
 fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-fn init(config: Init, detach: usize, guarded: bool) -> i32 {
+fn init(config: Init, detach: usize) -> i32 {
     let limit = match config.base {
         image::MENU => image::BOOT,
         image::APP => image::END,
@@ -63,6 +121,12 @@ fn init(config: Init, detach: usize, guarded: bool) -> i32 {
     };
     if !(config.base..limit).contains(&config.private_start)
         || config.private_end > limit
+        || config.readonly_end > config.private_start
+        || config.readonly_end & 4095 != 0
+        || config.patch_end > config.readonly_end
+        || (config.patch_end != 0
+            && (config.patch_end <= config.base
+                || config.patch_end - config.base > config.size as usize))
         || !(config.private_start..config.private_end).contains(&config.sd_busy.addr())
     {
         return 0;
@@ -79,7 +143,6 @@ fn init(config: Init, detach: usize, guarded: bool) -> i32 {
         // The debug SDK supplies an ARM function in the verified payload.
         Some(unsafe { core::mem::transmute::<usize, DetachSd>(detach) })
     };
-    crate::i2c::set_guarded(guarded);
     // A bare client can leave the counter stopped at loader handoff.
     if timer_running() {
         adopt_timer();
@@ -107,9 +170,9 @@ fn reset() -> ! {
 
 fn shutdown() {
     unsafe { asm!("cpsid aif", options(nostack)) };
+    service::stop_barrier();
     crate::worker::stop();
     ACTIVE.store(false, Ordering::Release);
-    service::stop_barrier();
     service::disable(service::USB);
     dsb();
 }
@@ -128,12 +191,8 @@ fn log(bytes: &[u8]) {
 // after publishing the replacement state, with no mutable borrow left live.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __d3_dispatch(op: u32, data: usize, len: usize) -> i32 {
-    if matches!(op, INIT | INIT_GUARDED) {
-        return init(
-            unsafe { (data as *const Init).read() },
-            len,
-            op == INIT_GUARDED,
-        );
+    if op == INIT {
+        return init(unsafe { (data as *const Init).read() }, len);
     }
     if !active() {
         if op == ENTER_USB && read32(MENU_GATE) == GATE {
@@ -238,7 +297,8 @@ extern "C" fn __d3_service(frame: &Frame) {
 
 #[unsafe(no_mangle)]
 extern "C" fn __d3_irq(frame: &Frame) {
-    if service::interrupt() {
+    if service::interrupt() && active() {
+        with_session(Session::sample_barrier);
         __d3_service(frame);
     }
 }
@@ -255,6 +315,8 @@ pub fn fault(cause: u32) {
 
 #[unsafe(no_mangle)]
 extern "C" fn __d3_fault(frame: &Frame) -> ! {
+    // Cut the drive before waiting for a possibly unresponsive worker.
+    service::stop_barrier();
     crate::worker::stop();
     audio::mute();
     write32(0x1020_2204, 0x0100_00cc);
