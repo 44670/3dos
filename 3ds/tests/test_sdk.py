@@ -117,7 +117,7 @@ class SdkTests(unittest.TestCase):
         ttbr = u.cpr_read(15, 0, 2, 0, 0, 0, False) & ~0x3FFF
         self.assertEqual(ttbr, symbols("hello")["__d3_l1"])
         for section, attr in [
-            (0x101, 0x10416),
+            (0x102, 0x10416),
             (0x17E, 0x10416),
             (0x180, 0x11412),
             (0x200, 0x1140E),
@@ -129,6 +129,33 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(word(u, ttbr + 4 * 0x280), 0)
         self.assertTrue(u.reg_read(UC_ARM_REG_CPSR) & 0x80)
         self.assertTrue(BASE < u.reg_read(UC_ARM_REG_SP) < FB_BASE)
+
+    def test_guarded_io_tables_and_legacy_monitor(self):
+        for debug, legacy in ((False, False), (True, False), (True, True)):
+            with self.subTest(debug=debug, legacy=legacy):
+                m = App(debug=debug)
+                u = m.a11
+                if legacy:
+                    u.mem_write(BOOT + 0x1028, bytes(4))
+                m.frame()
+                table = symbols("hello")["__d3_l1"]
+                end = symbols("hello")["__d3_private_end"]
+                for slot, attr in ((0x101, 1), (0xF00, 0x21)):
+                    entry = word(u, table + 4 * slot)
+                    self.assertEqual(entry & 1023, attr)
+                    base = entry & ~1023
+                    self.assertTrue(table <= base <= end - 1024)
+                    for i in range(256):
+                        i2c = i in (0x44, 0x61)
+                        mapped = (
+                            i2c if slot == 0xF00 else i != 0x60 and (legacy or not i2c)
+                        )
+                        expected = 0x10100417 + 4096 * i if mapped else 0
+                        self.assertEqual(word(u, base + 4 * i), expected, hex(i))
+                self.assertEqual(u.cpr_read(15, 0, 3, 0, 0, 0, False), 1)
+                if debug:
+                    self.assertEqual(b"Older USB monitor" in d3ox.logs(m)[1], legacy)
+                    self.assertEqual(d3ox.reset(m)[0], 0)
 
     def test_codec_and_pcm(self):
         m = App(usb=True)
@@ -448,10 +475,15 @@ class SdkTests(unittest.TestCase):
         u = m.a11
         pc = m.pc()
         cpsr = u.reg_read(UC_ARM_REG_CPSR)
+        # Inject a synchronous fault while the protected domain is open.
+        u.cpr_write(15, 0, 3, 0, 0, 0, False, 5)
         u.reg_write(UC_ARM_REG_CPSR, (cpsr & ~31) | 0x97)
         u.reg_write(UC_ARM_REG_SPSR, cpsr)
         u.reg_write(UC_ARM_REG_LR, pc + 8)
         u.reg_write(UC_ARM_REG_PC, 0xFFFF0010)
+        u.emu_start(m.pc(), symbols("arm11")["__d3_fault"], count=64)
+        self.assertEqual(m.pc(), symbols("arm11")["__d3_fault"])
+        self.assertEqual(u.cpr_read(15, 0, 3, 0, 0, 0, False), 1)
         self.assertEqual(m.status()[:2], (d3ox.STOPPED, 3))
         self.assertEqual(word(u, 0x10202204), 0x010000CC)
         self.assertEqual(word(u, 0x10202A04), 0x010000CC)

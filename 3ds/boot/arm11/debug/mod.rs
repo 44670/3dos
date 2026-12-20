@@ -55,7 +55,7 @@ fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-fn init(config: Init, detach: usize) -> i32 {
+fn init(config: Init, detach: usize, guarded: bool) -> i32 {
     let limit = match config.base {
         image::MENU => image::BOOT,
         image::APP => image::END,
@@ -79,6 +79,7 @@ fn init(config: Init, detach: usize) -> i32 {
         // The debug SDK supplies an ARM function in the verified payload.
         Some(unsafe { core::mem::transmute::<usize, DetachSd>(detach) })
     };
+    crate::i2c::set_guarded(guarded);
     // A bare client can leave the counter stopped at loader handoff.
     if timer_running() {
         adopt_timer();
@@ -127,8 +128,12 @@ fn log(bytes: &[u8]) {
 // after publishing the replacement state, with no mutable borrow left live.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn __d3_dispatch(op: u32, data: usize, len: usize) -> i32 {
-    if op == INIT {
-        return init(unsafe { (data as *const Init).read() }, len);
+    if matches!(op, INIT | INIT_GUARDED) {
+        return init(
+            unsafe { (data as *const Init).read() },
+            len,
+            op == INIT_GUARDED,
+        );
     }
     if !active() {
         if op == ENTER_USB && read32(MENU_GATE) == GATE {

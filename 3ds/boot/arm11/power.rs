@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The MCU latches POWER during SD and USB transactions. Only core 0 consumes it.
-use crate::{display, hw, i2c::MCU, mail};
+use crate::{
+    display, hw,
+    i2c::{self, Key},
+    mail,
+};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const EVENTS: u8 = 0x10;
-const MASK: u8 = 0x18;
 const PRESS: u8 = 1;
 const LCD: u8 = 0x22;
 const SYSTEM: u8 = 0x20;
@@ -16,10 +19,7 @@ static LAST: AtomicU32 = AtomicU32::new(0);
 /// Discard the power-on event once, before the first SD or cartridge access.
 /// A warm USB reset or a new application must not swallow a later press.
 pub fn cold_start() {
-    if let Some([mask]) = MCU.read(MASK)
-        && (mask & PRESS == 0 || MCU.write(MASK, &[mask & !PRESS]))
-        && MCU.read::<1>(EVENTS).is_some()
-    {
+    if i2c::unmask_power(Key::POWER_MASK) && i2c::read::<1>(Key::POWER_EVENT, EVENTS).is_some() {
         mail::write(mail::POWER_STATE, ARMED);
     }
 }
@@ -49,7 +49,7 @@ pub fn pressed() -> bool {
         cold_start();
         return false;
     }
-    matches!(MCU.read(EVENTS), Some([bits]) if bits != 0xff && bits & PRESS != 0)
+    matches!(i2c::read(Key::POWER_EVENT, EVENTS), Some([bits]) if bits != 0xff && bits & PRESS != 0)
 }
 
 pub fn shutdown(cleanup: impl FnOnce() -> bool) -> ! {
@@ -68,12 +68,12 @@ pub fn shutdown(cleanup: impl FnOnce() -> bool) -> ! {
     while !hw::elapsed(start, 400_000) {}
     // Power down the panels first. Retry transient bus errors without
     // running teardown a second time or sending a reset command.
-    while !MCU.write(LCD, &[1]) {
+    while !i2c::write(Key::LCD_OFF, LCD, &[1]) {
         hw::delay(100_000);
     }
     hw::finish_caches();
     hw::dsb();
-    while !MCU.write(SYSTEM, &[1]) {
+    while !i2c::write(Key::POWER_OFF, SYSTEM, &[1]) {
         hw::delay(100_000);
     }
     loop {

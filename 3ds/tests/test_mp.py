@@ -147,7 +147,7 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(join(3))
         self.assertFalse(scratch())
         table = names["__d3_mp_l1"]
-        for slot in (0, 0x101, 0x180, 0x1F0, 0x1FF, 0x280):
+        for slot in (0, 0x101, 0x180, 0x1F0, 0x1FF, 0x280, 0xF00):
             self.assertEqual(word(u, table + 4 * slot), 0)
         self.assertEqual(word(u, table + 4 * 0x201), 0x2011140E)
         u.mem_write(REQUEST, u32(0) + u32(1))

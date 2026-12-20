@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! New 3DS viewing positions. One owner on core 0, with IRQs masked for I2C.
 //! The SDK owns it on SD. The USB monitor owns it in a debug session.
-use crate::{hw::*, i2c::BARRIER};
+use crate::{
+    hw::*,
+    i2c::{self, Key},
+};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 const GPIO3: usize = 0x1014_7020;
@@ -20,7 +23,7 @@ static NEXT_MASK: AtomicU32 = AtomicU32::new(0);
 static LAST: AtomicU32 = AtomicU32::new(0);
 
 fn output(bits: u32) -> bool {
-    BARRIER.write(OUTPUT, &(bits as u16).to_le_bytes())
+    i2c::write(Key::BARRIER, OUTPUT, &(bits as u16).to_le_bytes())
 }
 
 fn fail() {
@@ -38,8 +41,8 @@ pub fn start() -> bool {
     dsb();
     // Preload equal potentials before making any line an output.
     if !output(0)
-        || !BARRIER.write(DIRECTION, &[0, 0])
-        || BARRIER.read::<2>(DIRECTION) != Some([0, 0])
+        || !i2c::write(Key::BARRIER, DIRECTION, &[0, 0])
+        || i2c::read::<2>(Key::BARRIER, DIRECTION) != Some([0, 0])
     {
         fail();
         PHASE.store(OFF, Relaxed);

@@ -118,6 +118,16 @@ The private timer counts once per approximate microsecond at 268 MHz and twice a
 
 The [ARM11 physical map](https://www.3dbrew.org/wiki/Memory_layout) lists one 6 MiB VRAM range at `[0x18000000, 0x18600000)`. The [FW37 mapping](https://www.3dbrew.org/wiki/Virtual_address_mapping_FW37) uses a virtual address of `0xD8000000` with inner write-back and outer non-cacheable attributes on a single mapping. 3DOS uses an identity mapping. Keep cache attributes consistent across aliases of any physical page, as required by the [ARM11 MPCore manual](https://support.arm.com/documentation/ddi0360/f/memory-management-unit/memory-attributes-and-types).
 
+### Protected I/O
+
+Core 0 splits the MiB at `0x10100000` into 4 KiB Device pages. The [I2C](https://www.3dbrew.org/wiki/I2C) pages at `0x10144000` and `0x10161000` have no identity mapping. Only their aliases at `0xF0044000` and `0xF0061000` exist in [Domain 1](https://support.arm.com/documentation/ddi0360/f/memory-management-unit/memory-access-control/domains?lang=en). The [SPI](https://docs.mikage.app/SPI_Registers/) page at `0x10160000` stays unmapped. Core 1 has neither I/O table.
+
+The [driver](boot/arm11/i2c.rs) checks the core and [allowed operations](boot/arm11/i2c_policy.rs) before touching the bus. A key selects a specific purpose. The register, direction, lengths and output values must match. A POWER mask update can only clear bit 0. With IRQ and FIQ masked, the driver changes DACR from `1` to `5` for one bounded operation, drains writes and restores `1` before restoring the interrupt mask. Both domains use client permissions. The tables stay fixed across calls. Fault handlers revoke access before entering Rust.
+
+This catches accidental CPU accesses. Privileged code can reprogram the MMU and DMA uses physical addresses. Early FIRM runs with the MMU off and uses the same command checks. A live USB session negotiates guarded I/O through `D3D1` at `0x200C1028` and `INIT_GUARDED`. With an older monitor the SDK logs a warning and retains both I2C identity pages for its power and stereo handlers.
+
+On a New 3DS XL at 268 MHz with L2 off, 144 foreground scans at 60 Hz made 48 POWER reads. The reads took 166 µs each at the median and 227 µs at most, totaling 8.13 ms. The first panel query read 19 bytes in 1.12 ms. Later queries used the cached model.
+
 ### Core 1 handoff
 
 At cold boot, core 0 saves the [core 1 release word](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/source/arm11/drivers/pdn.c#L161-L163) at `0x1FFFFFDC` and points it to the [FIRM idle loop](boot/arm11/park.S). The first SGI 1 wakes core 1 from boot ROM. It restores the word and reports readiness. The handshake and the job occupy separate 32-byte lines.

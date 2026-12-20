@@ -6,15 +6,6 @@ mod common;
 pub use common::*;
 
 #[inline(always)]
-pub fn core_id() -> usize {
-    let affinity: usize;
-    unsafe {
-        asm!("mrc p15, 0, {}, c0, c0, 5", out(reg) affinity, options(nostack, preserves_flags))
-    };
-    affinity & 3
-}
-
-#[inline(always)]
 pub fn core0() {
     if core_id() != 0 {
         panic!("3DOS hardware API called on a secondary core");
@@ -25,18 +16,11 @@ pub fn core0() {
 /// The standalone stereo IRQ has its own bus and never accesses SDK state.
 #[inline]
 pub fn without_irq<T>(op: impl FnOnce() -> T) -> T {
-    #[cfg(feature = "usb-debug")]
-    let previous: u32;
-    #[cfg(feature = "usb-debug")]
-    unsafe {
-        asm!("mrs {}, cpsr", "cpsid i", out(reg) previous, options(nostack, preserves_flags));
+    if cfg!(feature = "usb-debug") {
+        with_interrupts_masked(op)
+    } else {
+        op()
     }
-    let result = op();
-    #[cfg(feature = "usb-debug")]
-    if previous & 0x80 == 0 {
-        unsafe { asm!("cpsie i", options(nostack, preserves_flags)) };
-    }
-    result
 }
 
 unsafe extern "C" {
@@ -49,7 +33,7 @@ pub fn image_base() -> usize {
     (&raw const __d3_image_start).addr()
 }
 
-/// Called exactly once with caches off for data and both tables zeroed by 3DOX.
+/// Called once with the data cache off and all tables zeroed by 3DOX.
 pub unsafe fn enable_mmu(debug: bool) {
     const SECTION: u32 = 2 | (1 << 10) | (1 << 16); // Privileged RW, shared.
     const XN: u32 = 1 << 4;
@@ -63,13 +47,14 @@ pub unsafe fn enable_mmu(debug: bool) {
     let vectors = unsafe { &mut *vector_ptr };
     for (section, entry) in l1.iter_mut().enumerate() {
         let attr = match section {
-            0x101..=0x104 | 0x17e => DEVICE,
+            0x102..=0x104 | 0x17e => DEVICE,
             0x180..=0x185 => NORMAL_NC,
             0x200..=0x27f => NORMAL_WB,
             _ => continue,
         };
         *entry = (section as u32) << 20 | attr;
     }
+    crate::mmu::map_io(l1, debug);
     // Standalone exceptions use the current 3DOX. A live USB session
     // uses the FIRM vector page, outside both replaceable images.
     let vectors_base = if debug {
@@ -114,6 +99,7 @@ pub unsafe fn enable_mmu(debug: bool) {
             options(nostack, preserves_flags)
         );
     }
+    crate::i2c::set_guarded(true);
 }
 
 #[unsafe(no_mangle)]

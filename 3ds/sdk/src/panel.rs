@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Probe lazily for wide output, stereo or the physical depth slider.
-use crate::{barrier, hw, i2c::MCU, service};
+use crate::{
+    barrier, hw,
+    i2c::{self, Key},
+    service,
+};
 #[cfg(feature = "usb-debug")]
 use crate::{debug, debug_abi::*};
 use core::arch::asm;
@@ -15,7 +19,7 @@ pub enum Panel {
 pub fn probe() -> Option<Panel> {
     // Use the model byte in MCU raw state. The SoC alone cannot distinguish
     // a New 2DS XL from the New 3DS models with an expander.
-    let bytes = hw::without_irq(|| MCU.read::<19>(0x7f))?;
+    let bytes = i2c::read::<19>(Key::PANEL, 0x7f)?;
     match bytes[9] {
         0 | 1 => Some(Panel::Old),
         2 | 4 => Some(Panel::New),
@@ -26,7 +30,7 @@ pub fn probe() -> Option<Panel> {
 
 pub fn slider() -> Option<u8> {
     // MCU 0x08 is a raw ADC byte. Read it only on request, in the foreground.
-    hw::without_irq(|| MCU.read::<1>(0x08)).map(|v| v[0])
+    i2c::read::<1>(Key::PANEL, 0x08).map(|v| v[0])
 }
 
 fn start() -> bool {

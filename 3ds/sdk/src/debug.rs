@@ -15,11 +15,15 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-fn call(operation: u32, data: usize, len: usize) -> i32 {
+fn dispatch(operation: u32, data: usize, len: usize) -> i32 {
     type Dispatch = unsafe extern "C" fn(u32, usize, usize) -> i32;
     // A live monitor or the explicit SD menu capability selects this table.
     let dispatch = unsafe { core::mem::transmute::<usize, Dispatch>(GATE as usize) };
-    hw::without_irq(|| unsafe { dispatch(operation, data, len) })
+    unsafe { dispatch(operation, data, len) }
+}
+
+fn call(operation: u32, data: usize, len: usize) -> i32 {
+    hw::without_irq(|| dispatch(operation, data, len))
 }
 
 pub fn enter_usb() -> i32 {
@@ -39,11 +43,21 @@ pub fn init(gate: u32, size: u32, crc: u32) {
         sd_busy: &raw const exec::SD_BUSY,
     };
     let detach: DetachSd = crate::fs::shutdown;
-    let ready = call(INIT, (&raw const config).addr(), detach as usize) == 1;
+    let op = if guarded_monitor() {
+        INIT_GUARDED
+    } else {
+        INIT
+    };
+    // crt0 still masks interrupts. INIT owns the transition to a live timer
+    // and may enable IRQs, so do not restore the old mask after it returns.
+    let ready = dispatch(op, (&raw const config).addr(), detach as usize) == 1;
     ACTIVE.store(ready, Ordering::Release);
     if ready {
         // Also dim sessions started by an earlier FIRM monitor.
         hw::without_irq(hw::dim_usb);
+        if op == INIT {
+            log(b"Older USB monitor: I2C identity mappings retained. Update 3dos.firm.\n");
+        }
     }
 }
 

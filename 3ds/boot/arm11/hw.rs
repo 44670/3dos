@@ -39,6 +39,43 @@ pub fn dsb() {
     unsafe { asm!("mcr p15, 0, {}, c7, c10, 4", in(reg) 0u32, options(nostack, preserves_flags)) };
 }
 
+#[inline(always)]
+pub fn core_id() -> usize {
+    let affinity: usize;
+    unsafe {
+        asm!("mrc p15, 0, {}, c0, c0, 5", out(reg) affinity, options(nostack, preserves_flags))
+    };
+    affinity & 3
+}
+
+/// A short critical section on the calling CPU. The closure must stay in
+/// the same CPU mode and leave IRQ and FIQ masked. May nest, including in IRQ.
+#[inline(always)]
+pub fn with_interrupts_masked<T>(op: impl FnOnce() -> T) -> T {
+    let saved: u32;
+    unsafe {
+        asm!("mrs {}, cpsr", "cpsid if", out(reg) saved, options(nostack, preserves_flags));
+    }
+    let result = op();
+    unsafe {
+        asm!("msr cpsr_c, {}", in(reg) saved, options(nostack, preserves_flags));
+    }
+    result
+}
+
+// Domains are per CPU. Only the I2C driver may add Domain 1 as a client.
+// The descriptors stay fixed, so changing the DACR needs no TLB invalidation.
+#[inline(always)]
+pub fn domain_zero_only() {
+    unsafe {
+        asm!(
+            "mcr p15, 0, {v}, c3, c0, 0",
+            "mcr p15, 0, {v}, c7, c5, 4",
+            v = in(reg) 1u32, options(nostack, preserves_flags)
+        );
+    }
+}
+
 pub const MPCORE: usize = 0x17e0_0000;
 pub const PL310: usize = 0x17e1_0000;
 pub const SOC_MODE: usize = 0x1014_1300;
@@ -79,21 +116,16 @@ fn sync_l2() {
 fn l2_all(operation: usize) {
     // The PL310 rejects a second operation during background way maintenance.
     // In particular, a debugger IRQ must not start a clean or reset here.
-    let cpsr: u32;
-    unsafe {
-        asm!("mrs {}, cpsr", "cpsid i", out(reg) cpsr, options(nostack, preserves_flags));
-    }
-    let ways = if read32(PL310 + 0x104) & (1 << 16) != 0 {
-        0xffff
-    } else {
-        0xff
-    };
-    write32(PL310 + operation, ways);
-    wait_l2(operation, ways);
-    sync_l2();
-    if cpsr & 0x80 == 0 {
-        unsafe { asm!("cpsie i", options(nostack, preserves_flags)) };
-    }
+    with_interrupts_masked(|| {
+        let ways = if read32(PL310 + 0x104) & (1 << 16) != 0 {
+            0xffff
+        } else {
+            0xff
+        };
+        write32(PL310 + operation, ways);
+        wait_l2(operation, ways);
+        sync_l2();
+    });
 }
 
 /// Only call with the MMU and L1 off, before consuming a new image.

@@ -10,7 +10,9 @@ import d3ox
 from fixture import BOTTOM, BUILD, SCREEN, Console, u32, word
 from sdk_fixture import App, half, pages, symbols
 from test_files import disk, invoke, start
-from test_switch import menu
+from test_switch import SCRATCH, menu
+from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+from unicorn.arm_const import UC_ARM_REG_CPSR, UC_ARM_REG_LR, UC_ARM_REG_R0
 
 LIGHT = (0x10202240, 0x10202A40)
 PDC = 0x10400400
@@ -143,6 +145,41 @@ class DisplayTests(unittest.TestCase):
                 self.assertEqual(m.display.regs, before)
                 self.assertFalse(m.expander.outputs)
                 self.assertEqual(word(m.a11, BARRIER), 0)
+
+    def test_protected_mcu_restores_dacr_and_interrupts_on_every_exit(self):
+        m = start(disk())
+        u = m.a11
+        m.mcu.slider = 132
+        entry = symbols("stdio")["d3_3ds_get_3d_slider"]
+        seen = set()
+
+        def permissions():
+            dacr = u.cpr_read(15, 0, 3, 0, 0, 0, False)
+            return dacr, u.reg_read(UC_ARM_REG_CPSR) & 0xC0
+
+        # Unicorn reports the physical address after translating the alias.
+        u.hook_add(
+            UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE,
+            lambda *_: seen.add(permissions()),
+            None,
+            0x10144000,
+            0x10144FFF,
+        )
+        initial = u.reg_read(UC_ARM_REG_CPSR) & ~0xC0
+        for mask in (0, 0x40, 0x80, 0xC0):
+            for failure in ("ok", "nack", "busy"):
+                seen.clear()
+                m.mcu.model = None if failure == "busy" else 0
+                m.mcu.nacks = int(failure == "nack")
+                u.reg_write(UC_ARM_REG_CPSR, initial | mask)
+                u.reg_write(UC_ARM_REG_LR, SCRATCH)
+                u.emu_start(entry, SCRATCH, count=50000)
+                self.assertEqual(m.pc(), SCRATCH)
+                self.assertEqual(
+                    u.reg_read(UC_ARM_REG_R0), 50 if failure == "ok" else 0xFFFFFFFF
+                )
+                self.assertEqual(seen, {(5, 0xC0)})
+                self.assertEqual(permissions(), (1, mask))
 
     def test_slider_read_failure_is_distinct_from_zero_depth(self):
         m = start(disk())

@@ -59,6 +59,9 @@ _start:
 
 .Ltrap:
     cpsid aif
+    mov r0, #1
+    mcr p15, 0, r0, c3, c0, 0
+    mcr p15, 0, r0, c7, c5, 4
     ldr sp, =0x200e8000
     ldr r0, =__d3_panel_fault
     blx r0
@@ -80,6 +83,9 @@ _start:
 @ A live USB session has its own vectors and shares its timer with the LCD.
 .Lservice_irq:
     push {r0-r3, r12, lr}
+    mov r0, #1
+    mcr p15, 0, r0, c3, c0, 0
+    mcr p15, 0, r0, c7, c5, 4
     vmrs r0, fpscr
     push {r0, r1}
     vpush {d0-d7}

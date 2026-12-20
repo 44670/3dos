@@ -6,19 +6,31 @@
 .fpu vfpv2
 .arm
 .section .vectors,"ax",%progbits
-    b .
+    b .Lhalt
     ldr pc, =.Lundef
-    b .
+    b .Lhalt
     ldr pc, =.Lprefetch
     ldr pc, =.Ldata
-    b .
+    b .Lhalt
     ldr pc, =.Lirq
-    b .
+    b .Lhalt
 .global __d3_debug_gate
 __d3_debug_gate:
     b .Ldispatch
     b __d3_save_and_poll
+    .ascii "D3D1"
     .ltorg
+
+.macro domain_zero reg
+    mov \reg, #1
+    mcr p15, 0, \reg, c3, c0, 0
+    mcr p15, 0, \reg, c7, c5, 4
+.endm
+
+.Lhalt:
+    cpsid aif
+    domain_zero r0
+    b .
 
 @ The FIRM upload loop and foreground monitor never run concurrently.
 @ Reuse its 64 KiB stack, leaving the caller's live stack untouched.
@@ -61,6 +73,7 @@ __d3_save_and_poll:
 .Lirq:
     sub lr, lr, #4
     stmdb sp!, {r0-r12, lr}
+    domain_zero r0
     mrs r0, spsr
     cps #0x13
     mov r1, sp
@@ -82,6 +95,8 @@ __d3_save_and_poll:
 .macro fault name, reason, delta
 \name:
     cpsid aif
+    @ The exception SP is banked. Revoke access before using any stack.
+    domain_zero sp
     ldr sp, =0x200e8000
     sub lr, lr, #\delta
     stmdb sp!, {r0-r12, lr}

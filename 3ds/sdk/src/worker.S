@@ -56,11 +56,19 @@ __d3_mp_entry:
     mov r0,#1
     b .Lreturn
 .Linterrupt:
+    mov r0,#1
+    mcr p15,0,r0,c3,c0,0
+    mcr p15,0,r0,c7,c5,4
     ldr r0,=0x17e00100
     ldr r1,[r0,#12]
     cmp r1,#1020
     strlo r1,[r0,#16]
+    b .Lfailed
 .Labort:
+    mov r0,#1
+    mcr p15,0,r0,c3,c0,0
+    mcr p15,0,r0,c7,c5,4
+.Lfailed:
     cpsid aif,#0x13
     mov r0,#0
 .Lreturn:

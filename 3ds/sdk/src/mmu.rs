@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Optional ARM11 small-page mappings for applications with a guest address
-//! space. Regular SDK applications allocate no second-level tables here.
+//! ARM11 small pages for peripheral isolation and optional guest mappings.
 use crate::hw;
 use core::arch::asm;
 
@@ -12,6 +11,38 @@ unsafe extern "C" {
 pub const PAGE_SIZE: usize = 4096;
 const MASK: usize = PAGE_SIZE - 1;
 const DATA: u32 = (1 << 10) | (1 << 6) | (1 << 4) | 0xf; // Shared WB, privileged RW, XN.
+
+/// Split just the first MiB of I/O. A coarse descriptor selects one domain
+/// for all 256 pages. Only core 0 has either table, both fixed until exit.
+pub(crate) fn map_io(l1: &mut [u32; 4096], debug: bool) {
+    use crate::i2c::{GUARDED_BASE, I2C1, I2C2};
+    const IO: usize = 0x1010_0000;
+    const SPI1: usize = 0x1016_0000;
+    const DEVICE: u32 = (1 << 10) | (1 << 4) | 7; // Shared Device, privileged RW, XN.
+    #[unsafe(link_section = ".bss.d3_private.io")]
+    static mut TABLES: [PageTable; 2] = [PageTable::EMPTY, PageTable::EMPTY];
+
+    // Older monitors poll POWER at its physical address even after a fault.
+    let legacy = debug && !crate::debug_abi::guarded_monitor();
+    let [identity, guarded] = unsafe { &mut *(&raw mut TABLES) };
+    for (page, entry) in identity.0.iter_mut().enumerate() {
+        let address = IO + page * PAGE_SIZE;
+        let descriptor = address as u32 | DEVICE;
+        match address {
+            SPI1 => continue,
+            I2C1 | I2C2 => {
+                guarded.0[page] = descriptor;
+                if !legacy {
+                    continue;
+                }
+            }
+            _ => (),
+        }
+        *entry = descriptor;
+    }
+    l1[IO >> 20] = identity.0.as_ptr() as u32 | 1;
+    l1[GUARDED_BASE >> 20] = guarded.0.as_ptr() as u32 | (1 << 5) | 1;
+}
 
 const AXI: usize = 0x1ff8_0000;
 pub const AXI_SIZE: usize = 508 * 1024;

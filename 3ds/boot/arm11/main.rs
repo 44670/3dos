@@ -47,6 +47,7 @@ unsafe extern "C" {
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
+    hw::domain_zero_only();
     stop(0xff)
 }
 
@@ -229,6 +230,7 @@ fn launch(ram: &mut image::Storage, app: image::Header, source: u32, debug: bool
 #[unsafe(no_mangle)]
 extern "C" fn boot11_resume(warm: u32) -> ! {
     hw::discard_l2();
+    i2c::set_guarded(false);
     hw::start_timer();
     display::restore();
     match usb_launch(&mut unsafe { image::storage() }, warm != 0) {

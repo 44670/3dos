@@ -22,7 +22,7 @@ FAT := 3ds/vendor/fatfs
 FAT_OBJS := $(OUT)/ff.o $(OUT)/menu.o
 SDK_FAT_OBJS := $(OUT)/sdk-ff.o $(OUT)/sdk-menu.o
 ARM11_INPUTS := $(COMMON) $(wildcard 3ds/boot/arm11/*.rs 3ds/boot/arm11/*.S 3ds/boot/arm11/*.ld 3ds/boot/arm11/debug/*) 3ds/sdk/src/audio.rs 3ds/sdk/src/font.rs
-SDK_SHARED := 3ds/boot/mail.rs $(addprefix 3ds/boot/arm11/,image.rs tmio.rs debug_abi.rs hw.rs backlight.rs i2c.rs barrier.rs service.rs worker.rs power.rs display.rs)
+SDK_SHARED := 3ds/boot/mail.rs $(addprefix 3ds/boot/arm11/,image.rs tmio.rs debug_abi.rs hw.rs backlight.rs i2c.rs i2c_policy.rs barrier.rs service.rs worker.rs power.rs display.rs)
 ARM11_FLAGS := -Ctarget-cpu=mpcore -Clink-arg=-T$(abspath 3ds/boot/arm11/link.ld) -Cpanic=abort
 # File locations from build-std can survive stripping in static libraries.
 SDK_RUSTFLAGS = -Ctarget-cpu=mpcore -Cpanic=abort -Cdebuginfo=0 \

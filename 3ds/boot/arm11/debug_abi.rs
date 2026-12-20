@@ -2,6 +2,13 @@
 //! Fixed ARM entry points supplied by the debug FIRM in a live USB session.
 pub const VECTORS: usize = 0x200c_1000;
 pub const GATE: u32 = VECTORS as u32 + 0x20;
+// The two ARM branches are followed by the monitor's I2C capability.
+// Only a live debug session runs the FIRM under application page tables.
+pub const INIT_GUARDED: u32 = 10;
+#[allow(dead_code)]
+pub fn guarded_monitor() -> bool {
+    crate::hw::read32(GATE as usize + 8) == u32::from_le_bytes(*b"D3D1")
+}
 // Mailbox word 20 advertises the call gate only while an SD menu may
 // acquire the cartridge. A USB upload or an older FIRM leaves it zero.
 pub const MENU_GATE: usize = 0x200c_0050;

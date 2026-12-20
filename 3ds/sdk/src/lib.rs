@@ -45,6 +45,9 @@ mod hw;
 #[cfg(target_arch = "arm")]
 #[path = "../../boot/arm11/i2c.rs"]
 mod i2c;
+#[cfg(test)]
+#[path = "../../boot/arm11/i2c_policy.rs"]
+mod i2c_policy;
 #[path = "../../boot/arm11/image.rs"]
 #[allow(dead_code)]
 mod image;
@@ -104,6 +107,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     #[unsafe(no_mangle)]
     static D3_PANIC: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 
+    hw::domain_zero_only();
     let core = hw::core_id();
     D3_PANIC[core].store(1, Ordering::Release);
     if core == 1 && mp::running() {
