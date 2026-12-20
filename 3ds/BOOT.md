@@ -184,6 +184,13 @@ On cold boot `3dos.firm` accepts either role at `/3dos/menu.3dox`. This lets the
 
 The browser passes the selected data file as a single absolute path argument to the [chosen subsystem](sdk/README.md#subsystem-associations). A Windows executable uses `/3dos/subsystems/wemu.3dox` by default. The application SDK remembers the selected file before calling `main`. On normal return it runs exit callbacks, closes files and reloads the menu with that path as the first extra argument. A failed flush or detach cancels the handoff. A direct cold boot or USB upload has no parent browser.
 
+The supplied menu also accepts [two application paths](sdk/README.md#launch-an-application-and-return-to-a-launcher).
+Its NOINIT reservation holds both paths while the first application runs.
+The reloaded menu consumes the request before launching the second application
+and only follows it when the returning path matches the first. A direct boot,
+a different focus or a failed launch clears the request. Every transfer still
+targets the opposite slot and uses the same D3AR format.
+
 The SDK copies arguments into a 4096-byte block on its own stack. It validates the header, slot, file length and segment table, loads each segment directly into the opposite slot and checks the payload CRC. A development session also checks the target's debug marker. Neither direction needs a second payload buffer, a separate loader file or a relocation pass. On return, core 0 temporarily enables writes only to the pages covering the current menu segment. It restores read-only permissions before checking the CRC or reporting a read error. Each permission change publishes the descriptors and invalidates the TLB with interrupts masked.
 
 The FIRM uses read-only FatFs. The SDK builds separate read/write objects. It flushes newlib output before acquiring the launch guard. A flush error cancels the launch. The loader closes its dedicated file even after a short read or invalid CRC. Directory scans close their directory handle. Game streams share the mount and keep independent cursors across scans and failed verification.

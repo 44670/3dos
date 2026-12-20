@@ -8,7 +8,7 @@ import d3ox
 from fixture import BASE, BOOT, fat_card, u32, word
 from power_fixture import CLEAN_LINE, CTRL, INV_LINE, Power
 from sdk_fixture import App
-from test_switch import KEYS, MENU, NAMES, PATH, SCRATCH, args, call, menu
+from test_switch import KEYS, MENU, NAMES, PATH, SCRATCH, args, call, execute, menu
 from unicorn import UC_HOOK_MEM_WRITE
 
 A, B, SELECT, START = 1, 2, 4, 8
@@ -16,6 +16,7 @@ RIGHT, LEFT, UP, DOWN, X = 16, 32, 64, 128, 1024
 LIGHTS = (0x10202240, 0x10202A40)
 GATE = BOOT + 80
 WEMU = b"/3dos/subsystems/wemu.3dox"
+BROWSER = b"/3dos/menu.3dox"
 
 
 def step(m, key=0, *, touch=None):
@@ -40,9 +41,86 @@ def make_menu(files):
     return m
 
 
+def launch_pair(files, paths, *, debug=False):
+    # Start a separate caller over USB with the real menu on its SD.
+    m = App("hello", usb=True, disk=fat_card(MENU, files=files), debug=debug)
+    step(m)
+    execute(m, BROWSER, paths, owner="hello", success=True)
+    step(m)
+    return m
+
+
 class MenuTests(unittest.TestCase):
     def tearDown(self):
         gc.collect()
+
+    def test_two_paths_launch_then_return_once_without_passing_extra_args(self):
+        target = b"/3dos/Games/First Game.3DOX"
+        after = b"/3dos/My Launcher.3dox"
+        files = {"Games": {"First Game.3DOX": KEYS}, "My Launcher.3dox": KEYS}
+        for debug in (False, True):
+            with self.subTest(debug=debug):
+                m = launch_pair(files, [target, after], debug=debug)
+                self.assertEqual(args(m.a11), [target])
+                step(m, SELECT)
+                self.assertEqual(args(m.a11), [after])
+                step(m)
+                step(m, SELECT)
+                self.assertEqual(args(m.a11), [BROWSER, after])
+                step(m)
+                step(m, A)
+                self.assertEqual(args(m.a11), [after])
+                self.assertFalse(m.sd.writes)
+                self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
+
+    def test_explicit_focus_cancels_a_pending_return(self):
+        other = b"/3dos/Other.3dox"
+        files = {"hello.3dox": KEYS, "Other.3dox": KEYS}
+        m = launch_pair(files, [PATH, other])
+        self.assertEqual(args(m.a11), [PATH])
+        execute(m, BROWSER, [b"keys"], owner="hello", success=True)
+        step(m)
+        self.assertEqual(args(m.a11), [BROWSER, b"keys"])
+        step(m, A)
+        self.assertEqual(args(m.a11), [PATH])
+        step(m, SELECT)
+        self.assertEqual(args(m.a11), [BROWSER, PATH])
+
+    def test_same_image_can_run_twice_without_looping(self):
+        for after in (PATH, BROWSER):
+            with self.subTest(after=after):
+                m = launch_pair({"hello.3dox": KEYS}, [PATH, after])
+                self.assertEqual(args(m.a11), [PATH])
+                step(m, SELECT)
+                if after == PATH:
+                    self.assertEqual(args(m.a11), [PATH])
+                    step(m)
+                    step(m, SELECT)
+                self.assertEqual(args(m.a11), [BROWSER, PATH])
+
+    def test_bad_forward_launch_falls_back_to_the_browser(self):
+        other = b"/3dos/Other.3dox"
+        for pair in (
+            [PATH, b"relative.3dox"],
+            [b"/3dos/missing.3dox", PATH],
+            [PATH, b"/3dos/missing.3dox"],
+            [PATH, other],
+        ):
+            with self.subTest(pair=pair):
+                files = {"hello.3dox": KEYS, "Other.3dox": b"bad"}
+                m = launch_pair(files, pair)
+                if pair == [PATH, other]:
+                    self.assertEqual(args(m.a11), [PATH])
+                    step(m, SELECT)
+                    self.assertEqual(args(m.a11), [BROWSER, PATH])
+                else:
+                    self.assertEqual(args(m.a11), [BROWSER, *pair])
+                step(m)
+                step(m, A)
+                self.assertEqual(args(m.a11), [PATH])
+                step(m, SELECT)
+                self.assertEqual(args(m.a11), [BROWSER, PATH])
+                self.assertFalse(m.sd.writes)
 
     def test_held_chainloader_buttons_leave_the_browser_visible(self):
         m = menu()

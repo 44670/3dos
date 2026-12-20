@@ -131,6 +131,46 @@ static bool extension(const char *name, const char *suffix) {
     return n >= size && !compare(name + n - size, suffix);
 }
 
+/* The application cannot write the idle menu slot. Reloading this same menu
+ * preserves its NOINIT reservation, even though the SDK replaces argv.
+ * Consume the request before either launch, including on errors and resets. */
+typedef struct {
+    uint32_t tag;
+    char target[PATH_BYTES], after[PATH_BYTES];
+} ReturnPath;
+static volatile ReturnPath pending __attribute__((section(".noinit")));
+
+static int forward_launch(int argc, char **argv) {
+    const uint32_t tag = 0x31523344; /* D3R1 */
+    bool returning = argc == 2 && pending.tag == tag;
+    pending.tag = 0;
+    if (returning) {
+        ReturnPath saved = pending;
+        if (!saved.target[PATH_BYTES - 1] && !saved.after[PATH_BYTES - 1]
+                && same(argv[1], saved.target))
+            return d3_exec(saved.after, 0, NULL);
+    }
+    if (argc != 3) return 0;
+    const char *target = argv[1], *after = argv[2];
+    if (target[0] != '/' || after[0] != '/' || strlen(target) >= PATH_BYTES ||
+            strlen(after) >= PATH_BYTES || !extension(target, ".3dox") ||
+            !extension(after, ".3dox")) return D3_EXEC_PATH;
+    if (!compare(after, HOME "/menu.3dox")) return d3_exec(target, 0, NULL);
+
+    d3_dir_entry entry;
+    int result = d3_metadata(after, &entry);
+    if (result < 0) return result;
+    if (entry.attributes & D3_ATTR_DIR) return D3_EXEC_PATH;
+    ReturnPath request = {0};
+    memcpy(request.target, target, strlen(target) + 1);
+    memcpy(request.after, after, strlen(after) + 1);
+    pending = request;
+    pending.tag = tag;
+    result = d3_exec(target, 0, NULL);
+    pending.tag = 0;
+    return result;
+}
+
 static bool before(const d3_dir_entry *x, const d3_dir_entry *y) {
     if (folder(x) != folder(y)) return folder(x);
     return compare(x->name, y->name) < 0;
@@ -620,6 +660,7 @@ static void show_settings(int item) {
 }
 
 int main(int argc, char **argv) {
+    int result = forward_launch(argc, argv);
     d3_debug_log("3DOS menu ready\n");
     d3_atexit(save_on_power);
     ControlHistory history = {0};
@@ -630,6 +671,7 @@ int main(int argc, char **argv) {
         if (!locate(focus)) scan(HOME, same(focus, "keys") ? "hello.3dox" : "games");
     }
     if (same(focus, "inputs")) show_settings(INPUTS);
+    if (result < 0) report(result);
     draw();
     for (;;) {
         Controls in = read_controls(&history);

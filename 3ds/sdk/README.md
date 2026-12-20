@@ -260,6 +260,32 @@ Scans and launches reuse an existing mount. A scan or failed image verification 
 
 The SD launch rules permit menu to application and application to menu. `d3_return_to_menu(argc, argv)` is shorthand for `d3_exec("/3dos/menu.3dox", argc, argv)`. The return path reads a fresh copy from SD, so a game launched over USB can also load the installed menu. Both paths can pass arguments. Switching from one game to another goes through the menu. Host `reload` remains independent of these SD rules.
 
+### Launch an application and return to a launcher
+
+Pass exactly two extra absolute 3DOX paths to the supplied menu. The first
+selects the application to run. The second selects the program to start
+when that application returns from `main`.
+
+```c
+const char *paths[] = {"/3dos/hello.3dox", "/3dos/My Launcher.3dox"};
+int error = d3_return_to_menu(2, paths);
+```
+
+The menu receives these paths in `argv[1]` and `argv[2]`. Each program
+receives only its own path in `argv[0]` and starts from its entry point.
+The menu reloads between programs without displaying the browser.
+After the second program exits, the browser selects it as usual.
+Use `/3dos/menu.3dox` as the second path to return to the browser directly.
+
+This is a one-time request held in the menu's RAM. Keep the same menu
+installed until the application returns. An explicit return with a different
+focus cancels the request. The menu checks that the return file exists
+before starting the first program and verifies each image when loading it.
+If a launch fails, the browser displays the error. A single extra path
+still selects a file in the browser.
+
+### Launch errors
+
 The SDK verifies the destination before reading the body directly into the other slot. This needs no temporary image buffer or runtime relocation. A failed read or CRC check may leave partial data in the other slot. The caller's code, stack, static storage and argument block remain usable. Keep all custom memory pools in the current image's range. The [memory map](../BOOT.md#fcram-layout) gives the reserved addresses. The CPU runs privileged code, so these ownership boundaries rely on applications respecting them.
 
 | Error | Meaning |
