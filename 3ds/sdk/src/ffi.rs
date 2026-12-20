@@ -43,8 +43,8 @@ fn access<T>(call: impl FnOnce(&mut Runtime) -> T) -> T {
 extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32, argc: usize) {
     hw::core0();
     crate::performance::init();
+    hw::start_timer(); // Bound the CPU1 wake before mapping AXI WRAM.
     unsafe { hw::enable_mmu(entry != 0) };
-    hw::start_timer();
     audio::mute();
     #[cfg(feature = "usb-debug")]
     crate::debug::init(entry, _size, _crc);

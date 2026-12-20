@@ -15,6 +15,7 @@ from unicorn.arm_const import UC_ARM_REG_CPSR
 
 RELEASE = 0x1FFFFFDC
 AXI = 0x1FF80000
+AXI_SECTION = 0x1FF1141E  # Shared WB, privileged RW, XN.
 AXI_END = 0x1FFFF000
 AXI_LIMIT = BOOT + 25 * 4
 STATE, REQUEST = BOOT + 128, BOOT + 160
@@ -88,12 +89,14 @@ class WorkerTests(unittest.TestCase):
 
         app = App("mp", debug=True)
         a, names = app.a11, symbols("mp")
+        a.mem_write(STATE, u32(ONLINE))
         app.pico.stop_on_idle = False
         a.emu_start(app.pc(), names["main"], count=5_000_000)
         self.assertEqual(app.pc(), names["main"])
-        a.mem_write(STATE, u32(ONLINE))
         for fn in ("transform", "stuck", "transform"):
-            self.assertTrue(call(app, "d3_mp_start_excore", 1, names[fn], SCRATCH, 1, owner="mp"))
+            self.assertTrue(
+                call(app, "d3_mp_start_excore", 1, names[fn], SCRATCH, 1, owner="mp")
+            )
             u.mem_write(BASE, bytes(a.mem_read(BASE, names["__d3_private_end"] - BASE)))
             u.mem_write(REQUEST, bytes(a.mem_read(REQUEST, 32)))
             u.mem_write(SCRATCH, u32(17))
@@ -114,11 +117,15 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(worker.pc(), idle)
             self.assertEqual(word(u, REQUEST), 0)
             a.mem_write(REQUEST, bytes(u.mem_read(REQUEST, 32)))
-            self.assertEqual(call(app, "d3_mp_join_excore", 1, owner="mp"), fn != "stuck")
+            self.assertEqual(
+                call(app, "d3_mp_join_excore", 1, owner="mp"), fn != "stuck"
+            )
 
-    def scratch_app(self):
+    def scratch_app(self, state=ONLINE, limit=0):
         m = App("mp", debug=True)
         u, names = m.a11, symbols("mp")
+        u.mem_write(STATE, u32(state))
+        u.mem_write(AXI_LIMIT, u32(limit))
         m.pico.stop_on_idle = False
         u.emu_start(m.pc(), names["main"], count=5_000_000)
         self.assertEqual(m.pc(), names["main"])
@@ -130,21 +137,44 @@ class WorkerTests(unittest.TestCase):
         return u, slot, request
 
     def test_boot_can_reserve_an_axi_tail(self):
-        u, slot, request = self.scratch_app()
         for limit in (AXI, AXI - 4096, AXI + 1, AXI_END + 4096):
-            u.mem_write(AXI_LIMIT, u32(limit))
+            u, slot, request = self.scratch_app(limit=limit)
             self.assertFalse(request(AXI, 1))
             self.assertEqual(word(u, slot), 0)
-        u.mem_write(AXI_LIMIT, u32(AXI + 4096))
+        u, slot, request = self.scratch_app(limit=AXI + 4096)
+        self.assertEqual(word(u, slot), AXI_SECTION)
         self.assertFalse(request(AXI, 4097))
         self.assertTrue(request(AXI, 4096))
         self.assertFalse(request(AXI + 4096, 1))
-        table = word(u, slot) - 1
-        self.assertEqual(word(u, table + 128 * 4), AXI | 0x45F)
-        self.assertEqual(word(u, table + 129 * 4), 0)
+        self.assertEqual(word(u, slot), AXI_SECTION)
 
-    def test_fixed_scratch_ranges_and_rejected_requests(self):
+    def test_missing_or_unresponsive_worker_keeps_release_word_unmapped(self):
+        for state in (0, COLD):
+            u, slot, request = self.scratch_app(state=state)
+            self.assertEqual(word(u, slot), 0)
+            self.assertFalse(request(AXI, 1))
+            # A late reply must not let a query reconfigure the MMU.
+            u.mem_write(STATE, u32(ONLINE))
+            self.assertFalse(request(AXI, 1))
+            self.assertEqual(word(u, slot), 0)
+
+    def test_unavailable_worker_rejects_dispatch(self):
+        m = App("mp", debug=True)
+        names = symbols("mp")
+        m.pico.stop_on_idle = False
+        m.a11.emu_start(m.pc(), names["main"], count=5_000_000)
+        self.assertEqual(m.pc(), names["main"])
+        self.assertFalse(
+            call(m, "d3_mp_start_excore", 1, names["transform"], SCRATCH, 1, owner="mp")
+        )
+
+    def test_scratch_queries_are_read_only(self):
         u, slot, request = self.scratch_app()
+        self.assertEqual(word(u, slot), AXI_SECTION)
+        writes = []
+        u.hook_add(
+            UC_HOOK_MEM_WRITE, lambda *args: writes.append(1), None, slot, slot + 3
+        )
         for address, size in (
             (0, 1),
             (AXI - 1, 2),
@@ -156,44 +186,42 @@ class WorkerTests(unittest.TestCase):
             (0xFFFFFFFF, 2),
         ):
             self.assertFalse(request(address, size), (address, size))
-            self.assertEqual(word(u, slot), 0)
 
-        # An occupied coarse table cannot be replaced, even for a valid range.
-        u.mem_write(slot, u32(0x1FF1140E))
-        self.assertFalse(request(AXI, 1))
-        self.assertEqual(word(u, slot), 0x1FF1140E)
-        u.mem_write(slot, u32(0))
-        self.assertTrue(request(AXI, 1))
-        table = word(u, slot) - 1
-        self.assertEqual(word(u, table + 128 * 4), AXI | 0x45F)
-        self.assertEqual(word(u, table + 129 * 4), 0)
         u.mem_write(AXI, b"X")
-        self.assertFalse(request(AXI, 2))
-        self.assertTrue(request(AXI + 1, 31))
-        self.assertEqual(word(u, table + 129 * 4), 0)
-        self.assertTrue(request(AXI + 32, 4096))
+        for address, size in (
+            (AXI_END - 1, 1),
+            (AXI + 3 * 4096, 1),
+            (AXI + 1, 31),
+            (AXI, AXI_END - AXI),
+            (AXI, AXI_END - AXI),
+        ):
+            self.assertTrue(request(address, size))
         self.assertEqual(u.mem_read(AXI, 1), b"X")
-        self.assertEqual(word(u, table + 129 * 4), (AXI + 4096) | 0x45F)
-        self.assertTrue(request(AXI + 3 * 4096, 1))
-        self.assertFalse(request(AXI + 2 * 4096, 1))
-        self.assertEqual(word(u, table + 130 * 4), 0)
-        self.assertEqual(word(u, table + 131 * 4), (AXI + 3 * 4096) | 0x45F)
-        self.assertFalse(request(AXI_END - 1, 2))
-        self.assertTrue(request(AXI_END - 1, 1))
-        self.assertFalse(request(AXI_END - 1, 1))
-        self.assertEqual(word(u, table + 254 * 4), (AXI_END - 4096) | 0x45F)
-        self.assertEqual(word(u, table + 255 * 4), 0)
+        self.assertEqual(word(u, slot), AXI_SECTION)
+        self.assertFalse(writes)
 
-    def test_dispatch_arguments_private_tables_and_late_scratch_mapping(self):
+    def test_startup_wakes_worker_before_mapping_shared_section(self):
         m = App("mp", debug=True)
         u, names = m.a11, symbols("mp")
+        slot = names["__d3_l1"] + 4 * 0x1FF
+        u.mem_write(STATE, u32(COLD))
+        signals = peer(m)
+        installs = []
+
+        def mapped(cpu, kind, addr, size, value, ctx):
+            installs.append((word(cpu, STATE), value))
+
+        u.hook_add(UC_HOOK_MEM_WRITE, mapped, None, slot, slot + 3)
         m.pico.stop_on_idle = False
         u.emu_start(m.pc(), names["main"], count=5_000_000)
         self.assertEqual(m.pc(), names["main"])
-        signals = peer(m)
+        self.assertEqual(signals, [0x20001])
+        self.assertEqual(installs, [(ONLINE, AXI_SECTION)])
 
         def start(core=1, entry=names["transform"]):
-            return call(m, "d3_mp_start_excore", core, entry, 0x201A9870, 4096, owner="mp")
+            return call(
+                m, "d3_mp_start_excore", core, entry, 0x201A9870, 4096, owner="mp"
+            )
 
         def join(core=1):
             return call(m, "d3_mp_join_excore", core, owner="mp")
@@ -201,13 +229,11 @@ class WorkerTests(unittest.TestCase):
         def scratch():
             return call(m, "d3_3ds_request_fast_mem", AXI, AXI_END - AXI, owner="mp")
 
-        self.assertFalse(start())  # Older FIRM or single-core fixture
-        u.mem_write(STATE, u32(COLD))
         self.assertFalse(join())
         self.assertFalse(start(0))
         self.assertFalse(start(2))
         self.assertFalse(start(entry=0))
-        self.assertFalse(signals)
+        self.assertEqual(signals, [0x20001])
         self.assertTrue(start())
         self.assertEqual(signals, [0x20001, 0x20001])
         self.assertEqual(
@@ -216,27 +242,25 @@ class WorkerTests(unittest.TestCase):
         )
         self.assertFalse(start())
         self.assertFalse(join(3))
-        self.assertFalse(scratch())
+        self.assertTrue(scratch())
         table = names["__d3_mp_l1"]
-        for slot in (0, 0x101, 0x180, 0x1F0, 0x1FF, 0x280, 0xF00, 0xF01):
+        self.assertEqual(word(u, table + 4 * 0x1FF), AXI_SECTION)
+        for slot in (0, 0x101, 0x180, 0x1F0, 0x280, 0xF00, 0xF01):
             self.assertEqual(word(u, table + 4 * slot), 0)
         self.assertEqual(word(u, table + 4 * 0x200), 0x2001940E)
         self.assertEqual(word(u, table + 4 * 0x201), 0x2011940E)
         self.assertEqual(word(u, table + 4 * 0x202), 0x2021140E)
         u.mem_write(REQUEST, u32(0) + u32(1))
         self.assertFalse(start())  # Retain the previous result until join.
-        self.assertFalse(scratch())
+        self.assertTrue(scratch())
         self.assertTrue(join())
         self.assertFalse(join())
         self.assertTrue(scratch())
-        self.assertFalse(scratch())
         self.assertTrue(start())
         desc = word(u, names["__d3_l1"] + 4 * 0x1FF)
         self.assertEqual(word(u, table + 4 * 0x1FF), desc)
-        self.assertEqual(desc & 1023, 1)
-        for i in range(256):
-            expected = 0x1FF00000 | (i << 12) | 0x45F if 128 <= i < 255 else 0
-            self.assertEqual(word(u, desc - 1 + i * 4), expected)
+        self.assertEqual(desc, AXI_SECTION)
+        self.assertEqual(installs, [(ONLINE, AXI_SECTION)])
         u.mem_write(REQUEST, u32(0))
         self.assertFalse(join())  # Private exception vector reported a job fault.
 

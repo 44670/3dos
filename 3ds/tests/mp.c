@@ -7,6 +7,7 @@
 enum { WORDS = 4096 };
 static _Alignas(32) uint32_t local[WORDS];
 static uint32_t *const axi = (uint32_t *)D3_3DS_AXI_WRAM_BASE;
+extern const volatile uint32_t __d3_l1[], __d3_mp_l1[];
 
 static void transform(uintptr_t ptr, uintptr_t count) {
     uint32_t *p = (uint32_t *)ptr;
@@ -21,7 +22,7 @@ static bool roundtrip(uint32_t *p, unsigned count) {
         p[i] = 73 * i + 5;
     if (!d3_mp_start_excore(1, transform, (uintptr_t)p, count) ||
         d3_mp_start_excore(1, transform, (uintptr_t)p, count) || d3_mp_join_excore(0) ||
-        d3_3ds_request_fast_mem(axi, sizeof(*axi)) || !d3_mp_join_excore(1) || d3_mp_join_excore(1))
+        !d3_3ds_request_fast_mem(axi, sizeof(*axi)) || !d3_mp_join_excore(1) || d3_mp_join_excore(1))
         return false;
     for (unsigned i = 0; i < count; ++i)
         if (p[i] != (73 * i + 5) * 17 + 1)
@@ -49,22 +50,28 @@ static void at_exit(void) {
 }
 
 int main(void) {
+    const uint32_t section = 0x1ff1141e; // Shared write-back, RW, execute-never.
+    if (__d3_l1[0x1ff] != section) {
+        puts("FAIL: AXI section missing at startup");
+        return 1;
+    }
     if (!d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD) || d3_mp_start_excore(0, transform, 0, 0) ||
         d3_mp_start_excore(2, transform, 0, 0) || d3_mp_start_excore(1, NULL, 0, 0) ||
         !roundtrip(local, WORDS)) {
         puts("FAIL: core 1 startup or FCRAM");
         return 1;
     }
-    // Exercise the full current hardware range in two reservations. A
-    // failed oversized request must leave the second reservation available.
+    // Check the tail first, then overlap both ranges with a full-span query.
     const unsigned bytes = 508 * 1024;
     uint32_t *const tail = axi + WORDS;
-    if (d3_3ds_request_fast_mem(axi, SIZE_MAX) ||
-        !d3_3ds_request_fast_mem(axi, sizeof(local)) || !roundtrip(axi, WORDS) ||
+    if (__d3_mp_l1[0x1ff] != section || d3_3ds_request_fast_mem(axi, SIZE_MAX) ||
         d3_3ds_request_fast_mem(tail, bytes - sizeof(local) + 1) ||
         !d3_3ds_request_fast_mem(tail, bytes - sizeof(local)) ||
+        !d3_3ds_request_fast_mem(axi, sizeof(local)) || !roundtrip(axi, WORDS) ||
+        !d3_3ds_request_fast_mem(axi, bytes) ||
         !roundtrip(axi, bytes / sizeof(*axi)) ||
-        d3_3ds_request_fast_mem(axi + bytes / sizeof(*axi), 1)) {
+        d3_3ds_request_fast_mem(axi + bytes / sizeof(*axi), 1) ||
+        __d3_l1[0x1ff] != section || __d3_mp_l1[0x1ff] != section) {
         puts("FAIL: AXI WRAM");
         return 1;
     }

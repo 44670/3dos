@@ -5,7 +5,6 @@ use crate::{
     image,
 };
 use core::arch::asm;
-use core::sync::atomic::{AtomicUsize, Ordering};
 
 unsafe extern "C" {
     static mut __d3_l1: [u32; 4096];
@@ -59,6 +58,12 @@ pub(crate) fn map_fcram(l1: &mut [u32; 4096], debug: bool) {
         };
     }
     l1[image::MENU >> 20] = reserved_mapping(debug);
+
+    // The section includes the boot ROM release word. CPU1 must have
+    // restored it and entered the FIRM dispatcher before we enable the MMU.
+    if axi_limit() > AXI_WRAM_BASE && crate::mp::online() {
+        l1[AXI_SLOT] = AXI_SECTION;
+    }
 }
 
 /// The worker only reads its request while translated. Its FIRM dispatcher
@@ -70,6 +75,7 @@ pub(crate) fn map_worker_fcram(l1: &mut [u32; 4096]) {
         let src = (&raw const __d3_l1).cast::<u32>().add(start);
         core::ptr::copy_nonoverlapping(src, l1.as_mut_ptr().add(start), end - start);
     }
+    l1[AXI_SLOT] = axi_descriptor();
     l1[image::MENU >> 20] = if hw::image_base() == image::MENU {
         boundary_descriptor()
     } else {
@@ -161,6 +167,9 @@ pub(crate) fn map_io(l1: &mut [u32; 4096]) {
 pub const AXI_WRAM_BASE: usize = 0x1ff8_0000;
 // The final page holds the boot ROM's CPU1 release word at 0x1fffffdc.
 const AXI_END: usize = 0x1fff_f000;
+const AXI_SLOT: usize = AXI_WRAM_BASE >> 20;
+// One shared write-back, privileged RW, execute-never section for DSP and AXI.
+const AXI_SECTION: u32 = (AXI_SLOT as u32) << 20 | SECTION_RW | (1 << 4);
 
 fn axi_limit() -> usize {
     // Existing v4 loaders zero this word. A later loader can reserve a
@@ -172,61 +181,28 @@ fn axi_limit() -> usize {
     }
 }
 
-pub(crate) fn axi_table() -> u32 {
+fn axi_descriptor() -> u32 {
     unsafe {
         (&raw const __d3_l1)
             .cast::<u32>()
-            .add(AXI_WRAM_BASE >> 20)
+            .add(AXI_SLOT)
             .read_volatile()
     }
 }
 
-/// Reserve a nonempty CPU scratch range until image exit. Request ranges
-/// in ascending order on core 0 with no outstanding job. Both cores see
-/// the same write-back pages. Initialize the granted bytes before reading.
-/// A rejected request leaves the next available address unchanged.
+/// Check that the entire nonempty range is available as AXI scratch memory.
+/// This query neither reserves bytes nor changes either core's mappings.
+/// The application owns the layout and synchronization between users.
 #[unsafe(export_name = "d3_3ds_request_fast_mem")]
 pub extern "C" fn request_fast_mem(ptr: *mut u8, size: usize) -> bool {
-    #[unsafe(link_section = ".bss.d3_private.axi")]
-    static mut TABLE: PageTable = PageTable::EMPTY;
-    static NEXT: AtomicUsize = AtomicUsize::new(AXI_WRAM_BASE);
     hw::core0();
     let start = ptr.addr();
-    let Some(end) = start.checked_add(size) else {
-        return false;
-    };
-    let next = NEXT.load(Ordering::Relaxed);
-    if size == 0 || start < next || end > axi_limit() || crate::mp::running() {
-        return false;
-    }
-    hw::without_irq(|| {
-        let table = &raw mut TABLE;
-        let descriptor = table.addr() as u32 | 1;
-        let previous = axi_table();
-        if previous != 0 && previous != descriptor {
-            return false;
-        }
-        // Adjacent reservations can share a page without another TLB flush.
-        let first = (start & !MASK).max(next.next_multiple_of(PAGE_SIZE));
-        if first < end {
-            unsafe {
-                for address in (first..end).step_by(PAGE_SIZE) {
-                    (*table).0[(address >> 12) & 255] = address as u32 | DATA;
-                }
-                if previous == 0 {
-                    hw::clean(table.addr(), size_of::<PageTable>());
-                    let slot = (&raw mut __d3_l1).cast::<u32>().add(AXI_WRAM_BASE >> 20);
-                    slot.write_volatile(descriptor);
-                    hw::publish_mappings(slot.addr(), 4);
-                } else {
-                    let entry = &raw const (*table).0[(first >> 12) & 255];
-                    hw::publish_mappings(entry.addr(), (end - first).div_ceil(PAGE_SIZE) * 4);
-                }
-            }
-        }
-        NEXT.store(end, Ordering::Relaxed);
-        true
-    })
+    size != 0
+        && start >= AXI_WRAM_BASE
+        && start
+            .checked_add(size)
+            .is_some_and(|end| end <= axi_limit())
+        && axi_descriptor() == AXI_SECTION
 }
 
 /// A coarse table covers one 1 MiB virtual range. Keep it in identity-mapped

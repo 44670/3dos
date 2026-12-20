@@ -21,16 +21,10 @@ pub type Callback = unsafe extern "C" fn(usize, usize);
 fn tables() {
     let l1 = &raw mut __d3_mp_l1;
     let l2 = &raw mut __d3_mp_l2;
-    let axi = crate::mmu::axi_table();
     unsafe {
         if (*l1)[0xfff] != 0 {
-            if (*l1)[0x1ff] != axi {
-                (*l1)[0x1ff] = axi;
-                hw::clean((&raw const (*l1)[0x1ff]).addr(), 4);
-            }
             return;
         }
-        (*l1)[0x1ff] = axi;
         (*l1)[0x17e] = 0x17e1_0416;
         crate::mmu::map_worker_fcram(&mut *l1);
         (*l2)[0xf0] = (&raw const __d3_mp_vectors).addr() as u32 | hw::PAGE_RO;
@@ -40,7 +34,9 @@ fn tables() {
     hw::clean(l2.addr(), 1024);
 }
 
-fn online() -> bool {
+// Startup checks the handshake with IRQs masked before installing the AXI
+// section. Job dispatch can retry a timed-out wake without changing the map.
+pub(crate) fn online() -> bool {
     match hw::read32(STATE) {
         ONLINE => return true,
         COLD => (),

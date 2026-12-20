@@ -77,7 +77,7 @@ Build [Exozone Racing](../examples/race/README.md) with `make race` for a comple
 
 ## Scratchpad memory
 
-**The heap uses FCRAM only.** For CPU scratch space, choose a fixed address and request the bytes you need on core 0. Use the pointer only after the SDK returns `true`. For example, a program can keep the address constant in its fast path and keep a fallback in FCRAM.
+**The heap uses FCRAM only.** For CPU scratch space, choose a fixed address and check the range on core 0. Use the pointer only after the SDK returns `true`. For example, a program can keep the address constant in its fast path and keep a fallback in FCRAM.
 
 ```c
 typedef struct { uint32_t entries[16384]; } Lookup;
@@ -92,11 +92,11 @@ static Lookup *init_lookup(void) {
 }
 ```
 
-In Rust use `mmu::request_fast_mem(ptr, size)` with a pointer based on `mmu::AXI_WRAM_BASE`. Initialize the granted bytes before reading them. Both cores use the same write-back pages. Keep hardware buffers in FCRAM or VRAM.
+In Rust use `mmu::request_fast_mem(ptr, size)` with a pointer based on `mmu::AXI_WRAM_BASE`. Both APIs are read-only queries. Check ranges in any order, including while a worker is running. Repeated and overlapping queries are valid. The application must coordinate storage, alignment and access across cores. Initialize bytes before reading them. Keep hardware buffers in FCRAM or VRAM.
 
-Request nonempty ranges in ascending address order before dispatch or after joining the worker. Choose the alignment your objects require. Adjacent ranges may share a page. Each success advances the next available address to the end of the range, including any gap before it. There is no individual free. All reservations end when the image exits.
+Both models currently offer up to 508 KiB at `0x1FF80000`. The [boot mailbox](../BOOT.md) can lower the limit. The SDK returns `false` for an unavailable mapping, an empty range, arithmetic overflow or any byte outside the allowed range.
 
-The SDK returns `false` for an unavailable range, overlap, arithmetic overflow, zero size or an outstanding job. Failure preserves earlier reservations and allows a smaller retry. Both models currently offer up to 508 KiB at `0x1FF80000`. The [boot mailbox](../BOOT.md) can lower that limit for the entire boot. The last 4 KiB holds the core 1 boot word. DSP and QTM RAM remain unmapped.
+At startup the SDK waits for core 1 to restore its boot word before mapping one shared write-back, execute-never 1 MiB section at `0x1FF00000`. If the handshake fails, use the FCRAM fallback for this image. The section also covers DSP RAM, any reserved AXI tail and the final boot page. Keep all three untouched. The MMU cannot catch accesses outside the allowed range within this section. QTM RAM remains unmapped.
 
 | [Physical memory](https://3dbrew.org/wiki/Memory_layout) | Old 3DS | New 3DS | Random read | Sequential read |
 | --- | ---: | ---: | ---: | ---: |
@@ -109,17 +109,17 @@ Measured on one New 3DS XL at 804 MHz with a 32 KiB working set, MMU and data ca
 
 ### When AXI helps
 
-On a New 3DS XL at 268 MHz with L2 off, [scratch.3dox](../tests/README.md#core-1-and-axi-wram) alternated two write-back buffers on core 1. Each median covers 21 jobs, including dispatch and join. The 401,424-byte working buffers and all outputs matched.
+On a New 3DS family console at 268 MHz with L2 off, [scratch.3dox](../tests/README.md#core-1-and-axi-wram) alternated write-back FCRAM and AXI buffers on core 1. The table shows the median of 21 jobs per buffer including dispatch and join. Each job used a 401,424-byte working buffer. The previous SDK (`2c21357`) used 4 KiB pages. We ran the old and new builds in A/B/B/A order, with matching outputs throughout. The first pair gave these timings.
 
-| Work per job | FCRAM | AXI WRAM |
-| --- | ---: | ---: |
-| 512 neighborhood queries among 8,192 particles | 3.485 ms | 2.464 ms |
-| 4,096 bilinear samples, scattered | 2.754 ms | 1.852 ms |
-| Same, near adjacent cells | 1.014 ms | 0.947 ms |
-| 4,096 light lookups, scattered | 1.454 ms | 1.011 ms |
-| Same, grouped in 4 × 4 tiles | 0.757 ms | 0.668 ms |
-| 4,096 four-cell light deposits, scattered | 2.872 ms | 1.792 ms |
-| Same, near adjacent cells | 0.867 ms | 0.798 ms |
+| Work per job | FCRAM (new build) | AXI 4 KiB pages | AXI 1 MiB section |
+| --- | ---: | ---: | ---: |
+| 512 neighborhood queries among 8,192 particles | 3.490 ms | 2.465 ms | 2.252 ms |
+| 4,096 bilinear samples, scattered | 2.751 ms | 1.850 ms | 1.731 ms |
+| Same, near adjacent cells | 1.007 ms | 0.944 ms | 0.936 ms |
+| 4,096 light lookups, scattered | 1.451 ms | 1.014 ms | 0.909 ms |
+| Same, grouped in 4 × 4 tiles | 0.758 ms | 0.668 ms | 0.640 ms |
+| 4,096 four-cell light deposits, scattered | 2.860 ms | 1.785 ms | 1.673 ms |
+| Same, near adjacent cells | 0.874 ms | 0.801 ms | 0.793 ms |
 
 Improve locality first. A grouped FCRAM lookup beat a scattered AXI lookup. Use AXI for irregular access that remains, such as particle lists and flow maps. Check the [whole frame](../../docs/3DS_GPU_NOTES.md#tidelock) when a second core runs alongside the GPU.
 

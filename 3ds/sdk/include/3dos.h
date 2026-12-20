@@ -32,10 +32,9 @@ uint32_t d3_3ds_status(void);
 enum { D3_CPU_MODE_OLD = 0, D3_CPU_MODE_NEW = 1 };
 bool d3_3ds_set_cpu_mode(uint32_t mode);
 
-/* Request a nonempty CPU scratch range at a fixed address on core 0.
- * Request ranges in ascending order before dispatch or after join.
- * Success reserves exactly size bytes until exit. Initialize before use.
- * Failure leaves all reservations unchanged. There is no free operation. */
+/* Check a nonempty AXI scratch range on core 0. This is a read-only query.
+ * Calls may overlap or repeat in any order. The application coordinates
+ * storage and access across both cores. Initialize data before reading. */
 #define D3_3DS_AXI_WRAM_BASE 0x1ff80000u
 bool d3_3ds_request_fast_mem(void *ptr, size_t size);
 
