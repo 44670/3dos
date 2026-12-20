@@ -148,6 +148,7 @@ class DistributionTests(unittest.TestCase):
                 "3ds/docs/BUILD_AND_TEST.md",
                 "docs/SDK_GENERAL_GUIDE.md",
                 "docs/3DS_GPU_NOTES.md",
+                "docs/3DS_SAFEGUARDS.md",
                 "3ds/docs/SDK_3DS_GUIDE.md",
                 "3ds/docs/SUBSYSTEMS.md",
                 "3ds/docs/USB_DEBUG.md",

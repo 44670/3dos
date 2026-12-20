@@ -1,3 +1,19 @@
+# Disclaimer
+
+**Run only software you trust.** 3DOS apps run without a sandbox. As with CIA and 3DSX homebrew, malicious code can permanently damage your 3DS.
+
+The SDK’s [hardware safeguards](docs/3DS_SAFEGUARDS.md) restrict when and how apps can read from or write to critical hardware. They reduce the risk of accidental damage from software bugs or mistakes by AI agents. Just like in CIA and 3DSX homebrew, malicious code can bypass these safeguards in several ways, including by replacing files on your SD card.
+
+3DOS is provided “as is” without warranty of any kind. **Use it at your own risk.**
+
+# 免责声明
+
+**只运行你信任的软件。** 3DOS 不提供沙箱隔离。无论是 3DOS 应用还是 CIA、3DSX 自制软件，其中的恶意代码都可能对你的 3DS 造成永久性损害。
+
+SDK 的[硬件保护措施](docs/3DS_SAFEGUARDS.md)限制了应用读写关键硬件的时机和方式，有助于降低软件缺陷或 AI 智能体误操作造成硬件损坏的风险。和 CIA、3DSX 自制软件一样，恶意代码可以通过替换 SD 卡上的文件等方式绕过这类保护措施。
+
+3DOS 按原样提供，不作任何形式的保证。**使用风险由你自行承担。**
+
 # 3DOS
 
 **3DOS is a library OS optimized for game consoles. It gives applications direct access to the hardware.**
