@@ -103,6 +103,27 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"")
             self.idle(m)
 
+    def test_utf8_names_survive_create_list_replace_and_read(self):
+        m = device()
+        t = transfer.Transfer(m)
+        folder = "/3dos/简体中文/繁體中文/かなカナ/한국어"
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "data"
+            local.write_bytes(b"first")
+            names = ["測" * 32, "\U00030021" * 16, "進度-저장-セーブ.dat"]
+            for name in names:
+                self.assertEqual(t.push(local, folder + "/" + name), 5)
+            self.assertCountEqual(t.entries(folder), [(s, False, 5) for s in names])
+            for name in names:
+                path = folder + "/" + name
+                local.write_bytes(b"second")
+                self.assertEqual(t.push(local, path, replace=True), 6)
+                target = Path(tmp) / name
+                self.assertEqual(t.pull(path, target), 6)
+                self.assertEqual(target.read_bytes(), b"second")
+            self.assertCountEqual(t.entries(folder), [(s, False, 6) for s in names])
+        self.idle(m)
+
     def test_interrupted_upload_keeps_original_and_checks_chunk_offset(self):
         m = device({"save.dat": b"old"})
         t = transfer.Transfer(m)
@@ -167,7 +188,10 @@ class TransferTests(unittest.TestCase):
                 "/a.",
                 "/NUL:",
                 "/a*/b",
-                "/é",
+                "/\x7f",
+                "/\u009f",
+                "/" + "\U00030021" * 17,
+                "/中文" * 37,
                 "/" + "x" * 33,
                 "/a" * 128,
             ):

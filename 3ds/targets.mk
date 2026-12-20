@@ -66,7 +66,7 @@ source: | $(OUT)
 	$(PYTHON) 3ds/tools/kit.py $(OUT) --source
 
 $(SDK_DEBUG_LIB): | $(SDK_LIB)
-$(SDK_LIB) $(SDK_DEBUG_LIB): 3ds/sdk/Cargo.toml $(wildcard 3ds/sdk/src/*.rs 3ds/sdk/src/*.S) vendor/fusion-pixel/mono12.bin $(CORE_INPUTS) $(SDK_SHARED) $(SDK_FAT_OBJS) $(OUT)/newlib.o $(RULES) | $(OUT)
+$(SDK_LIB) $(SDK_DEBUG_LIB): 3ds/sdk/Cargo.toml 3ds/sdk/build.rs $(wildcard 3ds/sdk/src/*.rs 3ds/sdk/src/*.S) vendor/fusion-pixel/mono12.bin $(CORE_INPUTS) $(SDK_SHARED) $(SDK_FAT_OBJS) $(OUT)/newlib.o $(RULES) | $(OUT)
 	mkdir -p $(@D)
 	RUSTFLAGS="$(SDK_RUSTFLAGS)" \
 	$(CARGO) $(CARGO_OPTS) --manifest-path 3ds/sdk/Cargo.toml --target $(ARM11) $(if $(filter $(SDK_DEBUG_LIB),$@),--features usb-debug)
@@ -143,6 +143,7 @@ $(OUT)/demo.3dox $(OUT)/irq_only.3dox: $(OUT)/%.3dox: $(OUT)/%.bin $(OUT)/%.elf 
 	$(PYTHON) 3ds/tools/d3ox.py pack $< $@ --bss-from-elf $(@:.3dox=.elf)
 
 $(OUT)/menu.elf: D3_MENU := 1
+$(OUT)/menu.elf: 3ds/examples/menu/labels.c 3ds/examples/menu/labels.h
 $(OUT)/menu.elf: 3ds/examples/menu/main.c 3ds/examples/menu/settings.c 3ds/examples/menu/settings.h 3ds/examples/menu/subsystems.c 3ds/examples/menu/subsystems.h 3ds/examples/menu/sticks.c 3ds/examples/menu/sticks.h 3ds/examples/controls.h $(D3_FILES) $(D3_TARGET).mode $(RULES)
 	$(D3_LINK)
 

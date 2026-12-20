@@ -169,7 +169,7 @@ fn download(req: &Request, output: *mut u8) -> Result<(usize, u32, u32), Error> 
             .checked_mul(size_of::<DirEntry>())
             .filter(|n| *n <= WINDOW)
             .ok_or(Error::Overflow)?;
-        // DirEntry is a 40-byte C record of integers and byte arrays.
+        // DirEntry is a C record of integers and byte arrays.
         let entries = unsafe {
             output.write_bytes(0, bytes);
             slice::from_raw_parts_mut(output.cast::<DirEntry>(), count)

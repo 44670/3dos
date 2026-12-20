@@ -15,7 +15,7 @@ HEADER = 512
 WINDOW = 16 * 1024 * 1024
 LIST, PULL, PUSH, MKDIR = range(1, 5)
 RECORD = struct.Struct("<4s7I")
-ENTRY = struct.Struct("<IB33s2x")
+ENTRY = struct.Struct("<IB97s2x")
 
 
 def remote_path(name):
@@ -25,11 +25,11 @@ def remote_path(name):
     name = name.removesuffix("/")
     if (
         not name.startswith("/")
-        or len(name) > 255
+        or len(name.encode("utf-8")) > 255
         or any(
-            not 1 <= len(part) <= 32
+            not 1 <= len(part.encode("utf-16le")) <= 64
             or part.endswith((".", " "))
-            or any(not " " <= c <= "~" or c in '\\:*?"<>|' for c in part)
+            or any(c < " " or "\x7f" <= c <= "\x9f" or c in '\\:*?"<>|' for c in part)
             for part in name[1:].split("/")
         )
     ):
@@ -41,7 +41,7 @@ def record(op, path, *, data=b"", token=0, offset=0, total=0, replace=False):
     header = RECORD.pack(
         b"D3T1", op, replace, token, offset, total, len(data), zlib.crc32(data)
     )
-    return (header + remote_path(path).encode("ascii")).ljust(HEADER, b"\0") + data
+    return (header + remote_path(path).encode("utf-8")).ljust(HEADER, b"\0") + data
 
 
 def template():
@@ -102,7 +102,7 @@ class Transfer:
                 index = int(fields[2])
                 if 0 <= index < len(records):
                     request = records[index]
-                    name = request[32:HEADER].split(b"\0", 1)[0].decode("ascii")
+                    name = request[32:HEADER].split(b"\0", 1)[0].decode("utf-8")
                     error = fields[3].decode("ascii")
                     token = RECORD.unpack_from(request)[3]
                     extra = ""
@@ -136,7 +136,7 @@ class Transfer:
         if len(data) != total * ENTRY.size:
             raise OSError("Truncated directory listing")
         return [
-            (name.split(b"\0", 1)[0].decode("ascii"), bool(attr & 16), size)
+            (name.split(b"\0", 1)[0].decode("utf-8"), bool(attr & 16), size)
             for size, attr, name in ENTRY.iter_unpack(data)
         ]
 
@@ -220,7 +220,7 @@ def plan(local, remote):
             if name != "/":
                 entries.append((None, name))
         else:
-            if len(name.rsplit("/", 1)[0]) + 13 > 255:
+            if len(name.rsplit("/", 1)[0].encode("utf-8")) + 13 > 255:
                 raise ValueError(f"No room for a sibling temporary name: {name}")
             if item.stat().st_size > 0xFFFFFFFF:
                 raise ValueError(f"File exceeds the FAT limit: {item}")

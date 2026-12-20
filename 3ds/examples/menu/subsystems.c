@@ -40,7 +40,7 @@ static bool string(const char **p, char *out, size_t capacity) {
     size_t n = 0;
     while (**p != quote) {
         char c = **p;
-        if (c < ' ' || c > '~' || c == '\\' || n + 1 >= capacity) return false;
+        if ((unsigned char)c < ' ' || c == '\\' || n + 1 >= capacity) return false;
         out[n++] = c;
         (*p)++;
     }
@@ -53,18 +53,7 @@ static bool folder(const char **p, Binding *binding) {
     if (binding->folder[0]) return false;
     memcpy(binding->folder, "/3dos/", 6);
     char *path = binding->folder + 6;
-    if (!string(p, path, sizeof(binding->folder) - 6)) return false;
-    size_t part = 0;
-    for (const char *s = path;; s++) {
-        if (!*s || *s == '/') {
-            if (!part || part > 32 || s[-1] == '.' || s[-1] == ' ') return false;
-            if (!*s) return true;
-            part = 0;
-        } else {
-            if (strchr(":*?\"<>|", *s)) return false;
-            part++;
-        }
-    }
+    return string(p, path, sizeof(binding->folder) - 6) && d3_3ds_valid_path(binding->folder);
 }
 
 static bool extensions(const char **p, Binding *binding) {
@@ -133,7 +122,7 @@ int load_subsystems(d3_dir_entry *scratch, int capacity) {
         Binding *binding = &bindings[loaded];
         memset(binding, 0, sizeof(*binding));
         memcpy(binding->app.name, file, len - 5);
-        char path[sizeof(SUBSYSTEMS) + 33] = SUBSYSTEMS "/";
+        char path[sizeof(SUBSYSTEMS) + D3_NAME_BYTES + 1] = SUBSYSTEMS "/";
         char data[MAX_CONFIG + 1];
         memcpy(path + sizeof(SUBSYSTEMS), file, len + 1);
         int size = d3_read_file(path, data, MAX_CONFIG);

@@ -199,17 +199,17 @@ class SwitchTests(unittest.TestCase):
         m.frame()
         self.assertEqual(call(m, "d3_list_apps", 0, 1), -2)
         self.assertEqual(call(m, "d3_list_apps", 0, 0), 2)
-        m.a11.mem_write(SCRATCH, b"!" * 78)
+        m.a11.mem_write(SCRATCH, b"!" * 206)
         self.assertEqual(call(m, "d3_list_apps", SCRATCH, 1), 2)
         self.assertEqual(
-            m.a11.mem_read(SCRATCH, 78),
-            b"/3dos/my app.3dox".ljust(39, b"\0") + b"!" * 39,
+            m.a11.mem_read(SCRATCH, 206),
+            b"/3dos/my app.3dox".ljust(103, b"\0") + b"!" * 103,
         )
         self.assertEqual(call(m, "d3_list_apps", SCRATCH, 2), 2)
         self.assertEqual(word(m.a11, NAMES["FatFs"]), 0)
         self.assertEqual(word(m.a11, NAMES["directory"]), 0)
         self.assertEqual(
-            m.a11.mem_read(SCRATCH + 39, 39), b"/3dos/test.3DOX".ljust(39, b"\0")
+            m.a11.mem_read(SCRATCH + 103, 103), b"/3dos/test.3DOX".ljust(103, b"\0")
         )
         for fail, code in [
             (("dir_next", 2), -9),

@@ -8,7 +8,7 @@
 enum { MAX_SYSTEMS = 32 };
 
 typedef struct {
-    char name[28];
+    char name[D3_NAME_BYTES + 1 - 5];
     char image[256];
     bool local;
 } Subsystem;

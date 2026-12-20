@@ -3,6 +3,7 @@
 
 import gc
 import unittest
+from pathlib import Path
 
 import d3ox
 from fixture import BASE, BOOT, fat_card, u32, word
@@ -53,6 +54,72 @@ def launch_pair(files, paths, *, debug=False):
 class MenuTests(unittest.TestCase):
     def tearDown(self):
         gc.collect()
+
+    def test_utf8_menu_pixels_cache_launch_and_return(self):
+        font = Path("vendor/fusion-pixel/mono12.bin").read_bytes()
+        # The first two glyphs need the SD file, the rest are resident.
+        stem = "\U00030021힣中遊あ"
+        name = stem + ".3dox"
+        m = make_menu({"fonts": {"mono12.bin": font}, name: KEYS})
+        reads = list(m.sd.reads)
+        step(m, DOWN)
+        step(m)
+        self.assertEqual(m.sd.reads, reads)
+        self.assertEqual(word(m.a11, NAMES["FatFs"]), 0)
+        for i, ch in enumerate(stem):
+            offset = next(
+                n
+                for n in range(0, len(font), 21)
+                if int.from_bytes(font[n : n + 3], "big") >> 1 == ord(ch)
+            )
+            bits = int.from_bytes(font[offset + 3 : offset + 21], "big")
+            for y in range(12):
+                for x in range(12):
+                    lit = bits >> (143 - 12 * y - x) & 1
+                    pixel = m.pixel(1, 54 + 24 * i + 2 * x, 73 + 2 * y)
+                    self.assertEqual(pixel == 0xFFBC, bool(lit), (ch, x, y))
+        path = ("/3dos/" + name).encode()
+        self.assertEqual(call(m, "d3_list_apps", SCRATCH, 1), 1)
+        self.assertEqual(m.a11.mem_read(SCRATCH, len(path) + 1), path + b"\0")
+        step(m, A)
+        self.assertEqual(args(m.a11), [path])
+        step(m, SELECT)
+        self.assertEqual(args(m.a11), [BROWSER, path])
+        step(m)
+        step(m, A)
+        self.assertEqual(args(m.a11), [path])
+        self.assertFalse(m.sd.writes)
+
+    def test_resident_glyphs_and_missing_font(self):
+        m = make_menu({})
+        codes = [ord(c) for c in "あ中한"]
+        m.a11.mem_write(SCRATCH, b"".join(map(u32, codes)))
+        out = SCRATCH + 32
+        reads = list(m.sd.reads)
+        self.assertEqual(call(m, "d3_3ds_load_glyphs", SCRATCH, out, len(codes)), 1)
+        self.assertEqual(m.sd.reads, reads)
+        self.assertEqual(m.a11.mem_read(out + 26, 1), b"\x0c")
+        self.assertEqual(m.a11.mem_read(out + 26 + 8, 2), b"\xfe\x0f")
+        m.a11.mem_write(SCRATCH, u32(0xD7A3))
+        self.assertEqual(call(m, "d3_3ds_load_glyphs", SCRATCH, out, 1), 0)
+        self.assertEqual(m.a11.mem_read(out + 2, 4), b"\xff\x0f\x01\x08")
+        self.assertEqual(word(m.a11, NAMES["FatFs"]), 0)
+
+    def test_page_changes_reuse_sd_glyphs(self):
+        font = Path("vendor/fusion-pixel/mono12.bin").read_bytes()
+        names = {f"{i}힣": {} for i in range(6)}
+        m = make_menu({"fonts": {"mono12.bin": font}, "games": names})
+        step(m, A)
+        step(m)
+        before = screen(m)
+        reads = list(m.sd.reads)
+        step(m, RIGHT)
+        self.assertNotEqual(screen(m), before)
+        step(m, LEFT)
+        self.assertEqual(screen(m), before)
+        # One mount per page for the icon scan. No glyph data reads.
+        self.assertTrue(m.sd.reads[len(reads) :])
+        self.assertTrue(all(n == 1 for _, n in m.sd.reads[len(reads) :]))
 
     def test_two_paths_launch_then_return_once_without_passing_extra_args(self):
         target = b"/3dos/Games/First Game.3DOX"
@@ -140,7 +207,7 @@ class MenuTests(unittest.TestCase):
         directory, path, out = SCRATCH, SCRATCH + 32, SCRATCH + 64
         m.a11.mem_write(directory, b"/3dos\0")
         m.a11.mem_write(path, PATH + b"\0")
-        m.a11.mem_write(out, b"!" * 80)
+        m.a11.mem_write(out, b"!" * 208)
         reads = list(m.sd.reads)
         self.assertEqual(call(m, "d3_read_dir", 0, out, 1), -1)
         self.assertEqual(call(m, "d3_read_dir", directory, 0, 1), -2)
@@ -157,14 +224,14 @@ class MenuTests(unittest.TestCase):
         m.a11.mem_write(busy, b"\0")
         self.assertFalse(m.pxi_requests or m.pico.commands)
         self.assertEqual(m.sd.reads, reads)
-        self.assertEqual(m.a11.mem_read(out, 80), b"!" * 80)
+        self.assertEqual(m.a11.mem_read(out, 208), b"!" * 208)
         self.assertEqual(call(m, "d3_read_dir", directory, 0, 0), 2)
         self.assertEqual(call(m, "d3_read_dir", directory, out, 1), 2)
         self.assertEqual(word(m.a11, out), len(MENU))
         self.assertEqual(call(m, "d3_metadata", path, out), 0)
         self.assertEqual(word(m.a11, out), len(KEYS))
         self.assertEqual(m.a11.mem_read(out + 5, 11), b"hello.3dox\0")
-        self.assertEqual(m.a11.mem_read(out + 40, 40), b"!" * 40)
+        self.assertEqual(m.a11.mem_read(out + 104, 104), b"!" * 104)
         self.assertEqual(word(m.a11, NAMES["FatFs"]), 0)
         self.assertEqual(m.sd.regs[0x24:0x26], bytes(2))
 

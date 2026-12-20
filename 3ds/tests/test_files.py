@@ -104,7 +104,12 @@ class FileTests(unittest.TestCase):
             b"a//b",
             b"/a./b",
             b"a/../b",
-            b"utf8-\xc3\xa9",
+            b"utf8-\xc3",
+            b"\xed\xa0\x80",
+            b"\xe0\x80\xaf",
+            b"/control-\xc2\x85",
+            ("\U00030021" * 17).encode(),
+            ("/" + "/".join(["\u4e2d" * 29] * 3)).encode(),
             b"a" * 33,
             b"/x" * 128,
         ):

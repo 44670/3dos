@@ -14,6 +14,8 @@ use core::{
 /// Concurrent game files, excluding the loader's own file and directory.
 pub const MAX_FILES: usize = 16;
 pub(crate) const MAX_PATH: usize = 255;
+const NAME_UNITS: usize = 32;
+pub(crate) const NAME_BYTES: usize = 3 * NAME_UNITS;
 // FatFs access and creation bits. The adapter handles append on every write.
 const READ: u32 = 1;
 const WRITE: u32 = 2;
@@ -67,16 +69,29 @@ pub enum SeekFrom {
 }
 
 pub(crate) fn valid_path(bytes: &[u8]) -> bool {
-    let relative = bytes.strip_prefix(b"/").unwrap_or(bytes);
-    bytes.len() <= MAX_PATH
-        && relative.split(|&b| b == b'/').all(|part| {
-            (1..=32).contains(&part.len())
-                && !part.ends_with(b".")
-                && !part.ends_with(b" ")
-                && part
-                    .iter()
-                    .all(|&b| (0x20..=0x7e).contains(&b) && !b"\\:*?\"<>|".contains(&b))
+    if bytes.len() > MAX_PATH {
+        return false;
+    }
+    let Ok(path) = core::str::from_utf8(bytes) else {
+        return false;
+    };
+    path.strip_prefix('/')
+        .unwrap_or(path)
+        .split('/')
+        .all(|part| {
+            !part.is_empty()
+                && !part.ends_with(['.', ' '])
+                && part.encode_utf16().count() <= NAME_UNITS
+                && !part
+                    .chars()
+                    .any(|c| c.is_control() || "\\:*?\"<>|".contains(c))
         })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_3ds_valid_path(path: *const c_char) -> bool {
+    hw::core0();
+    !path.is_null() && valid_path(unsafe { CStr::from_ptr(path) }.to_bytes())
 }
 
 unsafe extern "C" {
@@ -523,13 +538,13 @@ fn c_path<'a>(path: &str, buf: &'a mut [u8; MAX_PATH + 1]) -> Result<&'a CStr> {
     CStr::from_bytes_with_nul(&buf[..=path.len()]).map_err(|_| Error::InvalidPath)
 }
 
-/// A FAT directory entry. Long or non-ASCII names may use a short alias.
+/// A FAT directory entry. Names exceeding the VFAT limit may use a short alias.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DirEntry {
     pub size: u32,
     attributes: u8,
-    name: [u8; 33],
+    name: [u8; NAME_BYTES + 1],
     reserved: [u8; 2],
 }
 
@@ -537,7 +552,7 @@ impl DirEntry {
     pub const EMPTY: Self = Self {
         size: 0,
         attributes: 0,
-        name: [0; 33],
+        name: [0; NAME_BYTES + 1],
         reserved: [0; 2],
     };
 

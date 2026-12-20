@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Browse the console SD and launch native images or subsystem clients. */
 #include "subsystems.h"
+#include "labels.h"
 #include "sticks.h"
 #include "settings.h"
 #include <string.h>
@@ -17,7 +18,7 @@
 #define HOME "/3dos"
 
 enum { BRIGHTNESS, USB, INPUTS, STICKS, OPTION_COUNT };
-enum { CAPACITY = 4096, ROWS = 5, PATH_BYTES = 256 };
+enum { CAPACITY = 4096, ROWS = 5, PATH_BYTES = D3_PATH_BYTES + 1 };
 static const char *message;
 static int option, brightness, initial_brightness;
 static bool settings, dragging, scanned, truncated, calibrating;
@@ -210,6 +211,23 @@ static bool guest(const d3_dir_entry *entry) {
     return !(entry->attributes & (BUNDLE | D3_ATTR_DIR)) && !extension(entry->name, ".3dox");
 }
 
+static void load_labels(void) {
+    labels_add(current_dir);
+    if (choice_count) {
+        labels_add(entries[selected].name);
+        int first = choice / ROWS * ROWS;
+        for (int i = first; i < first + ROWS && i < choice_count; i++)
+            labels_add(choices[i]->name);
+    } else {
+        int first = selected / ROWS * ROWS;
+        for (int row = 0; row < ROWS && first + row < count; row++) {
+            labels_add(entries[first + row].name);
+            if (preferred[row]) labels_add(preferred[row]->name);
+        }
+    }
+    if (!labels_load()) message = "Check /3dos/fonts/mono12.bin and press X";
+}
+
 /* Read a subsystem icon only once per page, even for several guest files. */
 static int32_t load_icons(void *unused) {
     (void)unused;
@@ -235,11 +253,12 @@ static int32_t load_icons(void *unused) {
                     && d3_read_icon(path, &icons[row]) == 1;
         }
     }
+    load_labels();
     return 0;
 }
 
 static void check_bundle(d3_dir_entry *entry) {
-    if (strlen(entry->name) + 5 > 32) return;
+    if (strlen(entry->name) + 5 > D3_NAME_BYTES) return;
     d3_dir_entry target;
     char path[PATH_BYTES];
     d3_dir_entry candidate = *entry;
@@ -314,7 +333,8 @@ static bool scan(const char *path, const char *focus) {
 
 static void refresh(void) {
     systems_loaded = false;
-    char focus[33] = "";
+    labels_reset();
+    char focus[D3_NAME_BYTES + 1] = "";
     if (count) memcpy(focus, entries[selected].name, sizeof(focus));
     scan(current_dir, focus);
 }
@@ -345,7 +365,10 @@ static void open_selected(void) {
         if (!choice_count) {
             choice = 0;
             choice_count = match_subsystems(current_dir, entry->name, choices);
-            if (choice_count != 1) return;
+            if (choice_count != 1) {
+                load_labels();
+                return;
+            }
         }
         const Subsystem *player = choices[choice];
         const char *arg = path;
@@ -353,6 +376,7 @@ static void open_selected(void) {
         d3_debug_log("\n");
         int result = d3_exec(player->image, 1, &arg);
         choice_count = 0;
+        load_labels();
         if (player->local && result == D3_EXEC_BAD_IMAGE)
             message = "Invalid local subsystem image or CRC";
         else if (result == D3_EXEC_NOT_FOUND)
@@ -426,14 +450,6 @@ static const char *number(char buf[11], uint32_t value) {
     return p;
 }
 
-static void path_label(int screen, int x, int y, int width) {
-    int length = strlen(current_dir);
-    if (length > width) {
-        d3_text(screen, x, y, 1, GRAY, "...");
-        d3_text(screen, x + 18, y, 1, GRAY, current_dir + length - width + 3);
-    } else d3_text(screen, x, y, 1, GRAY, current_dir);
-}
-
 static void draw_icon(int screen, int x, int y, int scale, int index) {
     int row = index % ROWS;
     if (has_icon[row]) {
@@ -464,16 +480,16 @@ static void draw_icon(int screen, int x, int y, int scale, int index) {
 static void draw_files(void) {
     int first = selected / ROWS * ROWS;
     d3_fill_rect(D3_TOP, 18, 45, 364, 136, CARD);
-    path_label(D3_TOP, 34, 62, 55);
+    label(D3_TOP, 34, 66, 330, false, true, GRAY, current_dir);
     if (count) {
         const d3_dir_entry *entry = &entries[selected];
         bool dir = folder(entry), file = guest(entry);
         d3_color color = dir ? GOLD : file ? BLUE : MINT;
         draw_icon(D3_TOP, 34, 87, 3, selected);
-        d3_text(D3_TOP, 126, 100, strlen(entry->name) > 20 ? 1 : 2, TEXT, entry->name);
+        label(D3_TOP, 126, 108, 240, true, false, TEXT, entry->name);
         if (file) {
             const Subsystem *player = preferred[selected % ROWS];
-            d3_text(D3_TOP, 126, 133, 1, color, player ? player->name : "Game");
+            label(D3_TOP, 126, 135, 138, false, false, color, player ? player->name : "Game");
             d3_text(D3_TOP, 126, 151, 1, GRAY, player && player->local ? "LOCAL SUBSYSTEM" : "SUBSYSTEM");
         } else d3_text(D3_TOP, 126, 140, 1, color, dir ? "FOLDER" : "NATIVE  /  3DOX");
         if (!dir) {
@@ -491,7 +507,7 @@ static void draw_files(void) {
             "A  Open     B  Up     X  Refresh     START  Settings";
     d3_text(D3_TOP, 22, 204, 1, message ? RED : GRAY, message ? message : hint);
 
-    path_label(D3_BOTTOM, 14, 15, 36);
+    label(D3_BOTTOM, 14, 19, 216, false, true, GRAY, current_dir);
     if (current_dir[1]) d3_text(D3_BOTTOM, 270, 15, 1, MINT, "B  Up");
     for (int row = 0; row < ROWS && first + row < count; row++) {
         int y = 36 + 34 * row;
@@ -502,8 +518,7 @@ static void draw_files(void) {
         d3_fill_rect(D3_BOTTOM, 12, y, 296, 30, active ? D3_RGB(48, 62, 90) : CARD);
         if (active) d3_fill_rect(D3_BOTTOM, 12, y, 4, 30, color);
         draw_icon(D3_BOTTOM, 22, y + 3, 1, first + row);
-        int scale = strlen(entry->name) <= 17 ? 2 : 1;
-        d3_text(D3_BOTTOM, 54, y + (scale == 2 ? 8 : 11), scale, TEXT, entry->name);
+        label(D3_BOTTOM, 54, y + 15, 204, true, false, TEXT, entry->name);
         d3_text(D3_BOTTOM, 264, y + 11, 1, color, dir ? "DIR >" : file ? "OPEN" : "3DOX");
     }
     if (!count) d3_text(D3_BOTTOM, 88, 108, 1, GRAY, scanned ? "No launchable files" : "Tap to read the SD card");
@@ -517,10 +532,9 @@ static void draw_choices(void) {
     const char *file = entries[selected].name;
     d3_fill_rect(D3_TOP, 18, 45, 364, 136, CARD);
     d3_text(D3_TOP, 34, 62, 1, MINT, "OPEN WITH");
-    d3_text(D3_TOP, 34, 88, strlen(file) > 27 ? 1 : 2, TEXT, file);
+    label(D3_TOP, 34, 96, 324, true, false, TEXT, file);
     d3_text(D3_TOP, 34, 124, 1, BLUE, player->local ? "LOCAL SUBSYSTEM" : "SUBSYSTEM");
-    size_t n = strlen(player->image);
-    d3_text(D3_TOP, 34, 145, 1, TEXT, player->image + (n > 54 ? n - 54 : 0));
+    label(D3_TOP, 34, 149, 324, false, true, TEXT, player->image);
     d3_text(D3_TOP, 22, 204, 1, GRAY, "Up / Down  Choose    A  Open    B  Cancel");
     d3_text(D3_BOTTOM, 14, 15, 1, TEXT, "Choose a subsystem");
     d3_text(D3_BOTTOM, 250, 15, 1, MINT, "B  Cancel");
@@ -531,8 +545,7 @@ static void draw_choices(void) {
         bool active = choice == first + row;
         d3_fill_rect(D3_BOTTOM, 12, y, 296, 30, active ? D3_RGB(48, 62, 90) : CARD);
         if (active) d3_fill_rect(D3_BOTTOM, 12, y, 4, 30, MINT);
-        int scale = strlen(item->name) > 18 ? 1 : 2;
-        d3_text(D3_BOTTOM, 26, y + (scale == 1 ? 11 : 8), scale, TEXT, item->name);
+        label(D3_BOTTOM, 26, y + 15, 216, true, false, TEXT, item->name);
         if (item->local) d3_text(D3_BOTTOM, 262, y + 11, 1, GOLD, "LOCAL");
     }
     if (first) d3_text(D3_BOTTOM, 20, 219, 1, MINT, "< Prev");
@@ -682,8 +695,12 @@ int main(int argc, char **argv) {
         if (calibrating) {
             calibrating = sticks_input(&in);
         } else if (choice_count) {
-            if (back(&in)) choice_count = 0;
-            else if (navigate(&in, &choice, choice_count)) open_selected();
+            int page = choice / ROWS;
+            if (back(&in)) {
+                choice_count = 0;
+                load_labels();
+            } else if (navigate(&in, &choice, choice_count)) open_selected();
+            else if (page != choice / ROWS) load_labels();
         } else if (in.pressed & D3_BUTTON_START) {
             if (!settings) show_settings(BRIGHTNESS);
             else close_settings();

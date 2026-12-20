@@ -10,7 +10,7 @@ use crate::{
     codec::Codec,
     events, font, hw,
     input::{Calibration, InputState},
-    sticks,
+    pixel_font, sticks,
     video::{Canvas, Video},
 };
 
@@ -314,6 +314,119 @@ extern "C" fn d3_text(screen: u32, x: i32, y: i32, scale: u32, color: u16, text:
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn d3_utf8_decode(text: *const u8, out: *mut u32) -> i32 {
+    hw::core0();
+    if text.is_null() || out.is_null() {
+        return -1;
+    }
+    // Read only the current scalar, stopping at a NUL even on truncated input.
+    let first = unsafe { *text };
+    let len = match first {
+        0 => return 0,
+        1..=0x7f => 1,
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => return -1,
+    };
+    for i in 1..len {
+        if unsafe { *text.add(i) } & 0xc0 != 0x80 {
+            return -1;
+        }
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(text, len) };
+    let Ok(s) = core::str::from_utf8(bytes) else {
+        return -1;
+    };
+    unsafe { out.write(s.chars().next().unwrap() as u32) };
+    len as i32
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_utf8_encode(code: u32, out: *mut u8) -> i32 {
+    hw::core0();
+    let Some(ch) = char::from_u32(code) else {
+        return -1;
+    };
+    if out.is_null() {
+        return -1;
+    }
+    let mut buf = [0; 5];
+    let len = ch.encode_utf8(&mut buf).len();
+    unsafe { out.copy_from_nonoverlapping(buf.as_ptr(), len + 1) };
+    len as i32
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_measure_text_utf8(
+    text: *const c_char,
+    scale: u32,
+    width: *mut u32,
+    height: *mut u32,
+) -> bool {
+    hw::core0();
+    if text.is_null() {
+        return false;
+    }
+    let Ok(text) = unsafe { CStr::from_ptr(text) }.to_str() else {
+        return false;
+    };
+    let Some((w, h)) = pixel_font::measure(text, scale) else {
+        return false;
+    };
+    if !width.is_null() {
+        unsafe { width.write(w) };
+    }
+    if !height.is_null() {
+        unsafe { height.write(h) };
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn d3_text_codepoint(
+    screen: u32,
+    x: i32,
+    y: i32,
+    scale: u32,
+    color: u16,
+    code: u32,
+) -> bool {
+    hw::core0();
+    char::from_u32(code)
+        .is_some_and(|ch| pixel_font::draw_codepoint(screen, x, y, scale, color, ch))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_font_glyph(code: u32, out: *mut pixel_font::Glyph) -> bool {
+    hw::core0();
+    if out.is_null() {
+        return false;
+    }
+    let Some(glyph) = char::from_u32(code).and_then(pixel_font::glyph) else {
+        return false;
+    };
+    unsafe { out.write(glyph) };
+    true
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_draw_glyph(
+    screen: u32,
+    x: i32,
+    y: i32,
+    scale: u32,
+    color: u16,
+    glyph: *const pixel_font::Glyph,
+) -> bool {
+    hw::core0();
+    let Some(glyph) = (unsafe { glyph.as_ref() }).copied() else {
+        return false;
+    };
+    pixel_font::draw_glyph(screen, x, y, scale, color, &glyph)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn d3_text_utf8(
     screen: u32,
     x: i32,
@@ -330,7 +443,7 @@ extern "C" fn d3_text_utf8(
     let Ok(text) = unsafe { CStr::from_ptr(text) }.to_str() else {
         return false;
     };
-    crate::pixel_font::draw(screen, x, y, scale, color, text)
+    pixel_font::draw(screen, x, y, scale, color, text)
 }
 
 #[unsafe(no_mangle)]

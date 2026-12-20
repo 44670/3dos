@@ -41,6 +41,17 @@ void *d3_3ds_map_axi_wram(void);
  * A zero size does nothing. Nonempty ranges outside FCRAM return false. */
 bool d3_3ds_clean_data_cache(const void *data, uint32_t size);
 
+/* All SD paths are UTF-8, up to 255 bytes and 32 UTF-16 units per component.
+ * Validate a file or directory path without I/O. "/" is special to d3_read_dir. */
+enum { D3_NAME_BYTES = 96, D3_PATH_BYTES = 255 }; /* Excludes the terminator. */
+bool d3_3ds_valid_path(const char *path);
+
+/* Batch lookup without linking the full font. Supply sorted Unicode scalars
+ * and a separate output array of count glyphs. Reads /3dos/fonts/mono12.bin
+ * only for nonresident glyphs. On SD error returns false with boxes for
+ * unavailable glyphs. Invalid input returns false without writing output. */
+bool d3_3ds_load_glyphs(const uint32_t *codes, d3_glyph12 *out, uint32_t count);
+
 /* The menu may start an application. Return from main for a normal exit.
  * Use d3_return_to_menu for an explicit handoff with custom arguments.
  * Paths are absolute on the console SD card.
@@ -58,19 +69,20 @@ int32_t d3_return_to_menu(int32_t argc, const char *const argv[]);
 /* List visible 3DOX files in /3dos except the menu, in directory order.
  * Returns total matches, which may exceed capacity, or a D3_EXEC_* error.
  * Pass NULL and zero to count. Discard the output on error. */
-typedef struct { char path[39]; } d3_app;
+typedef struct { char path[6 + D3_NAME_BYTES + 1]; } d3_app;
 int32_t d3_list_apps(d3_app *out, uint32_t capacity);
 
 /* Directory order, including folders. Use "/" for the SD root. Returns the
  * total count even if it exceeds capacity, or a negative D3_EXEC_* error.
- * Names are NUL-terminated and may be short aliases. Discard output on error. */
+ * Names are NUL-terminated UTF-8. Longer names may use short aliases.
+ * Discard output on error. */
 enum {
     D3_ATTR_READ_ONLY = 1, D3_ATTR_HIDDEN = 2, D3_ATTR_SYSTEM = 4, D3_ATTR_DIR = 16
 };
 typedef struct {
     uint32_t size;
     uint8_t attributes;
-    char name[33];
+    char name[D3_NAME_BYTES + 1];
     uint8_t reserved[2];
 } d3_dir_entry;
 int32_t d3_read_dir(const char *path, d3_dir_entry *out, uint32_t capacity);

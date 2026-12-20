@@ -62,7 +62,8 @@ DRESULT disk_ioctl(BYTE drive, BYTE command, void *buffer) {
 }
 #endif
 
-/* VFAT entries are UTF-16. No non-ASCII path is accepted or transliterated. */
+/* FatFs converts UTF-8 to VFAT UTF-16 directly. Only the 8.3 aliases
+ * use OEM conversion. Let FatFs generate numbered aliases for CJK. */
 WCHAR ff_oem2uni(WCHAR ch, WORD cp) { (void)cp; return ch < 128 ? ch : 0; }
 WCHAR ff_uni2oem(DWORD ch, WORD cp) { (void)cp; return ch < 128 ? (WCHAR)ch : 0; }
 DWORD ff_wtoupper(DWORD ch) {
@@ -109,7 +110,7 @@ unsigned d3_volume_dir_open(const char *path) {
 
 unsigned d3_volume_dir_next(char *name) {
     FILINFO info;
-    _Static_assert(sizeof(info.fname) == 33, "SDK name buffer size");
+    _Static_assert(sizeof(info.fname) == 97, "SDK name buffer size");
     for (;;) {
         FRESULT result = f_readdir(&directory, &info);
         if (result != FR_OK) return result;
@@ -241,10 +242,10 @@ unsigned d3_fs_remove(const char *path) {
 struct entry {
     uint32_t size;
     uint8_t attributes;
-    char name[33];
+    char name[FF_LFN_BUF + 1];
     uint8_t reserved[2];
 };
-_Static_assert(sizeof(struct entry) == 40, "Directory entry ABI");
+_Static_assert(sizeof(struct entry) == 104, "Directory entry ABI");
 
 static void copy_entry(struct entry *out, const FILINFO *info) {
     *out = (struct entry){ .size = info->fsize, .attributes = info->fattrib };

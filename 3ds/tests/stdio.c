@@ -54,6 +54,14 @@ int exercise_writes(void) {
     CHECK(a && fgetc(a) == EOF && feof(a) && !fclose(a));
     CHECK(!remove("/saves/save.bin"));
     CHECK(!remove("/saves"));
+    const char *utf8 = "/存档/遊戲-日本語-한글-\U00030021.dat";
+    CHECK(!mkdir("/存档", 0777));
+    a = fopen(utf8, "wbx");
+    CHECK(a && fputs("ok", a) >= 0 && !fclose(a));
+    CHECK(!rename(utf8, "/存档/세이브.dat"));
+    a = fopen("/存档/세이브.DAT", "rb");
+    CHECK(a && fgetc(a) == 'o' && fgetc(a) == 'k' && !fclose(a));
+    CHECK(!remove("/存档/세이브.dat") && !rmdir("/存档"));
     return 0;
 }
 

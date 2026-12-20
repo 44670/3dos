@@ -12,6 +12,8 @@ _Static_assert(offsetof(d3_input, reserved) == 968, "reserved bytes");
 _Static_assert(D3_RGB(255, 0, 0) == 0xf800, "Red in RGB565");
 _Static_assert(D3_RGB(0, 255, 0) == 0x07e0, "Green in RGB565");
 _Static_assert(D3_RGB(0, 0, 255) == 0x001f, "Blue in RGB565");
+_Static_assert(sizeof(d3_dir_entry) == 104 && sizeof(d3_app) == 103, "UTF-8 paths");
+_Static_assert(sizeof(d3_glyph12) == 26 && offsetof(d3_glyph12, rows) == 2, "Glyph ABI");
 
 static const d3_color sprite[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
 _Alignas(4) static d3_color rows[D3_BOTTOM_WIDTH * D3_HEIGHT + 1];
@@ -105,6 +107,32 @@ static int exercise(int argc, char **argv) {
     CHECK(d3_text_utf8(D3_BOTTOM, 40, 70, 1, 0xdaa1, "A\xe4\xb8\xad"));
     CHECK(bottom[46 * 240 + 239 - 73] == 0xdaa1);
     CHECK(bottom[57 * 240 + 239 - 73] == 0x3333);
+
+    uint32_t code = 0, width = 7, height = 8;
+    char encoded[5];
+    CHECK(d3_utf8_decode("", &code) == 0);
+    CHECK(d3_utf8_decode(NULL, &code) == -1 && d3_utf8_decode("a", NULL) == -1);
+    CHECK(d3_utf8_decode("\xf0\x80\x80\x80", &code) == -1);
+    CHECK(d3_utf8_decode("\xed\xa0\x80", &code) == -1);
+    CHECK(d3_utf8_decode("\xf0\x90", &code) == -1 && code == 0);
+    CHECK(d3_utf8_decode("\U00030021x", &code) == 4 && code == 0x30021);
+    CHECK(d3_utf8_encode(code, encoded) == 4 && encoded[4] == 0);
+    CHECK(d3_utf8_decode(encoded, &code) == 4 && code == 0x30021);
+    CHECK(d3_utf8_encode(0xd800, encoded) == -1 && d3_utf8_encode(0x110000, encoded) == -1);
+    CHECK(!d3_measure_text_utf8("A\xff", 1, &width, &height) && width == 7 && height == 8);
+    CHECK(d3_measure_text_utf8("A中한\r\nか\u3099", 2, &width, &height));
+    CHECK(width == 60 && height == 48);
+    d3_glyph12 glyph;
+    CHECK(!d3_font_glyph(0x10ffff, &glyph) && !d3_font_glyph('A', NULL));
+    CHECK(d3_font_glyph(0xd55c, &glyph) && glyph.advance == 12);
+    CHECK(!d3_text_codepoint(D3_BOTTOM, 0, 0, 1, 0xffff, 0xd800));
+    CHECK(d3_text_codepoint(D3_BOTTOM, 120, 70, 1, 0xdaa1, 0xd55c));
+    CHECK(d3_draw_glyph(D3_BOTTOM, 132, 70, 1, 0xdaa1, &glyph));
+    CHECK(d3_text_utf8(D3_BOTTOM, 144, 70, 1, 0xdaa1, "한"));
+    for (int y = 0; y < 12; y++)
+        for (int x = 0; x < 36; x++)
+            CHECK(bottom[(120 + x) * 240 + 239 - 70 - y] ==
+                  ((glyph.rows[y] & (0x800 >> (x % 12))) ? 0xdaa1 : 0x3333));
 
     CHECK(!d3_audio_play(0, NULL, 8, 22050, 42, 93, false));
     CHECK(!d3_audio_play(0, sample + 1, 6, 22050, 42, 93, false));

@@ -69,6 +69,8 @@ If several match, choose a subsystem or press B to cancel.
 See games/windows/README.txt. No commercial games or native AOT modules
 are included. Use only trusted programs, modules and SD cards.
 
+The browser accepts UTF-8 names including Chinese, Japanese and Korean.
+Keep /3dos/fonts/mono12.bin with the matching menu for CJK display.
 Keep 3dos.firm and the 3DOX v4 files together when upgrading.
 For matching 3DOS and wemu sources, open this version's release notes at
 https://github.com/44670/3dos/releases
@@ -82,7 +84,9 @@ The player draws a pointer unless the guest hides it.
 
 Put each game and its data in a separate folder here. For example, use
 rich4/Game/rich4.exe and rich4/Media/ with your own files. Choose the EXE
-in the 3DOS browser. Use printable ASCII names up to 32 bytes per component.
+in the 3DOS browser. The browser accepts UTF-8 paths up to 255 bytes
+and 32 UTF-16 units per component. For legacy Windows programs that expect
+a specific code page, ASCII folder names are the safest choice.
 
 Opening wemu.3dox directly displays instructions. Open the EXE instead.
 Without a usable .wemu.aot file, press A or tap to run the slower

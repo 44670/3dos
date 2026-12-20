@@ -19,20 +19,32 @@ def convert(bdf):
         width = int(fields["DWIDTH"].split()[0])
         w, h, x, y = map(int, fields["BBX"].split())
         top = 10 - y - h  # The pinned font has an ascent of ten pixels.
-        # Leave room for a menu and its stack in the 768 KiB menu slot.
-        # Exclude Hangul syllables, .notdef, combining and oversize glyphs.
-        if 0xAC00 <= code <= 0xD7A3 or code == 0xFFFE or width not in (6, 12):
+        if code == 0xFFFE:  # .notdef is the renderer's built-in box.
             continue
-        if not (0 <= x <= x + w <= width and 0 <= top <= top + h <= 12):
-            continue
+        # The six combining marks overlay the preceding cell. Fit the two
+        # vertical kana repeat signs and four private icons into one cell.
+        cell = width or 12
+        height = max(12, h)
+        top += (height - 12) // 2
+        if not (0 <= x <= x + w <= cell and 0 <= top <= top + h <= height):
+            raise ValueError(f"Out of bounds U+{code:04X}")
         lines = bitmap.split("ENDCHAR")[0].splitlines()
         if len(lines) != h or code in records:
             raise ValueError(f"Malformed BDF record U+{code:04X}")
-        rows = [0] * 12
+        rows = [0] * height
         for i, line in enumerate(lines):
             # BDF pads each row with zero bits on the right to a whole byte.
-            rows[top + i] = (int(line, 16) >> (len(line) * 4 - w)) << (12 - x - w)
-        key = (code << 1) | (width == 12)
+            rows[top + i] = (int(line, 16) >> (len(line) * 4 - w)) << (cell - x - w)
+        if height > 12:
+            rows = [rows[(2 * i + 1) * height // 24] for i in range(12)]
+        if cell > 12:
+            rows = [
+                sum(((row >> ((2 * i + 1) * cell // 24)) & 1) << i for i in range(12))
+                for row in rows
+            ]
+        elif cell == 6:
+            rows = [row << 6 for row in rows]
+        key = (code << 1) | (cell != 6)
         pairs = [(rows[i] << 12) | rows[i + 1] for i in range(0, 12, 2)]
         records[code] = b"".join(n.to_bytes(3, "big") for n in [key, *pairs])
     return b"".join(records[code] for code in sorted(records))

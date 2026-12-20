@@ -242,6 +242,8 @@ class DistributionTests(unittest.TestCase):
                 else:
                     self.assertNotIn("3dos/menu.3dox", sd.namelist())
                 if variant == "-menu":
+                    self.assertEqual(sd.read("3dos/fonts/mono12.bin"), bitmap)
+                    self.assertIn(sd.read("3dos/fonts/NOTICES.txt"), copying)
                     self.assertNotIn("3dos/loader.bin", sd.namelist())
                     self.assertEqual(
                         sd.read("3dos/hello.3dox"), (BUILD / "hello.3dox").read_bytes()

@@ -26,4 +26,4 @@ The [New 3DS input driver](src/extra.rs) uses the [3dbrew Device 17 description]
 
 ## Optional bitmap font
 
-The [3DOS Mono 12 subset](../../vendor/fusion-pixel/README.md) derives from [Fusion Pixel Font v2026.11.10](https://github.com/TakWolf/fusion-pixel-font/releases/tag/2026.11.10), copyright (c) 2022 TakWolf. The font data retains the SIL Open Font License 1.1. [The complete upstream notices](../../vendor/fusion-pixel/NOTICES.txt) also accompany the built SDK in `COPYING.txt`.
+The [3DOS Mono 12 font](../../vendor/fusion-pixel/README.md) derives from [Fusion Pixel Font v2026.11.10](https://github.com/TakWolf/fusion-pixel-font/releases/tag/2026.11.10), copyright (c) 2022 TakWolf. The font data retains the SIL Open Font License 1.1. [The complete upstream notices](../../vendor/fusion-pixel/NOTICES.txt) also accompany the built SDK in `COPYING.txt`.

@@ -37,6 +37,28 @@ class SubsystemTests(unittest.TestCase):
     def tearDown(self):
         gc.collect()
 
+    def test_utf8_manifest_preference_and_game_argument(self):
+        folder = "遊戲"
+        title = "存档-日本語-한국어.cue"
+        systems = {
+            **player("other"),
+            **player("模擬器", f'path="games/{folder}"\nextensions=["cue"]'.encode()),
+        }
+        m = make_menu({"games": {folder: {title: b"cue"}}, "subsystems": systems})
+        open_folder(m)
+        open_folder(m)
+        step(m, A)
+        step(m)
+        step(m, A)
+        self.assertEqual(
+            args(m.a11),
+            [
+                "/3dos/subsystems/模擬器.3dox".encode(),
+                f"/3dos/games/{folder}/{title}".encode(),
+            ],
+        )
+        assert_idle(m)
+
     def test_unique_extensions_work_outside_the_preferred_folder(self):
         paths = {"disc 1.CuE": b"cue", "Disc 2.chd": b"chd", "unused.bin": b"data"}
         for index, name in enumerate(("disc 1.CuE", "Disc 2.chd")):

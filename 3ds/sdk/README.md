@@ -133,7 +133,7 @@ Returning from `main` runs the callbacks, flushes and closes files, stops audio 
 
 Install `/3dos/subsystems/<name>.3dox` with a sibling `<name>.toml`. See the [example](../docs/SUBSYSTEMS.md#add-a-subsystem). The menu reads manifests on the first SD scan and on X refresh. The built-in wemu binding reserves `wemu`, prefers `games/windows` and handles `exe`. A `wemu.toml` file has no effect.
 
-The menu accepts up to 31 third-party bindings. Its TOML subset supports two required, case-sensitive keys in either order, spaces, tabs, comments, single- or double-quoted strings and a multiline array with an optional trailing comma. Configurations are limited to 2 KiB. Use printable ASCII without escape sequences.
+The menu accepts up to 31 third-party bindings. Its TOML subset supports two required, case-sensitive keys in either order, spaces, tabs, comments, single- or double-quoted strings and a multiline array with an optional trailing comma. Configurations are limited to 2 KiB. Use UTF-8 without escape sequences.
 
 - `path` is a nonempty folder relative to `/3dos`. Omit leading and trailing slashes. Use the SDK's normal path limits.
 - `extensions` lists 1–16 suffixes without a dot. Each contains 1–15 ASCII letters, digits, underscores or hyphens. `3dox` and `toml` are reserved.
@@ -151,7 +151,7 @@ Rust emulators may use [mmu::PageTable](src/mmu.rs) on core 0. Each static, 1 Ki
 
 Rust and C share 16 independent streams on the console SD. A file can have multiple readers or one writer. Opening a file for update, removing it or renaming it while another handle is active can return `Busy`. The loader uses a separate slot. The first open mounts FatFs and the last close normally detaches it and gates the clock. Rust `fs::with_mount(|| { ... })` keeps the card mounted across a batch of operations, including several opens and closes.
 
-Paths start at the root with an optional leading slash. Use printable ASCII, forward slashes, at most 255 bytes per path and 1–32 bytes per component. Empty components, `.`, `..`, trailing spaces or periods and reserved FAT characters are rejected. Files are limited to 4 GiB minus one byte. Use FAT32 on a 3DS. The SDK has no current directory, exFAT, real-time file timestamps or automatic hot-swap.
+Paths start at the root with an optional leading slash. Use UTF-8 and forward slashes. A complete path can contain up to 255 UTF-8 bytes excluding the NUL. Each name, including its extension, can use 1–32 VFAT UTF-16 units. Most CJK characters use one unit and supplementary characters use two. The SDK preserves spelling and folds only ASCII case. Use `d3_3ds_valid_path` to check a path without I/O. Invalid UTF-8, control characters, empty components, `.`, `..`, trailing spaces or periods and reserved FAT characters are rejected. Files are limited to 4 GiB minus one byte. Use FAT32 on a 3DS. The SDK has no current directory, exFAT, real-time file timestamps or automatic hot-swap.
 
 All I/O blocks core 0. The controller transfers up to 32 sectors (16 KiB) per command. Each SDK write synchronizes file data and metadata with FatFs and waits for the card to report ready. Batch small writes and check the result before telling a player that a save completed. Retain a backup when replacing an important save.
 
@@ -186,11 +186,11 @@ fn save_new(data: &[u8]) -> Result<(), Error> {
 
 `create_new` and `rename` refuse existing destinations. `create` truncates, `open_rw` updates an existing file and `append` creates a missing file and writes at EOF. Seeking past EOF leaves the size unchanged until a write fills the gap with zeros. `set_len` preserves the cursor, truncates or extends with zeros and reports a short extension as `NoSpace`. A full card may cause a short `write`. Use `write_all` to report `NoSpace` if the whole buffer cannot be saved. `sync_all` also commits creation or truncation of an empty file.
 
-Use `fs::create_dir`, `fs::remove` (file or empty directory) and `fs::metadata`. Call `fs::read_dir("/", &mut entries)` with a buffer such as `[fs::DirEntry::EMPTY; 64]`. It returns the total number of entries, which can exceed capacity. Use `name()`, `is_dir()`, `is_read_only()` and `size` on the returned entries. A long or non-ASCII name may appear as its short alias. The [transfer example](examples/transfer.rs) uses these APIs without a heap.
+Use `fs::create_dir`, `fs::remove` (file or empty directory) and `fs::metadata`. Call `fs::read_dir("/", &mut entries)` with a buffer such as `[fs::DirEntry::EMPTY; 64]`. It returns the total number of entries, which can exceed capacity. Use `name()`, `is_dir()`, `is_read_only()` and `size` on the returned entries. A name over the component limit may appear as its short alias. The [transfer example](examples/transfer.rs) uses these APIs without a heap.
 
 ### C directory access
 
-`d3_read_dir(path, entries, capacity)` returns the total entry count, including folders. Pass `NULL, 0` to count. Use at most `capacity` records and discard them on a negative result. `d3_metadata(path, &entry)` reads one entry and returns zero on success. Both calls use `d3_dir_entry` with a 32-bit byte size, FAT attribute bits and a NUL-terminated name. These functions return `D3_EXEC_*` errors.
+`d3_read_dir(path, entries, capacity)` returns the total entry count, including folders. Pass `NULL, 0` to count. Use at most `capacity` records and discard them on a negative result. `d3_metadata(path, &entry)` reads one entry and returns zero on success. Both calls use `d3_dir_entry` with a 32-bit byte size, FAT attribute bits and a NUL-terminated UTF-8 name of up to 96 bytes. Recompile callers with the matching headers and library. The directory entry grew from 40 to 104 bytes and `d3_app` grew from 39 to 103 bytes. Update `transfer.py` and `transfer.3dox` together. These functions return `D3_EXEC_*` errors.
 
 `d3_with_mount(callback, context)` keeps one mount across a synchronous batch of calls. The callback receives the context pointer and returns an `int32_t`. Close files before returning. A mount or teardown failure returns a negative error. The [browser](../examples/menu/main.c) groups a directory scan, same-name 3DOX checks and the current page of icons in one batch. It retains no open directory while waiting for input.
 
@@ -246,11 +246,11 @@ int return_to_input_settings(void) {
 }
 ```
 
-The first call opens the Hello 3DOS input monitor with `argc == 3`. Its `argv` contains the absolute path, `inputs`, `example with spaces` and a null pointer. The SDK copies the strings before starting I/O. Supply up to 31 extra NUL-terminated strings. Allow 3932 bytes total for the path and all strings, including their terminators. The path must be absolute, printable ASCII and at most 255 bytes with components of 1–32 bytes. Use forward slashes and a case-insensitive `.3dox` suffix. Relative components, empty components, reserved FAT characters, trailing spaces and trailing periods are rejected.
+The first call opens the Hello 3DOS input monitor with `argc == 3`. Its `argv` contains the absolute path, `inputs`, `example with spaces` and a null pointer. The SDK copies the strings before starting I/O. Supply up to 31 extra NUL-terminated strings. Allow 3932 bytes total for the path and all strings, including their terminators. Use an absolute UTF-8 path within the [SD path limits](#console-sd-files). Use forward slashes and a case-insensitive `.3dox` suffix. Relative components, empty components, reserved FAT characters, trailing spaces and trailing periods are rejected.
 
 The SDK keeps the original argument block read-only and passes a writable copy of `argv` and its strings to `main`. Direct SD and USB launches start with `argc == 0` and `argv[0] == NULL` and have no parent browser. A successful switch never returns. The replacement reports `D3_BOOT_SD` even if it inherits a live debug session.
 
-`d3_list_apps(out, capacity)` scans only `/3dos`. Each `d3_app` contains a 39-byte `path` ready for `d3_exec`. The result counts all visible matching files except the menu in directory order, with at most `capacity` records written. Pass a null pointer and zero capacity to count. The scan checks names only. The loader verifies the executable on launch. The USB console's `list` command uses this flat scan. The interactive browser uses `d3_read_dir` to descend into folders.
+`d3_list_apps(out, capacity)` scans only `/3dos`. Each `d3_app` contains a 103-byte UTF-8 `path` ready for `d3_exec`. The result counts all visible matching files except the menu in directory order, with at most `capacity` records written. Pass a null pointer and zero capacity to count. The scan checks names only. The loader verifies the executable on launch. The USB console's `list` command uses this flat scan. The interactive browser uses `d3_read_dir` to descend into folders.
 
 `d3_read_file(path, out, capacity)` reads and closes one complete file without a heap or stdio. It returns the byte count without a terminator, or a negative launch error. An undersized buffer returns `D3_EXEC_ARGS` before reading data. Discard output after any error.
 
@@ -357,9 +357,26 @@ Rust framebuffers as well. Use a timeout when waiting on hardware.
 
 ### Optional UTF-8 text
 
-Use Rust `pixel_font::draw(screen, x, y, scale, color, text)` or C `d3_text_utf8(screen, x, y, scale, color, text)` for [3DOS Mono 12](../../vendor/fusion-pixel/README.md). Half-width cells are 6 × 12 and full-width cells are 12 × 12. The renderer clips, honors newlines, accepts scales 1–32 and draws a box for missing glyphs. Invalid UTF-8 in C returns false before drawing. The library also exposes `pixel_font::glyph(ch)` for game-owned surfaces. A glyph has twelve rows with bit 11 on the left and an advance of 6 or 12.
+Use `d3_text_utf8` for mixed Latin and CJK labels. [3DOS Mono 12](../../vendor/fusion-pixel/README.md) covers the 37,939 encoded characters of Fusion Pixel's 12 px monospaced Traditional Chinese variant, including simplified and traditional Chinese, kana and all 11,172 modern Hangul syllables. Characters outside the font draw a box. File access works even when the font lacks a character.
 
-The 26,755-glyph Traditional Chinese variant includes Latin, simplified and traditional Chinese characters and kana. The 561,855-byte table is linked only when used. It needs no heap, separate SD file or runtime font initialization. Include the font notices in `COPYING.txt` with a program that uses this font.
+```c
+const char *label = "简体中文 / 繁體中文 / 日本語 / 한국어";
+uint32_t width, height;
+if (d3_measure_text_utf8(label, 1, &width, &height)) {
+    int x = (400 - (int)width) / 2;
+    d3_text_utf8(D3_TOP, x, 20, 1, 0xffff, label);
+}
+```
+
+Coordinates refer to the top left of a cell. Half-width cells are 6 × 12 and full-width cells are 12 × 12. The renderer clips, leaves the background untouched and accepts integer scales 1–32. LF starts a new line and CR returns to the left edge. Measurement gives the widest line and total line height, counting a trailing newline. Empty text measures 0 × 0. Invalid UTF-8 fails before any pixels or dimensions change.
+
+- `d3_utf8_decode(p, &code)` reads one scalar. Advance `p` by the positive return value. Zero means end of string and -1 means invalid input. `d3_utf8_encode(code, buf)` needs five bytes including the terminator and returns the encoded length or -1. Neither call links a font.
+- `d3_text_codepoint(screen, x, y, scale, color, code)` draws a single scalar. Use `d3_font_glyph(code, &glyph)` to check coverage and obtain a `d3_glyph12` for your own surface. Bit 11 is the left edge of each row. The six zero-advance combining marks overlay the previous cell in UTF-8 strings. Use precomposed Hangul. There is no general text shaping or normalization.
+- In Rust use `pixel_font::draw`, `measure`, `draw_codepoint`, `glyph` and `draw_glyph` with `&str` or `char` as appropriate. Iterate scalars with `str::chars()`.
+
+The embedded UTF-8 renderer, measurement and glyph lookup link a 796,719-byte table once. They require no heap, SD reads or setup. The ASCII renderer `d3_text` stays independent. Include the font notices in `COPYING.txt` with programs that use the font.
+
+For a small image, use `d3_3ds_load_glyphs(codes, glyphs, count)` with sorted Unicode scalars and a separate output array. It links an 835-glyph subset and reads missing blocks from the matching `/3dos/fonts/mono12.bin` in up to 16 KiB at a time. Draw the results with `d3_draw_glyph(screen, x, y, scale, color, &glyph)`. The [browser](../examples/menu/labels.c) retains up to 512 decoded glyphs across pages, reads new ones in the same mount as the icons and redraws without SD access. If the font file is missing or has the wrong length, the resident subset still works. Replace the file and press X to refresh.
 
 ### Measuring CPU rendering
 

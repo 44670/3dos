@@ -105,7 +105,11 @@ def fat_card(menu=None, *, partition=2048, fat32=True, files=None):
                 stem, ext = ext, ""
             suffix = f"~{index + 1}"
             alias = stem[: 8 - len(suffix)] + suffix
-            short = (alias.ljust(8) + ext[:3].ljust(3)).encode("ascii")
+            short = (
+                (alias.ljust(8) + ext[:3].ljust(3))
+                .encode("ascii", "replace")
+                .replace(b"?", b"_")
+            )
             checksum = 0
             for b in short:
                 checksum = (((checksum >> 1) | (checksum << 7)) + b) & 0xFF

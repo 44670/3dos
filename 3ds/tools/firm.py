@@ -73,6 +73,12 @@ def main():
                     image = (args.directory / f"{menu}.3dox").read_bytes()
                     bundle.writestr(zipfile.ZipInfo("3dos/menu.3dox"), image)
                 if menu == "menu":
+                    for name in ("mono12.bin", "NOTICES.txt"):
+                        bundle.writestr(
+                            zipfile.ZipInfo(f"3dos/fonts/{name}"),
+                            Path("vendor/fusion-pixel", name).read_bytes(),
+                            zipfile.ZIP_DEFLATED,
+                        )
                     bundle.writestr(
                         zipfile.ZipInfo("3dos/hello.3dox"),
                         (args.directory / "hello.3dox").read_bytes(),

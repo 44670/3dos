@@ -22,8 +22,8 @@
 #define FF_CODE_PAGE 437
 #define FF_USE_LFN 1
 #define FF_MAX_LFN 32
-#define FF_LFN_UNICODE	0
-#define FF_LFN_BUF 32
+#define FF_LFN_UNICODE 2
+#define FF_LFN_BUF (3 * FF_MAX_LFN)
 #define FF_SFN_BUF		12
 #define FF_FS_RPATH		0
 #define FF_PATH_DEPTH	10

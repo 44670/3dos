@@ -56,10 +56,31 @@ bool d3_blit(uint32_t screen, int32_t x, int32_t y, int32_t width, int32_t heigh
 /* Printable ASCII, 6 x 8 cell, transparent background, scale 1..32. */
 void d3_text(uint32_t screen, int32_t x, int32_t y, uint32_t scale, d3_color color,
              const char *text);
+/* Decode the first scalar of a NUL-terminated UTF-8 string. Returns bytes
+ * consumed (1..4), 0 at the terminator, or -1 for invalid input or NULL.
+ * Encode writes one scalar and a terminator. Returns 1..4 or -1 on error. */
+int32_t d3_utf8_decode(const char *text, uint32_t *codepoint);
+int32_t d3_utf8_encode(uint32_t codepoint, char out[5]);
+
 /* Optional UTF-8 font, 6 or 12 x 12 cells, scale 1..32, transparent background.
  * Returns false for an unavailable screen, invalid scale, NULL or invalid UTF-8. */
 bool d3_text_utf8(uint32_t screen, int32_t x, int32_t y, uint32_t scale,
                   d3_color color, const char *text);
+/* Widest line and total height in pixels. Either output may be NULL.
+ * Empty text measures 0 x 0. Error leaves both outputs unchanged. */
+bool d3_measure_text_utf8(const char *text, uint32_t scale, uint32_t *width, uint32_t *height);
+/* Draw one Unicode scalar. Missing glyphs draw a box. Invalid scalars fail. */
+bool d3_text_codepoint(uint32_t screen, int32_t x, int32_t y, uint32_t scale,
+                       d3_color color, uint32_t codepoint);
+/* Top row first, bit 11 at the left. Advance is 0 for combining marks.
+ * Lookup fails for missing glyphs. Drawing a supplied bitmap needs no font. */
+typedef struct {
+    uint8_t advance;
+    uint16_t rows[12];
+} d3_glyph12;
+bool d3_font_glyph(uint32_t codepoint, d3_glyph12 *out);
+bool d3_draw_glyph(uint32_t screen, int32_t x, int32_t y, uint32_t scale,
+                   d3_color color, const d3_glyph12 *glyph);
 
 #ifdef __cplusplus
 }
