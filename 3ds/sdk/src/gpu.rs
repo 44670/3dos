@@ -255,5 +255,5 @@ pub unsafe extern "C" fn texture_copy(
 /// Wait for writers first. Do not reuse these pages until the next swap.
 #[unsafe(export_name = "d3_3ds_gpu_present")]
 pub unsafe extern "C" fn present(top: *const u16, right: *const u16, bottom: *const u16) -> bool {
-    ffi::video(|v| v.present_vram(top.addr(), right.addr(), bottom.addr()))
+    ffi::video(|v| v.present_vram(top.addr(), right.addr(), bottom.addr(), true))
 }

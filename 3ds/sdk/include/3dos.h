@@ -158,6 +158,13 @@ bool d3_3ds_gpu_texture_copy(const void *src, void *dst, uint32_t bytes,
  * NULL bottom uses the SDK back page. d3_present() resumes CPU scanout. */
 bool d3_3ds_gpu_present(const d3_color *top, const d3_color *right,
                         const d3_color *bottom);
+/* Queue a swap without waiting for scanout. Pass three NULLs for CPU pages
+ * or the same pages as d3_3ds_gpu_present(). Keep both sets of pages intact
+ * until ready. While pending, drawing and mode changes are unavailable,
+ * d3_framebuffer() returns NULL and further presents fail. */
+bool d3_3ds_present_async(const d3_color *top, const d3_color *right,
+                          const d3_color *bottom);
+bool d3_3ds_present_ready(void);
 
 /* Optional C-stick and ZL/ZR as pad[0].rx/ry and lt/rt. Idempotent.
  * Returns false on Old models or when the device cannot be read. */

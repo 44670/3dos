@@ -320,6 +320,15 @@ The [C header](include/3dos.h) and Rust [`gpu` module](src/gpu.rs) expose the sa
 6. For a raw copy, use `d3_3ds_gpu_texture_copy` on the same transfer engine. The byte count excludes padding. Each dimension is zero for contiguous data or `(gap << 16) | width` in 16-byte units. For example, to pad a tiled 240-wide RGB565 image to 256 pixels, copy with input zero and output `(16u << 16) | 240u`. One row of eight-pixel tiles occupies 240 blocks.
 7. Pass linear RGB565 pages to `d3_3ds_gpu_present(top, right, bottom)`. Use NULL for right outside stereo. NULL bottom selects the CPU back page. Keep displayed pages intact until another successful swap. A CPU `d3_present()` switches back to FCRAM.
 
+To overlap emulation or other computation with LCD scanout, use
+`d3_3ds_present_async(top, right, bottom)` with the same VRAM arguments,
+or three NULLs for the CPU pages. A successful call queues one swap.
+Keep the outgoing and incoming pages intact until `d3_3ds_present_ready()`
+reports both LCDs have latched the request. The incoming pages then remain
+on display. While pending, framebuffer access returns NULL, drawing is
+unavailable, and new presents and mode changes fail. Poll before borrowing
+Rust framebuffers as well. Use a timeout when waiting on hardware.
+
 ### Optional UTF-8 text
 
 Use Rust `pixel_font::draw(screen, x, y, scale, color, text)` or C `d3_text_utf8(screen, x, y, scale, color, text)` for [3DOS Mono 12](../../vendor/fusion-pixel/README.md). Half-width cells are 6 × 12 and full-width cells are 12 × 12. The renderer clips, honors newlines, accepts scales 1–32 and draws a box for missing glyphs. Invalid UTF-8 in C returns false before drawing. The library also exposes `pixel_font::glyph(ch)` for game-owned surfaces. A glyph has twelve rows with bit 11 on the left and an advance of 6 or 12.

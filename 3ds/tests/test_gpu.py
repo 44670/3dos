@@ -155,6 +155,36 @@ class GpuTests(unittest.TestCase):
         self.mark(COPY)
         self.assertTrue(self.gpu("texture_copy", dst, VRAM, EYE, pitch, 0))
 
+    def test_queued_swap_protects_both_pages_until_both_lcds_latch(self):
+        m = self.m
+        lcd = m.display
+        lcd.stalled = True
+        submit = "d3_3ds_present_async"
+        ready = "d3_3ds_present_ready"
+        self.assertTrue(invoke(m, ready))
+        self.assertFalse(invoke(m, submit, 0, 0, VRAM))
+        self.assertFalse(invoke(m, submit, END - 8, 0, 0))
+        self.assertTrue(invoke(m, submit, VRAM, 0, 0))
+        self.assertEqual(lcd.frames[-1], [VRAM, pages(1)[1]])
+        self.assertFalse(invoke(m, ready))
+        lcd.regs[0x47C] = 0x10
+        self.assertFalse(invoke(m, ready))
+        self.assertFalse(invoke(m, "d3_framebuffer", 0))
+        self.assertFalse(invoke(m, "d3_3ds_set_top_mode", 1))
+        self.assertFalse(invoke(m, "d3_present"))
+        self.assertFalse(invoke(m, submit, 0, 0, 0))
+        lcd.regs[0x57C] = 0x10
+        self.assertTrue(invoke(m, ready))
+        self.assertEqual(invoke(m, "d3_framebuffer", 0), pages(0)[0])
+        self.assertTrue(invoke(m, submit, 0, 0, 0))
+        self.assertEqual(lcd.frames[-1], pages(0))
+        self.assertFalse(invoke(m, ready))
+        lcd.stalled = False
+        m.ticks += 16667
+        self.assertTrue(invoke(m, ready))
+        self.assertTrue(invoke(m, "d3_present"))
+        self.assertEqual(lcd.frames[-1], pages(1))
+
     def test_alternate_vram_and_cpu_scanout(self):
         self.m.mcu.model = 0
         lcd = self.m.display

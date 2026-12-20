@@ -34,6 +34,8 @@ For sparse edits, compute the whole word from cached source data. [Ice lighting]
 
 ### Scanout under load
 
+On a New 3DS XL, alternate the two RGB565 slots with both LCD controllers in 400-column mode and repeat with the top at 800 columns. A write of `0x70000 | slot` to PDC offset `0x78` reads back the request immediately. Bit 4 of offset `0x7c` changed independently on each controller. In a polling loop the top changed near line 3 and the bottom could switch about 3.3 ms later. [Queued presentation](../3ds/sdk/src/video.rs) checks both before releasing the outgoing pages.
+
 On the same XL, a fixed stereo view of Tidelock produced identical RGB565 pixels in both alternating page pairs. The top display counter at `0x104000a0` advanced by 51,200 per refresh with P3D idle. With the inherited PSC priorities (`0x1111ef00`, `0x112`) and rendering enabled it advanced by only 50,944–51,008 for 40 consecutive refreshes.
 
 - The [libn3ds DMA priorities](https://github.com/profi200/libn3ds/blob/a3975be4d544a0a60406b9570e504092b43f1ea2/source/arm11/drivers/gfx.c#L154-L165) at `0x10400050/54` (`0x22221200`, `0xff2`) restored the idle average. Reverting reproduced the drop. Cost at the starting line was about 0.05 ms per pair.

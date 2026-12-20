@@ -101,6 +101,7 @@ pub(crate) struct Video {
     slider_on: bool,
     borrowed: bool,
     vram_pages: u8,
+    pending: bool,
 }
 
 impl Video {
@@ -112,6 +113,7 @@ impl Video {
             slider_on: false,
             borrowed: false,
             vram_pages: 0,
+            pending: false,
         };
         v.bind();
         v
@@ -119,6 +121,7 @@ impl Video {
 
     fn bind(&mut self) {
         self.vram_pages = 0;
+        self.pending = false;
         for port in BLANK {
             write32(port, 1 << 24);
         }
@@ -173,7 +176,7 @@ impl Video {
     }
 
     fn set_mode(&mut self, mode: TopMode) -> bool {
-        if self.borrowed || crate::events::exiting() {
+        if self.borrowed || !self.ready() || crate::events::exiting() {
             return false;
         }
         if self.mode == mode {
@@ -215,8 +218,8 @@ impl Video {
         self.mode.width_of(screen)
     }
 
-    pub fn back_ptr(&self, screen: u32) -> *mut u16 {
-        if self.borrowed {
+    pub fn back_ptr(&mut self, screen: u32) -> *mut u16 {
+        if self.borrowed || !self.ready() {
             return core::ptr::null_mut();
         }
         self.mode.address(screen, self.back) as *mut u16
@@ -224,11 +227,12 @@ impl Video {
 
     pub fn back_pixels(&mut self, screen: u32) -> Option<&mut [u16]> {
         let width = self.width(screen);
-        if self.borrowed || width == 0 {
+        let ptr = self.back_ptr(screen);
+        if ptr.is_null() || width == 0 {
             return None;
         }
         // Only the inactive page is borrowed and a draw cannot swap it.
-        Some(unsafe { core::slice::from_raw_parts_mut(self.back_ptr(screen), width * HEIGHT) })
+        Some(unsafe { core::slice::from_raw_parts_mut(ptr, width * HEIGHT) })
     }
 
     pub fn canvas(&mut self, screen: u32) -> Option<Canvas<'_>> {
@@ -250,10 +254,30 @@ impl Video {
     }
 
     pub fn present(&mut self) -> bool {
-        self.swap(None)
+        self.swap(None, true)
     }
 
-    pub(crate) fn present_vram(&mut self, top: usize, right: usize, bottom: usize) -> bool {
+    fn ready(&mut self) -> bool {
+        if self.pending {
+            // +0x78 reads the request immediately. Bit 4 at +0x7c reports
+            // the latched slot. The controllers latch at different times.
+            let front = (self.back ^ 1) as u32;
+            if PDC.iter().any(|p| (read32(p + 0x7c) >> 4) & 1 != front) {
+                return false;
+            }
+            dsb();
+            self.pending = false;
+        }
+        true
+    }
+
+    pub(crate) fn present_vram(
+        &mut self,
+        top: usize,
+        right: usize,
+        bottom: usize,
+        wait: bool,
+    ) -> bool {
         use crate::gpu::vram;
         if !vram(top, self.mode.width() * HEIGHT * 2)
             || (self.mode == TopMode::Stereo && !vram(right, EYE_BYTES))
@@ -262,11 +286,11 @@ impl Video {
         {
             return false;
         }
-        self.swap(Some([top, right, bottom]))
+        self.swap(Some([top, right, bottom]), wait)
     }
 
-    fn swap(&mut self, pages: Option<[usize; 3]>) -> bool {
-        if self.borrowed {
+    fn swap(&mut self, pages: Option<[usize; 3]>, wait: bool) -> bool {
+        if self.borrowed || !self.ready() {
             return false;
         }
         if self.mode == TopMode::Stereo && self.panel == Some(panel::Panel::New) && panel::failed()
@@ -319,10 +343,34 @@ impl Video {
             write32(port + 0x78, 0x70000 | self.back as u32);
         }
         dsb();
-        let synced = wait_scanout();
         self.back ^= 1;
-        synced
+        self.pending = !wait;
+        !wait || wait_scanout()
     }
+}
+
+/// Check both LCDs before recycling pages from a queued presentation.
+#[unsafe(export_name = "d3_3ds_present_ready")]
+pub extern "C" fn present_ready() -> bool {
+    ffi::video(Video::ready)
+}
+
+/// Submit the CPU pages (all null) or the same VRAM pages as gpu::present.
+/// # Safety
+/// Keep both sets of pages intact until present_ready returns true.
+#[unsafe(export_name = "d3_3ds_present_async")]
+pub unsafe extern "C" fn present_async(
+    top: *const u16,
+    right: *const u16,
+    bottom: *const u16,
+) -> bool {
+    ffi::video(|v| {
+        if top.is_null() && right.is_null() && bottom.is_null() {
+            v.swap(None, false)
+        } else {
+            v.present_vram(top.addr(), right.addr(), bottom.addr(), false)
+        }
+    })
 }
 
 /// Restore the cold boot ABI before handing ownership to a different image.
@@ -450,6 +498,7 @@ pub fn copy_rgb565(dest: &mut [u16], rows: &[u16]) -> bool {
 pub fn with_framebuffers<R>(draw: impl FnOnce(Framebuffers<'_>) -> R) -> R {
     let (mode, page) = ffi::video(|v| {
         assert!(!v.borrowed, "Framebuffers already borrowed");
+        assert!(v.ready(), "Presentation pending");
         v.borrowed = true;
         (v.mode, v.back)
     });

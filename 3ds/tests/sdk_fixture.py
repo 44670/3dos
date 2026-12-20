@@ -157,6 +157,7 @@ class Display:
         self.last_width = 0
         self.last_stereo = False
         self.stop_at = 0
+        self.swap_tick = {0x400: 0, 0x500: 0}
         for port in (0x400, 0x500):
             struct.pack_into(
                 "<II",
@@ -170,20 +171,30 @@ class Display:
     def reg(self, off):
         return struct.unpack_from("<I", self.regs, off)[0]
 
+    def latch(self, port):
+        if not self.stalled and self.console.ticks // 16667 > self.swap_tick[port]:
+            self.regs[port + 0x7C] = (self.reg(port + 0x78) & 1) << 4
+
     def read(self, uc, off, size, ctx):
         assert size == 4
-        if off in (0x454, 0x554):
+        if off in (0x454, 0x554, 0x47C, 0x57C):
             # Unicorn replays an interrupted MMIO instruction on resume.
             # Stop during the first scanline read, after both swap writes.
             if self.stop_at and self.stop_at == len(self.frames):
                 self.stop_at = 0
                 uc.emu_stop()
+            if off in (0x47C, 0x57C):
+                self.latch(off - 0x7C)
+                return self.reg(off)
             total = self.reg(off - 0x30) or 413
             return 0 if self.stalled else self.console.ticks % 16667 * total // 16667
         return self.reg(off)
 
     def write(self, uc, off, size, value, ctx):
         assert size == 4
+        if off in (0x478, 0x578):
+            self.latch(off - 0x78)
+            self.swap_tick[off - 0x78] = self.console.ticks // 16667
         struct.pack_into("<I", self.regs, off, value)
         # The DMA size is shared by both slots, even before the next swap.
         # Publishing an FCRAM address with size 3 can black out that LCD.
