@@ -16,6 +16,8 @@ The cartridge probe tries up to 40 ID reads while the bus returns `00000000` or 
 
 After verifying the SD menu, the loader sets brightness to 50. ARM11 mailbox words 22–24 hold the requested level plus one (zero means USB dim) and the top panel's 2D and stereo PWM on-times. This lets a barrier fault restore 2D brightness without floating-point work in the IRQ handler.
 
+ARM11 mailbox word 25 at `0x200C0064` can restrict AXI WRAM for the entire boot. Current FIRM images leave it zero, so the SDK uses its own limit. A loader reserving space at the top can supply a 4 KiB aligned exclusive end from `0x1FF80000` (no scratch space) through `0x1FFFF000`. Other nonzero values disable requests. Only images linked with the new request API honor this word. A loader that needs the reserved space must account for older applications.
+
 The USB loader keeps Luma's backlight levels through enumeration. Completing the status stage of SET_CONFIGURATION(1) dims both enabled panels. Reconfiguration and a warm reset repeat this step without increasing an already lower duty.
 
 ### Enter USB from the SD menu

@@ -21,7 +21,6 @@ typedef struct {
     uint16_t head[GRID * GRID];
     Drop spray[DROPS + 1];
 } Volume;
-_Static_assert(sizeof(Volume) <= D3_3DS_AXI_WRAM_SIZE, "scratch size");
 static _Alignas(4096) Volume fcram;
 static _Alignas(32) Point scatter[PROBES], backtrace[PROBES], tiled[PROBES];
 static _Alignas(32) uint32_t output[PROBES], reference[PROBES];
@@ -119,7 +118,7 @@ static void splat(uintptr_t ptr, uintptr_t pos) {
         output[i] = q[0] + q[1] + q[256] + q[257];
     }
 }
-static Volume *axi;
+static Volume *const axi = (Volume *)D3_3DS_AXI_WRAM_BASE;
 static bool compare(const char *tag, d3_mp_callback fn, Point *points) {
     uint32_t times[2][RUNS];
     for (int n = 0; n < RUNS; n++) {
@@ -151,7 +150,7 @@ static bool compare(const char *tag, d3_mp_callback fn, Point *points) {
     return true;
 }
 int main(void) {
-    if (!d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD) || !(axi = d3_3ds_map_axi_wram())) {
+    if (!d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD) || !d3_3ds_request_fast_mem(axi, sizeof(*axi))) {
         puts("Old profile or AXI WRAM unavailable");
         return 1;
     }

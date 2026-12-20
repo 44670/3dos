@@ -77,9 +77,26 @@ Build [Exozone Racing](../examples/race/README.md) with `make race` for a comple
 
 ## Scratchpad memory
 
-**The allocator uses FCRAM only.** For a CPU scratchpad on either model, call `d3_3ds_map_axi_wram()` on core 0 before submitting a job. It returns the same 508 KiB write-back region until exit, or null if unavailable or a job still needs a join. Initialize it before reading. The final 4 KiB holds the core 1 boot word. DSP and QTM RAM remain unmapped.
+**The heap uses FCRAM only.** For CPU scratch space, choose a fixed address and request the bytes you need on core 0. Use the pointer only after the SDK returns `true`. For example, a program can keep the address constant in its fast path and keep a fallback in FCRAM.
 
-C exposes `D3_3DS_AXI_WRAM_SIZE`. Rust exposes `mmu::map_axi_wram()` and `mmu::AXI_SIZE`. Keep hardware buffers in FCRAM or VRAM.
+```c
+typedef struct { uint32_t entries[16384]; } Lookup;
+static Lookup *const fast = (Lookup *)D3_3DS_AXI_WRAM_BASE;
+static Lookup fallback;
+
+static Lookup *init_lookup(void) {
+    Lookup *table = d3_3ds_request_fast_mem(fast, sizeof(*fast)) ? fast : &fallback;
+    for (unsigned i = 0; i < 16384; i++)
+        table->entries[i] = i * i;
+    return table;
+}
+```
+
+In Rust use `mmu::request_fast_mem(ptr, size)` with a pointer based on `mmu::AXI_WRAM_BASE`. Initialize the granted bytes before reading them. Both cores use the same write-back pages. Keep hardware buffers in FCRAM or VRAM.
+
+Request nonempty ranges in ascending address order before dispatch or after joining the worker. Choose the alignment your objects require. Adjacent ranges may share a page. Each success advances the next available address to the end of the range, including any gap before it. There is no individual free. All reservations end when the image exits.
+
+The SDK returns `false` for an unavailable range, overlap, arithmetic overflow, zero size or an outstanding job. Failure preserves earlier reservations and allows a smaller retry. Both models currently offer up to 508 KiB at `0x1FF80000`. The [boot mailbox](../BOOT.md) can lower that limit for the entire boot. The last 4 KiB holds the core 1 boot word. DSP and QTM RAM remain unmapped.
 
 | [Physical memory](https://3dbrew.org/wiki/Memory_layout) | Old 3DS | New 3DS | Random read | Sequential read |
 | --- | ---: | ---: | ---: | ---: |

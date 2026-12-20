@@ -5,6 +5,7 @@ use crate::{
     image,
 };
 use core::arch::asm;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 unsafe extern "C" {
     static mut __d3_l1: [u32; 4096];
@@ -156,50 +157,75 @@ pub(crate) fn map_io(l1: &mut [u32; 4096]) {
     l1[BARRIER_BASE >> 20] = barrier.0.as_ptr() as u32 | (2 << 5) | 1;
 }
 
-const AXI: usize = 0x1ff8_0000;
-pub const AXI_SIZE: usize = 508 * 1024;
+/// First candidate address for CPU scratch memory on both models.
+pub const AXI_WRAM_BASE: usize = 0x1ff8_0000;
+// The final page holds the boot ROM's CPU1 release word at 0x1fffffdc.
+const AXI_END: usize = 0x1fff_f000;
+
+fn axi_limit() -> usize {
+    // Existing v4 loaders zero this word. A later loader can reserve a
+    // page-aligned tail without requiring the application to be relinked.
+    match crate::mail::read(crate::mail::AXI_LIMIT) as usize {
+        0 => AXI_END,
+        limit if limit <= AXI_END && limit & MASK == 0 => limit,
+        _ => AXI_WRAM_BASE,
+    }
+}
 
 pub(crate) fn axi_table() -> u32 {
     unsafe {
         (&raw const __d3_l1)
             .cast::<u32>()
-            .add(AXI >> 20)
+            .add(AXI_WRAM_BASE >> 20)
             .read_volatile()
     }
 }
 
-/// Map a CPU scratchpad at its physical address until image exit. Both cores
-/// use the same write-back pages. Leave DSP RAM and the final AXI page alone.
-/// The latter holds the boot ROM's lazy CPU1 release word at 0x1fffffdc.
-/// Returns null while a job is outstanding or the slot is already occupied.
-/// Initialize the bytes before reading them.
-#[unsafe(export_name = "d3_3ds_map_axi_wram")]
-pub extern "C" fn map_axi_wram() -> *mut u8 {
+/// Reserve a nonempty CPU scratch range until image exit. Request ranges
+/// in ascending order on core 0 with no outstanding job. Both cores see
+/// the same write-back pages. Initialize the granted bytes before reading.
+/// A rejected request leaves the next available address unchanged.
+#[unsafe(export_name = "d3_3ds_request_fast_mem")]
+pub extern "C" fn request_fast_mem(ptr: *mut u8, size: usize) -> bool {
     #[unsafe(link_section = ".bss.d3_private.axi")]
     static mut TABLE: PageTable = PageTable::EMPTY;
+    static NEXT: AtomicUsize = AtomicUsize::new(AXI_WRAM_BASE);
     hw::core0();
-    if crate::mp::running() {
-        return core::ptr::null_mut();
+    let start = ptr.addr();
+    let Some(end) = start.checked_add(size) else {
+        return false;
+    };
+    let next = NEXT.load(Ordering::Relaxed);
+    if size == 0 || start < next || end > axi_limit() || crate::mp::running() {
+        return false;
     }
     hw::without_irq(|| {
         let table = &raw mut TABLE;
         let descriptor = table.addr() as u32 | 1;
-        match axi_table() {
-            0 => unsafe {
-                for offset in (0..AXI_SIZE).step_by(PAGE_SIZE) {
-                    let address = AXI + offset;
+        let previous = axi_table();
+        if previous != 0 && previous != descriptor {
+            return false;
+        }
+        // Adjacent reservations can share a page without another TLB flush.
+        let first = (start & !MASK).max(next.next_multiple_of(PAGE_SIZE));
+        if first < end {
+            unsafe {
+                for address in (first..end).step_by(PAGE_SIZE) {
                     (*table).0[(address >> 12) & 255] = address as u32 | DATA;
                 }
-                hw::clean(table.addr(), 1024);
-                let slot = (&raw mut __d3_l1).cast::<u32>().add(AXI >> 20);
-                slot.write_volatile(descriptor);
-                hw::clean(slot.addr(), 4);
-                invalidate(AXI);
-            },
-            current if current == descriptor => (),
-            _ => return core::ptr::null_mut(),
+                if previous == 0 {
+                    hw::clean(table.addr(), size_of::<PageTable>());
+                    let slot = (&raw mut __d3_l1).cast::<u32>().add(AXI_WRAM_BASE >> 20);
+                    slot.write_volatile(descriptor);
+                    hw::publish_mappings(slot.addr(), 4);
+                } else {
+                    let entry = &raw const (*table).0[(first >> 12) & 255];
+                    hw::publish_mappings(entry.addr(), (end - first).div_ceil(PAGE_SIZE) * 4);
+                }
+            }
         }
-        AXI as *mut u8
+        NEXT.store(end, Ordering::Relaxed);
+        true
     })
 }
 

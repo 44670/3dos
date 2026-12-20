@@ -16,6 +16,9 @@ pub const BOTTOM_B: usize = 13;
 // ARM11 only. MCU initialization and any deferred POWER request survive handoff.
 #[allow(dead_code)]
 pub const POWER_STATE: usize = 21;
+// Optional exclusive AXI WRAM limit. Zero leaves the SDK limit in effect.
+#[allow(dead_code)]
+pub const AXI_LIMIT: usize = 25;
 
 pub const READY: u32 = 1;
 pub const POWER: u32 = 2;

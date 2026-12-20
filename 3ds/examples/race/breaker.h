@@ -192,7 +192,6 @@ typedef struct {
     unsigned next;
     unsigned tick;
 } ShoalWater;
-_Static_assert(sizeof(ShoalWater) <= D3_3DS_AXI_WRAM_SIZE, "Current storage");
 static _Alignas(4096) ShoalWater reserve;
 static ShoalWater *fluid;
 static struct Coast {
@@ -222,9 +221,8 @@ static unsigned bilerp(const u8 *field, unsigned x, unsigned y) {
     return (top * (256 - b) + bot * b) >> 16;
 }
 static void tide_pool(void) {
-    fluid = d3_3ds_map_axi_wram();
-    if (!fluid)
-        fluid = &reserve;
+    ShoalWater *const axi = (ShoalWater *)D3_3DS_AXI_WRAM_BASE;
+    fluid = d3_3ds_request_fast_mem(axi, sizeof(*axi)) ? axi : &reserve;
     for (int i = 0; i < 256; i++)
         for (int j = 0; j < 256; j++) {
             int bend = phase(2 * j + i) + phase(3 * i - 4 * j) / 2;

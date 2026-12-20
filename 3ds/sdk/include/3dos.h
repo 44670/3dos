@@ -4,6 +4,7 @@
 #define THREE_DOS_H
 
 #include "3dos_core.h"
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -31,11 +32,12 @@ uint32_t d3_3ds_status(void);
 enum { D3_CPU_MODE_OLD = 0, D3_CPU_MODE_NEW = 1 };
 bool d3_3ds_set_cpu_mode(uint32_t mode);
 
-/* Optional CPU scratchpad on Old and New 3DS. Call from core 0 before
- * dispatch. Initialize before reading. Repeated calls return the same
- * region until exit. NULL means unavailable or a job still needs a join. */
-enum { D3_3DS_AXI_WRAM_SIZE = 508 * 1024 };
-void *d3_3ds_map_axi_wram(void);
+/* Request a nonempty CPU scratch range at a fixed address on core 0.
+ * Request ranges in ascending order before dispatch or after join.
+ * Success reserves exactly size bytes until exit. Initialize before use.
+ * Failure leaves all reservations unchanged. There is no free operation. */
+#define D3_3DS_AXI_WRAM_BASE 0x1ff80000u
+bool d3_3ds_request_fast_mem(void *ptr, size_t size);
 
 /* Write an FCRAM range back through L1 and any active L2 for hardware reads.
  * A zero size does nothing. Nonempty ranges outside FCRAM return false. */
