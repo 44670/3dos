@@ -34,7 +34,7 @@ python3 3ds/tools/d3ox.py reload build/scratch.3dox
 python3 3ds/tools/d3ox.py logs
 ```
 
-[mp.c](mp.c) checks both cache directions, repeated and overlapping AXI range queries across all 508 KiB, queries during a job, worker exceptions and a stuck job at exit. [scratch.c](scratch.c) alternates bank order for 21 pairs per workload at 268 MHz with L2 off. It prints medians and 10th to 90th percentiles in microseconds. A completed run ends with `PASS` and the application exit message. [Simulator tests](test_mp.py) run both ARM11 paths serially and inject interrupts to check the startup section mapping, wake timeout, read-only queries, cancellation and reuse. Cache coherence and timing require hardware.
+[mp.c](mp.c) checks both cache directions, a full 512 KiB DSP RAM round trip when available, repeated and overlapping AXI range queries across all 508 KiB, queries during a job, worker exceptions and a stuck job at exit. [scratch.c](scratch.c) alternates bank order for 21 pairs per workload at 268 MHz with L2 off. It prints medians and 10th to 90th percentiles in microseconds. A completed run ends with `PASS` and the application exit message. [Simulator tests](test_mp.py) run both ARM11 paths serially and inject interrupts to check the startup section mapping, wake timeout, read-only queries, cancellation and reuse. Cache coherence and timing require hardware.
 
 ## Scripted tests
 

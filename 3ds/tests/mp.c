@@ -75,6 +75,18 @@ int main(void) {
         puts("FAIL: AXI WRAM");
         return 1;
     }
+    uint32_t *const dsp = (uint32_t *)D3_3DS_DSP_RAM_BASE;
+    const unsigned dsp_bytes = D3_3DS_AXI_WRAM_BASE - D3_3DS_DSP_RAM_BASE;
+    if (d3_3ds_request_fast_mem(dsp, dsp_bytes)) {
+        if (d3_3ds_request_fast_mem(dsp, dsp_bytes + 1) ||
+            !roundtrip(dsp, dsp_bytes / sizeof(*dsp))) {
+            puts("FAIL: DSP RAM");
+            return 1;
+        }
+        puts("PASS: 512 KiB DSP RAM on cores 0 and 1");
+    } else {
+        puts("DSP RAM unavailable");
+    }
     if (!d3_mp_start_excore(1, invalid_call, 0, 0) || d3_mp_join_excore(1) ||
         !roundtrip(local, WORDS)) {
         puts("FAIL: exception recovery");

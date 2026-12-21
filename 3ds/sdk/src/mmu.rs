@@ -163,7 +163,9 @@ pub(crate) fn map_io(l1: &mut [u32; 4096]) {
     l1[BARRIER_BASE >> 20] = barrier.0.as_ptr() as u32 | (2 << 5) | 1;
 }
 
-/// First candidate address for CPU scratch memory on both models.
+/// DSP code and data banks, usable only when already assigned to the CPUs.
+pub const DSP_RAM_BASE: usize = 0x1ff0_0000;
+/// AXI scratch memory on both models, subject to the boot mailbox limit.
 pub const AXI_WRAM_BASE: usize = 0x1ff8_0000;
 // The final page holds the boot ROM's CPU1 release word at 0x1fffffdc.
 const AXI_END: usize = 0x1fff_f000;
@@ -190,19 +192,35 @@ fn axi_descriptor() -> u32 {
     }
 }
 
-/// Check that the entire nonempty range is available as AXI scratch memory.
+// Only accept an idle DSP and two complete, linear sets of eight 32 KiB
+// banks. A remapped bank could alias another range in the shared section.
+fn dsp_ram_available() -> bool {
+    const PDN_DSP: usize = 0x1014_1230;
+    const BANKS: usize = 0x1014_0000;
+    if hw::read8(PDN_DSP) & 3 != 0 {
+        return false;
+    }
+    (0..16).all(|i| hw::read8(BANKS + i) == (0x80 | ((i as u8 & 7) << 2)))
+}
+
+/// Check a nonempty range within either DSP RAM or AXI WRAM.
 /// This query neither reserves bytes nor changes either core's mappings.
 /// The application owns the layout and synchronization between users.
 #[unsafe(export_name = "d3_3ds_request_fast_mem")]
 pub extern "C" fn request_fast_mem(ptr: *mut u8, size: usize) -> bool {
     hw::core0();
     let start = ptr.addr();
-    size != 0
-        && start >= AXI_WRAM_BASE
-        && start
-            .checked_add(size)
-            .is_some_and(|end| end <= axi_limit())
-        && axi_descriptor() == AXI_SECTION
+    if size == 0 || start < DSP_RAM_BASE || axi_descriptor() != AXI_SECTION {
+        return false;
+    }
+    let Some(end) = start.checked_add(size) else {
+        return false;
+    };
+    if start < AXI_WRAM_BASE {
+        end <= AXI_WRAM_BASE && dsp_ram_available()
+    } else {
+        end <= axi_limit()
+    }
 }
 
 /// A coarse table covers one 1 MiB virtual range. Keep it in identity-mapped

@@ -92,11 +92,13 @@ static Lookup *init_lookup(void) {
 }
 ```
 
-In Rust use `mmu::request_fast_mem(ptr, size)` with a pointer based on `mmu::AXI_WRAM_BASE`. Both APIs are read-only queries. Check ranges in any order, including while a worker is running. Repeated and overlapping queries are valid. The application must coordinate storage, alignment and access across cores. Initialize bytes before reading them. Keep hardware buffers in FCRAM or VRAM.
+In Rust use `mmu::request_fast_mem(ptr, size)` with a pointer based on `mmu::AXI_WRAM_BASE` or `mmu::DSP_RAM_BASE`. Both APIs are read-only queries. Check ranges in any order, including while a worker is running. Repeated and overlapping queries are valid. The application must coordinate storage, alignment and access across cores. Initialize bytes before reading them. Keep hardware buffers in FCRAM or VRAM.
 
-Both models currently offer up to 508 KiB at `0x1FF80000`. The [boot mailbox](../BOOT.md) can lower the limit. The SDK returns `false` for an unavailable mapping, an empty range, arithmetic overflow or any byte outside the allowed range.
+Both models currently offer up to 508 KiB of AXI WRAM at `0x1FF80000`. The [boot mailbox](../BOOT.md) can lower the limit. The SDK returns `false` for an unavailable mapping, an empty range, arithmetic overflow or any byte outside the allowed range.
 
-At startup the SDK waits for core 1 to restore its boot word before mapping one shared write-back, execute-never 1 MiB section at `0x1FF00000`. If the handshake fails, use the FCRAM fallback for this image. The section also covers DSP RAM, any reserved AXI tail and the final boot page. Keep all three untouched. The MMU cannot catch accesses outside the allowed range within this section. QTM RAM remains unmapped.
+At startup the SDK waits for core 1 to restore its boot word before mapping one shared write-back, execute-never 1 MiB section at `0x1FF00000`. If the handshake fails, use the FCRAM fallback for this image. Keep the reserved AXI tail and final boot page untouched.
+
+DSP RAM can provide another 512 KiB at `D3_3DS_DSP_RAM_BASE` (`0x1FF00000`). Query the two regions separately, even for adjacent ranges. The SDK checks that the DSP is held in reset with its clock off and that both sets of eight 32 KiB banks are already assigned in order to the CPUs. It leaves power and bank settings unchanged. Keep those settings stable during use. 3DOS audio uses CSND. The MMU cannot catch accesses outside the allowed range within this section. QTM RAM remains unmapped.
 
 | [Physical memory](https://3dbrew.org/wiki/Memory_layout) | Old 3DS | New 3DS | Random read | Sequential read |
 | --- | ---: | ---: | ---: | ---: |

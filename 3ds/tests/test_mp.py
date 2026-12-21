@@ -168,6 +168,34 @@ class WorkerTests(unittest.TestCase):
             call(m, "d3_mp_start_excore", 1, names["transform"], SCRATCH, 1, owner="mp")
         )
 
+    def test_dsp_scratch_requires_idle_and_linear_arm_banks(self):
+        u, slot, request = self.scratch_app()
+        base, banks, power = 0x1FF00000, 0x10140000, 0x10141230
+        linear = bytes(0x80 | ((i & 7) << 2) for i in range(16))
+        self.assertFalse(request(base, 1))
+        u.mem_write(banks, linear)
+        self.assertTrue(request(base, AXI - base))
+        self.assertTrue(request(AXI - 1, 1))
+        self.assertFalse(request(base - 1, 1))
+        self.assertFalse(request(base, AXI - base + 1))
+        self.assertFalse(request(base, 0))
+        self.assertFalse(request(base, 0xFFFFFFFF))
+        for mode in (1, 2, 3):
+            u.mem_write(power, bytes([mode]))
+            self.assertFalse(request(base, 1))
+            self.assertTrue(request(AXI, 1))
+        u.mem_write(power, b"\x00")
+        for i in range(16):
+            for diff in (1, 4, 0x80):
+                u.mem_write(banks + i, bytes([linear[i] ^ diff]))
+                self.assertFalse(request(base, 1))
+                self.assertEqual(u.mem_read(banks + i, 1)[0], linear[i] ^ diff)
+            u.mem_write(banks, linear)
+        self.assertEqual(word(u, slot), AXI_SECTION)
+        self.assertTrue(request(base, AXI - base))
+        u.mem_write(slot, u32(0))
+        self.assertFalse(request(base, 1))
+
     def test_scratch_queries_are_read_only(self):
         u, slot, request = self.scratch_app()
         self.assertEqual(word(u, slot), AXI_SECTION)
