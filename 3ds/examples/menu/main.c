@@ -561,14 +561,11 @@ static void draw_settings(void) {
         "Set the center and range of each stick."
     };
     bool active = d3_debug_active();
-    uint32_t status = d3_3ds_status();
     d3_fill_rect(D3_TOP, 18, 45, 364, 136, CARD);
     d3_text(D3_TOP, 34, 63, 1, MINT, "QUICK SETTINGS");
     d3_text(D3_TOP, 34, 90, 2, TEXT, labels[option]);
     d3_text(D3_TOP, 34, 123, 1, TEXT, option == USB && active ?
             "USB debugging is already active." : details[option]);
-    d3_text(D3_TOP, 34, 153, 1, GRAY, status & D3_CPU_804MHZ ? "ARM11  804 MHz" : "ARM11  268 MHz");
-    d3_text(D3_TOP, 152, 153, 1, GRAY, status & D3_L2_ENABLED ? "L2  On" : "L2  Off");
     d3_text(D3_TOP, 22, 204, 1, message ? RED : GRAY, message ? message :
             "Up / Down  Choose    A  Open    B or START  Back");
 
@@ -596,7 +593,10 @@ static void draw_settings(void) {
 
 static void draw(void) {
     d3_3ds_begin_frame(BG, BG);
+    uint32_t status = d3_3ds_status();
     d3_text(D3_TOP, 19, 17, 2, TEXT, "3DOS");
+    d3_text(D3_TOP, 120, 20, 1, GRAY, status & D3_CPU_804MHZ ? "ARM11 804 MHz" : "ARM11 268 MHz");
+    d3_text(D3_TOP, 216, 20, 1, GRAY, status & D3_L2_ENABLED ? "L2 On" : "L2 Off");
     d3_text(D3_TOP, 305, 20, 1, MINT, d3_debug_active() ? "USB CONNECTED" : "CONSOLE SD");
     if (calibrating) sticks_draw();
     else if (choice_count) draw_choices();
