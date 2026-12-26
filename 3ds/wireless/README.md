@@ -43,6 +43,11 @@ sha256sum firmware/build/wifi-station.bin
 
 The firmware has its own build so that ordinary app changes do not require
 the Xtensa compiler. The default SD package contains no wireless payload.
-A hardware adapter and an over-the-air test are still required for a
-console connection. TCP calls return `D3_TCP_OFFLINE` without an active
-link.
+The host and firmware must agree on the mailbox layout. Reserve 16 RX
+slots of 1604 bytes each. Keep a matching firmware image with the platform
+adapter when building an application.
+
+A New 3DS with a separate platform adapter joined an ESP32-S31 access
+point and verified DHCP and 2 MiB TCP echoes over WPA2 and WPA3. The
+SDK still needs an adapter for a live connection. TCP calls return
+`D3_TCP_OFFLINE` without an active link.

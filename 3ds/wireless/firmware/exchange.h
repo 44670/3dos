@@ -6,7 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { WLAN_SLOTS=4, WLAN_FRAME=1600, WLAN_FCS=4, WLAN_RX_BYTES=WLAN_FRAME+WLAN_FCS };
+// Allow short bursts of data, TCP ACKs and beacons while the host is
+// transferring another frame. The platform reserves the full queue.
+enum { WLAN_SLOTS=16, WLAN_FRAME=1600, WLAN_FCS=4, WLAN_RX_BYTES=WLAN_FRAME+WLAN_FCS };
 enum { WLAN_SELECT=1, WLAN_SEND, WLAN_STOP };
 enum { WLAN_STARTING, WLAN_RUNNING, WLAN_STOPPED, WLAN_BAD_SETUP, WLAN_BAD_TX,
        WLAN_STALLED, WLAN_BAD_COMMAND, WLAN_EXPIRED };
