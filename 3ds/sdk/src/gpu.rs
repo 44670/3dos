@@ -3,11 +3,13 @@
 use crate::{ffi, hw::*};
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+#[path = "gx.rs"]
+mod gx;
+
 const GX: usize = 0x1040_0000;
 const STATUS: usize = GX + 0x34;
 const PPF: usize = GX + 0xc00;
 const P3D: usize = GX + 0x1000;
-const POWER: usize = 0x1014_1200;
 const READY: u32 = 1;
 pub const FILL0: u32 = 1 << 26;
 pub const FILL1: u32 = 1 << 27;
@@ -37,36 +39,24 @@ fn poll(mask: u32, expected: u32, timeout_us: u32) -> bool {
     true
 }
 
-/// Reset just the geometry and rasterizer blocks. All PICA state must be
-/// reissued. This leaves the display controllers and CPU clock alone.
+/// Reset P3D and establish known uniforms and samplers. Reissue all draw
+/// state. This leaves the display controllers and CPU clock alone.
 #[unsafe(export_name = "d3_3ds_gpu_init")]
 pub extern "C" fn init() -> bool {
     core0();
-    let power = read32(POWER);
-    if power & 0x1007f != 0x1007f
-        || (read32(GX + 0x1c) | read32(GX + 0x2c) | read32(PPF + 0x18)) & 1 != 0
-    {
-        return false;
-    }
-    STARTED.store(0, Relaxed);
-    write32(POWER, power & !0xc);
-    dsb();
-    delay(1);
-    write32(POWER, power);
-    dsb();
-    write32(GX + 4, 0x70100);
-    // With the libn3ds PSC priorities, the stereo display read counter
-    // keeps its idle rate during concurrent VRAM rendering and scanout.
-    write32(GX + 0x50, 0x2222_1200);
-    write32(GX + 0x54, 0xff2);
-    write32(P3D, 0);
-    write32(P3D + 4 * 0x20, 0x1234_5678); // FINALIZE token
-    write32(P3D + 4 * 0x30, 0xffff_fff0);
-    write32(P3D + 4 * 0x34, 1); // Stop on completion.
-    write32(P3D + 4 * 0x245, 1); // Enter configuration mode before list zero.
-    dsb();
-    STARTED.store(READY, Relaxed);
-    true
+    with_interrupts_masked(|| {
+        if read32(gx::POWER) & gx::ENABLED != gx::ENABLED
+            || (read32(GX + 0x1c) | read32(GX + 0x2c) | read32(PPF + 0x18)) & 1 != 0
+        {
+            return false;
+        }
+        STARTED.store(0, Relaxed);
+        if !gx::init() {
+            return false;
+        }
+        STARTED.store(READY, Relaxed);
+        true
+    })
 }
 
 // Status bits are sticky completions. An initially clear bit cannot tell

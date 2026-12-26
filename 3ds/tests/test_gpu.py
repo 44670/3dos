@@ -7,6 +7,7 @@ import unittest
 from fixture import u32, word
 from sdk_fixture import pages
 from test_files import disk, invoke, start
+from test_gpu_reset import monitor_init
 from test_switch import SCRATCH
 from unicorn import UC_HOOK_MEM_WRITE
 from unicorn.arm_const import UC_ARM_REG_PC
@@ -28,6 +29,7 @@ class GpuTests(unittest.TestCase):
         self.arm = self.m.a11
         self.arm.mem_map(P3D, 4096)
         self.arm.mem_write(POWER, u32(0x1007F))
+        monitor_init(self.m)
         self.arm.hook_add(UC_HOOK_MEM_WRITE, self.ack, None, GX, P3D)
 
     def tearDown(self):
