@@ -161,6 +161,12 @@ static void metadata_budget(void) {
 
 unsigned d3_file_open(unsigned slot, const char *path, unsigned mode, unsigned *length) {
     if (slot >= sizeof(streams) / sizeof(streams[0])) return FR_TOO_MANY_OPEN_FILES;
+    /* A fixed save must never flush another stream's pending directory window. */
+    if (mode & 0x100) {
+        if (volume.wflag) return FR_LOCKED;
+        if (volume.fs_type != FS_FAT16 && volume.fs_type != FS_FAT32) return FR_DENIED;
+        mode &= FA_READ | FA_WRITE;
+    }
     if (mode & FA_WRITE) metadata_budget();
     else read_budget = 8192;
     FRESULT result = f_open(&streams[slot], path, mode);
@@ -181,20 +187,43 @@ unsigned d3_file_write(unsigned slot, const void *src, unsigned length, unsigned
     return write_failed ? FR_DISK_ERR : result;
 }
 
-unsigned d3_file_fill(unsigned slot, unsigned end, unsigned *size) {
-    static const BYTE zeros[512];
+/* Only the SDK builds the FatFs extension for preallocated saves. */
+extern FRESULT __d3_fat_commit(FIL *, unsigned, const BYTE *, unsigned, const BYTE *);
+
+unsigned __d3_file_commit(unsigned slot, unsigned side, const BYTE *src, unsigned size,
+                          const BYTE *header) {
+    if (slot >= sizeof(streams) / sizeof(streams[0])) return FR_INVALID_OBJECT;
+    /* One complete chain check, then a second walk up to the last payload sector. */
+    read_budget = 8 + 2 * (f_size(&streams[slot]) / 512);
+    FRESULT result = __d3_fat_commit(&streams[slot], side, src, size, header);
+    return write_failed ? FR_DISK_ERR : result;
+}
+
+static unsigned fill(unsigned slot, unsigned end, unsigned *size, const BYTE *zeros, unsigned chunk) {
     FIL *fp = &streams[slot];
     metadata_budget();
     FRESULT result = f_lseek(fp, f_size(fp));
     while (result == FR_OK && f_size(fp) < end) {
         UINT bytes = end - f_size(fp), written;
-        if (bytes > sizeof(zeros)) bytes = sizeof(zeros);
+        if (bytes > chunk) bytes = chunk;
         result = f_write(fp, zeros, bytes, &written);
         if (written < bytes) break;
     }
     *size = f_size(fp);
     if (result == FR_OK && *size < end) result = f_sync(fp);
     return write_failed ? FR_DISK_ERR : result;
+}
+
+unsigned d3_file_fill(unsigned slot, unsigned end, unsigned *size) {
+    static const BYTE zeros[512];
+    return fill(slot, end, size, zeros, sizeof(zeros));
+}
+
+/* Only the initial allocation needs to zero the full file. Feed FatFs one
+ * controller transfer at a time and sync the final directory size once. */
+unsigned __d3_file_reserve(unsigned slot, unsigned end, unsigned *size) {
+    const BYTE zeros[16384] = {0};
+    return fill(slot, end, size, zeros, sizeof(zeros));
 }
 
 unsigned d3_file_sync(unsigned slot) {

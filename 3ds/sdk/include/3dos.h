@@ -119,6 +119,17 @@ int32_t d3_recover_file(const char *path);
 /* Only after validating the primary file, remove stale .tmp and .bak.
  * Requires the primary file. Returns zero or a negative D3_EXEC_* error. */
 int32_t d3_finish_file_recovery(const char *path);
+/* One file under /3dos_save/. Pass {"game/slot.sav", max_bytes} by value.
+ * Prepare creates missing directories and reserves two alternating slots.
+ * Existing saves must match the declared maximum. Write accepts 1..max_bytes
+ * and writes only file data. Read returns the latest valid byte count or 0
+ * for a prepared empty save. Prepare and write return 0 on success.
+ * Errors are negative D3_EXEC_* or D3_SAVE_* codes. */
+enum { D3_SAVE_INVALID = -15, D3_SAVE_NO_SPACE = -16 };
+typedef struct { const char *path; uint32_t max_bytes; } d3_save;
+int32_t d3_save_prepare(d3_save save);
+int32_t d3_save_write(d3_save save, const void *data, uint32_t size);
+int32_t d3_save_read(d3_save save, void *out, uint32_t capacity);
 /* Reuse one SD mount across a synchronous group of operations. Return the
  * callback's result or a negative D3_EXEC_* error. Close streams in the callback. */
 int32_t d3_with_mount(int32_t (*callback)(void *), void *context);

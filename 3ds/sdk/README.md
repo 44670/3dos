@@ -169,7 +169,7 @@ Rust and C share 16 independent streams on the console SD. A file can have multi
 
 Paths start at the root with an optional leading slash. Use UTF-8 and forward slashes. A complete path can contain up to 255 UTF-8 bytes excluding the NUL. Each name, including its extension, can use 1–32 VFAT UTF-16 units. Most CJK characters use one unit and supplementary characters use two. The SDK preserves spelling and folds only ASCII case. Use `d3_3ds_valid_path` to check a path without I/O. Invalid UTF-8, control characters, empty components, `.`, `..`, trailing spaces or periods and reserved FAT characters are rejected. Files are limited to 4 GiB minus one byte. Use FAT32 on a 3DS. The SDK has no current directory, exFAT, real-time file timestamps or automatic hot-swap.
 
-All I/O blocks core 0. The controller transfers up to 32 sectors (16 KiB) per command. Each SDK write synchronizes file data and metadata with FatFs and waits for the card to report ready. Batch small writes and check the result before telling a player that a save completed. Retain a backup when replacing an important save.
+All I/O blocks core 0. The controller transfers up to 32 sectors (16 KiB) per command. Ordinary file writes synchronize file data and metadata with FatFs and wait for the card to report ready. Batch small writes and check the result before telling a player that a save completed. For frequent saves with a known size limit, use [preallocated saves](#preallocated-saves).
 
 ```rust
 use three_dos::{debug_log, fs::{Error, File, SeekFrom}};
@@ -203,6 +203,88 @@ fn save_new(data: &[u8]) -> Result<(), Error> {
 `create_new` and `rename` refuse existing destinations. `create` truncates, `open_rw` updates an existing file and `append` creates a missing file and writes at EOF. Seeking past EOF leaves the size unchanged until a write fills the gap with zeros. `set_len` preserves the cursor, truncates or extends with zeros and reports a short extension as `NoSpace`. A full card may cause a short `write`. Use `write_all` to report `NoSpace` if the whole buffer cannot be saved. `sync_all` also commits creation or truncation of an empty file.
 
 Use `fs::create_dir`, `fs::remove` (file or empty directory) and `fs::metadata`. Call `fs::read_dir("/", &mut entries)` with a buffer such as `[fs::DirEntry::EMPTY; 64]`. It returns the total number of entries, which can exceed capacity. Use `name()`, `is_dir()`, `is_read_only()` and `size` on the returned entries. A name over the component limit may appear as its short alias. The [transfer example](examples/transfer.rs) uses these APIs without a heap.
+
+### Preallocated saves
+
+Give each game a stable folder name and each save a filename. Supply exactly
+two relative components. The SDK adds `/3dos_save/`, so the following example
+uses `/3dos_save/garden/slot1.sav`. The game owns the payload format and version.
+
+```c
+#include <3dos.h>
+
+static const d3_save slot = {"garden/slot1.sav", 8u * 1024 * 1024};
+
+int32_t load_progress(void *buffer, uint32_t capacity) {
+    int32_t n = d3_save_read(slot, buffer, capacity);
+    if (n == D3_EXEC_NOT_FOUND)
+        return d3_save_prepare(slot);
+    return n;
+}
+
+int32_t save_progress(const void *bytes, uint32_t used) {
+    return d3_save_write(slot, bytes, used);
+}
+```
+
+Rust uses `fs::Save { path: "garden/slot1.sav", max_bytes: 8 * 1024 * 1024 }`
+with `prepare()`, `read(&mut buffer)` and `write(&bytes[..used])`.
+
+- **Prepare once.** The SDK creates missing directories and zeroes the
+  reserved file on FAT16 or FAT32. An existing file must match the declared
+  maximum, even when another limit would round to the same sector count.
+  Prepare and write return zero on success in C.
+- **Read** returns the latest valid length, or zero for a prepared empty
+  save. Check the game's version and contents before using them. Discard the
+  buffer on error. A failed checksum allows a fallback to the previous copy.
+  An SD read error stops the operation.
+- **Write** takes 1 to `max_bytes` bytes. It only updates a prepared file.
+  Keep the input stable until the call returns. Retry a failed update only
+  after checking the card and reading back the current progress.
+
+Call between frames on core 0, outside a framebuffer borrow. Before the first
+write to the card, the SDK displays **Creating save file** or **Updating save
+file** with **Please do not power off.** on the lower LCD. The upper picture
+stays visible, including both eyes in stereo. The SDK uses a separate 150 KiB
+lower page and restores the previous display on return. A failed initial
+display latch cancels the write. The call is synchronous, so allow time for
+allocation and SD I/O. No application callbacks run during a save.
+
+| C result | Meaning |
+| --- | --- |
+| `D3_EXEC_NOT_FOUND` | No prepared file at this path. Only prepare can create it. |
+| `D3_EXEC_PATH` or `D3_EXEC_ARGS` | Invalid name, maximum, payload length or destination capacity. |
+| `D3_SAVE_INVALID` | Wrong file size, incompatible format or no valid slot. Keep the file for inspection. |
+| `D3_SAVE_NO_SPACE` | The card could not reserve both slots. |
+| `D3_EXEC_BUSY` or `D3_EXEC_IO` | Display, ownership, write protection, chain or card error. |
+
+#### File layout and write order
+
+The file occupies `2 * (512 + round_up(max_bytes, 512))` bytes. An 8 MiB
+payload reserves 16,778,240 bytes before filesystem cluster rounding.
+Each slot starts with one 512-byte sector. Bytes 0–3 contain `D3AB`. Five
+little-endian 32-bit fields follow in order — format version 1, maximum
+payload size, generation, used length and payload CRC-32. Bytes 24–507 are
+zero. The final four bytes hold the CRC-32 of bytes 0–507. Both checksums
+use the SDK's `crc32` with initial value zero.
+
+The initial empty record is in B. Writes alternate A and B, starting with
+generation 1. The SDK reads both headers, follows the current FAT chain and
+writes only the new payload's sectors, padding the last with zeros. Once the
+card reports ready, it commits the slot's header in a separate write. The
+other slot remains intact. Unused sectors can contain older data.
+
+Loads check the payload CRC. Consecutive saves can reuse the last confirmed
+generation when its path, limit, length and checksum still match. Opening
+a file for writing or changing a directory entry clears this cached result.
+A cold write verifies the current payload first. Physical sector addresses
+are never kept across calls. Updates leave both FAT copies, FSInfo and directory
+entries untouched, including timestamps and the archive bit.
+
+Only the initial allocation changes filesystem metadata. A power cut during
+creation can leave an incomplete file. Preserve it for inspection if prepare
+fails. This scheme assumes a healthy filesystem and cannot repair a damaged
+card. Use a new path when migrating from a raw file or changing the maximum.
 
 ### C directory access
 

@@ -23,6 +23,16 @@ Run `make test` for the SDK, both boot paths and the browser. The [shutdown test
 
 To check the FIRM monitor with a client that never polls, build `make build/irq_only.3dox`. The [assembly program](irq_only.S) installs its vectors, calls INIT and spins. In a USB debug session use `:pause`, `:regs` and `:reset`. A standalone launch has no exit path.
 
+## Preallocated saves
+
+[The save tests](test_save.py) run the actual SDK on ARM11 with disposable
+FAT16 and FAT32 images. They compare write addresses to the sectors reported
+by a normal file read, replay power cuts after every sector, damage the newest
+copy and verify display latches at the first write. With `dosfstools`, an
+8 MiB round trip on a sparse FAT32 image also checks both allocation tables,
+the unchanged directory and `fsck.fat -n`. The write counts measure requests
+to the card. Console latency depends on the hardware and card.
+
 ## Core 1 and AXI WRAM
 
 Boot the current `3dos.firm` and enter USB Debug. Run each test to completion before reloading.

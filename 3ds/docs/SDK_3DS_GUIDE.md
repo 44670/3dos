@@ -139,4 +139,6 @@ The bootloader mounts the console SD card read-only. It does not access the file
 
 **Batch SD access.** Keep streams open for sequential 16 KiB reads or use Rust `fs::with_mount` for many small files. Writes synchronize on core 0. Group save data into a buffer and write outside the frame loop.
 
+**Reserve a save file.** For a known upper bound, declare `static const d3_save slot = {"garden/slot1.sav", 8u * 1024 * 1024};`. Call `d3_save_prepare(slot)` once to reserve two slots in `/3dos_save/garden/slot1.sav`. Check the result. Save the actual bytes with `d3_save_write(slot, data, used)` and load with `d3_save_read(slot, buffer, capacity)`. The SDK shows an English warning before writing and updates only the inactive slot's data sectors. See [preallocated saves](../sdk/README.md#preallocated-saves) for error handling and space requirements.
+
 **Recover a file replacement.** Reserve the `.tmp` and `.bak` suffixes for `d3_replace_file`. At load time `d3_recover_file` restores a missing primary from its backup. After reading and validating the primary, call `d3_finish_file_recovery` to discard leftover siblings. See [the failure cases](../sdk/README.md#recovering-a-replacement).

@@ -60,7 +60,9 @@ def args(uc):
     return result
 
 
-def call(m, fn, *registers, success=False, owner="menu"):
+def call(
+    m, fn, *registers, success=False, owner="menu", timeout=5_000_000, count=15_000_000
+):
     """Enter a public C function with the SDK initialized and a real stack."""
     u = m.a11
     context = u.context_save()
@@ -75,7 +77,7 @@ def call(m, fn, *registers, success=False, owner="menu"):
     target = BASE if owner == "menu" else MENU_BASE
     end = target if success else SCRATCH + 0x8000
     u.reg_write(UC_ARM_REG_LR, SCRATCH + 0x8000)
-    u.emu_start(symbols(owner)[fn], end, timeout=5_000_000, count=15_000_000)
+    u.emu_start(symbols(owner)[fn], end, timeout=timeout, count=count)
     assert m.pc() == end, (fn, hex(m.pc()))
     if success:
         u.ctl_remove_cache(end, end + 4)

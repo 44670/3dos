@@ -11,6 +11,10 @@ use core::{
     marker::PhantomData,
 };
 
+#[path = "save.rs"]
+mod save;
+pub use save::Save;
+
 /// Concurrent game files, excluding the loader's own file and directory.
 pub const MAX_FILES: usize = 16;
 pub(crate) const MAX_PATH: usize = 255;
@@ -43,6 +47,7 @@ pub enum Error {
     NoSpace = 22,
     IsDirectory = 23,
     NotDirectory = 24,
+    InvalidData = 25,
 }
 
 type Result<T> = core::result::Result<T, Error>;
@@ -126,6 +131,7 @@ struct Cursor {
 struct Storage {
     volume: Option<Volume>,
     keep_mounted: bool,
+    verified: Option<save::Verified>,
     slots: [Option<Cursor>; MAX_FILES],
     next_fd: i32,
 }
@@ -134,6 +140,7 @@ struct Storage {
 static mut STORAGE: Storage = Storage {
     volume: None,
     keep_mounted: false,
+    verified: None,
     slots: [None; MAX_FILES],
     next_fd: 0,
 };
@@ -155,6 +162,9 @@ impl Storage {
     }
 
     fn open(&mut self, path: &CStr, mode: u32) -> Result<Cursor> {
+        if mode & WRITE != 0 {
+            self.verified = None;
+        }
         let index = self
             .slots
             .iter()
@@ -579,11 +589,21 @@ impl DirEntry {
     }
 }
 
-fn operation(path: &CStr, root: bool, call: impl FnOnce(*const c_char) -> u32) -> Result<()> {
-    if !(valid_path(path.to_bytes()) || (root && path == c"/")) {
+enum PathOp {
+    List,
+    Stat,
+    Modify,
+}
+
+fn operation(path: &CStr, op: PathOp, call: impl FnOnce(*const c_char) -> u32) -> Result<()> {
+    if !(valid_path(path.to_bytes()) || (matches!(op, PathOp::List) && path == c"/")) {
         return Err(Error::InvalidPath);
     }
     let mut guard = exec::begin().ok_or(Error::Busy)?;
+    if matches!(op, PathOp::Modify) {
+        // A rename can replace the saved file or any of its parent directories.
+        guard.storage().verified = None;
+    }
     let result = guard
         .with_volume(false, |_| Ok(call(path.as_ptr())))
         .map_err(|_| Error::Io)?;
@@ -602,7 +622,7 @@ pub fn read_dir(path: &str, entries: &mut [DirEntry]) -> Result<usize> {
 // valid entries, so keep the pointer raw at this boundary.
 unsafe fn list(path: &CStr, out: *mut DirEntry, capacity: usize) -> Result<usize> {
     let mut total = 0;
-    operation(path, true, |p| unsafe {
+    operation(path, PathOp::List, |p| unsafe {
         d3_fs_list(p, out, capacity, &mut total)
     })?;
     Ok(total)
@@ -674,7 +694,7 @@ unsafe extern "C" fn d3_metadata(path: *const c_char, out: *mut DirEntry) -> i32
     if out.is_null() {
         return -2;
     }
-    operation(unsafe { CStr::from_ptr(path) }, false, |p| unsafe {
+    operation(unsafe { CStr::from_ptr(path) }, PathOp::Stat, |p| unsafe {
         d3_fs_stat(p, out)
     })
     .map(|_| 0)
@@ -684,25 +704,31 @@ unsafe extern "C" fn d3_metadata(path: *const c_char, out: *mut DirEntry) -> i32
 pub fn metadata(path: &str) -> Result<DirEntry> {
     hw::core0();
     let mut info = DirEntry::EMPTY;
-    operation(c_path(path, &mut [0; MAX_PATH + 1])?, false, |p| unsafe {
-        d3_fs_stat(p, &mut info)
-    })?;
+    operation(
+        c_path(path, &mut [0; MAX_PATH + 1])?,
+        PathOp::Stat,
+        |p| unsafe { d3_fs_stat(p, &mut info) },
+    )?;
     Ok(info)
 }
 
 pub fn create_dir(path: &str) -> Result<()> {
     hw::core0();
-    operation(c_path(path, &mut [0; MAX_PATH + 1])?, false, |p| unsafe {
-        d3_fs_mkdir(p)
-    })
+    operation(
+        c_path(path, &mut [0; MAX_PATH + 1])?,
+        PathOp::Modify,
+        |p| unsafe { d3_fs_mkdir(p) },
+    )
 }
 
 /// Remove a file or an empty directory.
 pub fn remove(path: &str) -> Result<()> {
     hw::core0();
-    operation(c_path(path, &mut [0; MAX_PATH + 1])?, false, |p| unsafe {
-        d3_fs_remove(p)
-    })
+    operation(
+        c_path(path, &mut [0; MAX_PATH + 1])?,
+        PathOp::Modify,
+        |p| unsafe { d3_fs_remove(p) },
+    )
 }
 
 /// Rename an entry. The destination must be unused.
@@ -713,9 +739,11 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
     }
     let mut buf = [0; MAX_PATH + 1];
     let to = c_path(to, &mut buf)?;
-    operation(c_path(from, &mut [0; MAX_PATH + 1])?, false, |p| unsafe {
-        d3_fs_rename(p, to.as_ptr())
-    })
+    operation(
+        c_path(from, &mut [0; MAX_PATH + 1])?,
+        PathOp::Modify,
+        |p| unsafe { d3_fs_rename(p, to.as_ptr()) },
+    )
 }
 
 // Reserve the same two sibling names for saving and explicit recovery.

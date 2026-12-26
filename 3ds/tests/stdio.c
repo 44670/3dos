@@ -14,6 +14,21 @@
 
 static unsigned char buffer[16384];
 
+/* Exercise the by-value C declaration and isolate equal slot names by game. */
+int exercise_saves(void) {
+    const d3_save a = {"orchard/one.sav", 4096};
+    const d3_save b = {"harbor/one.sav", 1024};
+    CHECK(d3_save_read(a, buffer, sizeof(buffer)) == D3_EXEC_NOT_FOUND);
+    CHECK(d3_save_prepare(a) == 0 && d3_save_prepare(b) == 0);
+    CHECK(d3_save_read(b, buffer, sizeof(buffer)) == 0);
+    CHECK(d3_save_write(a, "pears", 5) == 0);
+    CHECK(d3_save_write(b, "boats", 5) == 0);
+    CHECK(d3_save_write(a, "apples", 6) == 0);
+    CHECK(d3_save_read(a, buffer, sizeof(buffer)) == 6 && !memcmp(buffer, "apples", 6));
+    CHECK(d3_save_read(b, buffer, sizeof(buffer)) == 5 && !memcmp(buffer, "boats", 5));
+    return 0;
+}
+
 /* Called only by the ARM emulator with a disposable filesystem. */
 int exercise_writes(void) {
     const char *path = "/saves/Slot 1.dat";

@@ -107,8 +107,12 @@ $(OUT): | tmp
 tmp:
 	mkdir -p $@
 
-$(OUT)/ff.o $(OUT)/sdk-ff.o: $(FAT)/ff.c $(FAT)/ff.h $(FAT)/diskio.h $(FAT)/ffconf.h $(RULES) | $(OUT)
+FAT_INPUTS := $(FAT)/ff.c $(FAT)/ff.h $(FAT)/diskio.h $(FAT)/ffconf.h $(RULES)
+$(OUT)/ff.o: $(FAT_INPUTS) | $(OUT)
 	$(CROSS)gcc $(CFLAGS) -Wno-unused-function -I$(FAT) -c $< -o $@
+
+$(OUT)/sdk-ff.o: 3ds/sdk/src/fatfs.c $(FAT_INPUTS) | $(OUT)
+	$(CROSS)gcc $(CFLAGS) -Wno-unused-function -I$(FAT) -Werror -c $< -o $@
 
 $(OUT)/menu.o $(OUT)/sdk-menu.o: 3ds/boot/arm11/menu.c $(FAT)/ff.h $(FAT)/diskio.h $(FAT)/ffconf.h $(RULES) | $(OUT)
 	$(CROSS)gcc $(CFLAGS) -I$(FAT) -Werror -c $< -o $@
@@ -181,6 +185,7 @@ $(OUT)/stdio.elf: D3_LDLIBS := -Wl,-u,d3_3ds_set_cpu_mode,-u,d3_exec,-u,d3_list_
 $(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,d3_present $(foreach op,init submit wait fill transfer texture_copy present,-Wl,-u,d3_3ds_gpu_$(op))
 $(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,d3_3ds_present_async,-u,d3_3ds_present_ready,-u,d3_3ds_present_due,-u,d3_3ds_set_swap_interval
 $(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,d3_replace_file,-u,d3_recover_file,-u,d3_finish_file_recovery,-u,d3_read_file
+$(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,exercise_saves
 $(OUT)/stdio.elf: D3_LDLIBS += -Wl,-u,d3_3ds_is_800_240_supported,-u,d3_3ds_get_3d_slider
 $(OUT)/stdio.elf: 3ds/tests/stdio.c $(D3_FILES) $(RULES)
 	$(D3_LINK)

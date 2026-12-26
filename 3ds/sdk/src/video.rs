@@ -24,6 +24,9 @@ const INTERLEAVE_AB: u32 = 1 << 5;
 // and timer granularity before assuming a whole refresh has passed.
 const SCAN_LIMIT_US: u32 = 18_000;
 
+#[path = "save_screen.rs"]
+pub(crate) mod save_screen;
+
 unsafe extern "C" {
     static mut __d3_framebuffers: [u8; 2 * PAGE];
 }
