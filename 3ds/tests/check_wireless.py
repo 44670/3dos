@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the installed SDK's optional Wi-Fi build and the 3DOX entry points."""
 
+import copy
 import os
 import shutil
 import subprocess
@@ -49,6 +50,7 @@ class WirelessAppTests(unittest.TestCase):
             self.assertTrue(sim.machine.sd.writes)
             self.assertNotIn(b"12345678", sim.log)
             card = sim.machine.sd.disk
+            saved = copy.deepcopy(card)
         # A rejected edit must leave the original network usable after restart.
         with Simulator(image) as sim:
             sim.machine.sd.disk = card
@@ -109,6 +111,37 @@ class WirelessAppTests(unittest.TestCase):
                 step(sim, 8, frames=4)
                 self.assertIn(b"WiFi test failed", sim.log)
                 self.assertFalse(sim.machine.sd.writes)
+        return saved
+
+    def check_status_app(self, image, disk):
+        # Only Menu should contain the keyboard and profile editor.
+        for text in (b"WiFi password", b"Forget network", b"WiFi list count="):
+            self.assertNotIn(text, image.read_bytes())
+        names = symbols(str(image.resolve().with_suffix("")))
+        records = {n: bytes(v) for n, v in disk.items() if v.startswith(b"D3W1")}
+        self.assertTrue(records)
+        for card, writable, expected, attempts in (
+            (fat_card(), True, b"No saved network", 0),
+            (disk, False, b"Disconnected", 0),
+            (disk, True, b"Connected", 1),
+        ):
+            with self.subTest(expected=expected), Simulator(image) as sim:
+                sim.machine.sd.disk = copy.deepcopy(card)
+                sim.machine.sd.writable = writable
+                sim.run(frames=4)
+                self.assertIn(b"Wi-Fi status " + expected, sim.log)
+                self.assertNotIn(b"12345678", sim.log)
+                self.assertNotIn(b"Studio", sim.log)
+                self.assertEqual(word(sim.machine.a11, names["attempts"]), attempts)
+                # Opening advances the session seed, never the saved profile.
+                self.assertEqual(bool(sim.machine.sd.writes), bool(attempts))
+                if card is disk:
+                    for sector, record in records.items():
+                        self.assertEqual(sim.machine.sd.disk[sector], record)
+                sim.input(keys=2)
+                sim.run()
+                self.assertEqual(sim.state[:2], (d3ox.STOPPED, 5))
+                self.assertEqual(word(sim.machine.a11, names["closes"]), attempts)
 
     def test_switch_modes_in_the_same_app_directory(self):
         with tempfile.TemporaryDirectory(dir="tmp") as folder:
@@ -122,7 +155,13 @@ class WirelessAppTests(unittest.TestCase):
             )
             image = app / "build/wireless.3dox"
             env = os.environ.copy()
-            for var in ("MAKEFLAGS", "MAKEOVERRIDES", "MFLAGS", "D3_WIRELESS"):
+            for var in (
+                "MAKEFLAGS",
+                "MAKEOVERRIDES",
+                "MFLAGS",
+                "D3_WIRELESS",
+                "D3_WIFI_ADAPTER",
+            ):
                 env.pop(var, None)
 
             def build(*flags):
@@ -168,7 +207,24 @@ class WirelessAppTests(unittest.TestCase):
                 "D3_WIFI_BUILD=build/wireless-wifi",
                 f"D3_SOURCES={setup} {adapter}",
             )
-            self.check_settings(app / "build/settings.3dox")
+            disk = self.check_settings(app / "build/settings.3dox")
+            source = Path("3ds/examples/wifi/main.c").resolve()
+            mock = Path("3ds/tests/wifi_profile.c").resolve()
+            flags = (
+                "D3_WIRELESS=wifi",
+                "D3_APP=status",
+                "D3_WIFI_BUILD=build/wireless-wifi",
+                f"D3_SOURCES={source}",
+            )
+            status = app / "build/status.3dox"
+            build(*flags, f"D3_WIFI_ADAPTER={mock}")
+            self.check_status_app(status, disk)
+            build(*flags, "D3_WIFI_ADAPTER=")
+            with Simulator(status) as sim:
+                sim.machine.sd.disk = disk
+                sim.run(frames=4)
+                self.assertIn(b"Wi-Fi status Wi-Fi off", sim.log)
+                self.assertFalse(sim.machine.sd.writes)
 
 
 if __name__ == "__main__":

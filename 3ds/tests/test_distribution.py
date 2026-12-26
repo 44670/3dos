@@ -21,6 +21,8 @@ class DistributionTests(unittest.TestCase):
         files = {f"wireless/{name}" for name in kit.WIRELESS}
         self.assertEqual(len(files), len(kit.WIRELESS))
         self.assertIn("wireless/wifi/d3_tcp.h", files)
+        for name in ("d3_wifi.h", "adapter.h", "saved.c", "status.c"):
+            self.assertIn(f"wireless/wifi/{name}", files)
         self.assertIn("wireless/firmware/station.c", files)
         with (
             zipfile.ZipFile(BUILD / "3dos-source.zip") as source,
@@ -32,9 +34,28 @@ class DistributionTests(unittest.TestCase):
                 self.assertEqual(source.read("3dos/3ds/" + name), data)
                 self.assertEqual((BUILD / "sdk" / name).read_bytes(), data)
                 self.assertEqual(dev.read("3dos/build/sdk/" + name), data)
+            for name in ("wifi/Makefile", "wifi/main.c", "menu/wifi/Makefile"):
+                path = Path("3ds/examples", name)
+                for archive in (source, dev):
+                    self.assertEqual(
+                        archive.read("3dos/" + str(path)), path.read_bytes()
+                    )
         for name in ("3dos-portable.zip", "3dos-sd.zip"):
             with zipfile.ZipFile(BUILD / name) as archive:
                 self.assertFalse(any("/wireless/" in f for f in archive.namelist()))
+        excluded = {
+            "wifi.dat",
+            "wifi.seed",
+            "libd3wifi.a",
+            "libd3wifi-settings.a",
+            "wifi.3dox",
+            "wifi-status.3dox",
+        }
+        for kind in ("source", "kit", "portable", "sd"):
+            with zipfile.ZipFile(BUILD / f"3dos-{kind}.zip") as archive:
+                self.assertFalse(
+                    excluded.intersection(Path(f).name for f in archive.namelist())
+                )
 
     def test_default_workspace_builds_only_the_shared_sdk(self):
         metadata = json.loads(

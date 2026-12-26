@@ -33,7 +33,9 @@ WIRELESS = (
     "wifi/Cargo.lock",
     "wifi/Cargo.toml",
     "wifi/README.md",
+    "wifi/adapter.h",
     "wifi/d3_tcp.h",
+    "wifi/d3_wifi.h",
     "wifi/netif.h",
     "wifi/port.mk",
     "wifi/port/entropy.h",
@@ -43,6 +45,7 @@ WIRELESS = (
     "wifi/port/target.h",
     "wifi/protection.c",
     "wifi/protection.h",
+    "wifi/saved.c",
     "wifi/security.c",
     "wifi/security.h",
     "wifi/setup/main.c",
@@ -54,6 +57,7 @@ WIRELESS = (
     "wifi/src/poll.rs",
     "wifi/station.c",
     "wifi/station.h",
+    "wifi/status.c",
     "wifi/tests/ap.c",
     "wifi/tests/ap.h",
     "wifi/tests/arm.c",
@@ -142,6 +146,9 @@ def source_files():
             "3ds/examples/menu/sticks.h",
             "3ds/examples/menu/subsystems.c",
             "3ds/examples/menu/subsystems.h",
+            "3ds/examples/menu/wifi/Makefile",
+            "3ds/examples/wifi/Makefile",
+            "3ds/examples/wifi/main.c",
         )
     }
     files.update(SHARED.values())

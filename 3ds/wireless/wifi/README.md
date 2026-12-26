@@ -35,9 +35,50 @@ make d3app D3_WIRELESS=none
 Guard the include and calls with `#ifdef D3_WIRELESS_WIFI` for a common
 source tree. A port can set `D3_WIFI_SOURCES` to additional driver C or
 object files for Wi-Fi builds. The source kit contains the protocol stack.
-The target supplies the radio and the session setup described below.
-Calls return `D3_TCP_OFFLINE` until the link starts. Building an app never
-starts the radio or supplies network credentials.
+The target supplies a radio adapter. TCP calls return `D3_TCP_OFFLINE`
+until the link starts. Building an app never starts the radio or supplies
+network credentials.
+
+## Use the network saved in Menu
+
+Applications can read [Wi-Fi status](d3_wifi.h) and use the saved network.
+The settings app in Menu owns discovery, password entry, profile changes
+and deletion. Reading status performs no I/O and never starts the radio.
+
+```c
+#include "d3_tcp.h"
+#include "d3_wifi.h"
+
+int lookup_example(uint32_t *address)
+{
+    int rc = d3_3ds_wifi_open_saved(NULL);
+    if (rc < 0) return rc;
+    rc = d3_dns_resolve_ipv4("example.com", address, 1, 5000);
+    d3_3ds_wifi_close();
+    return rc;
+}
+```
+
+Open on core 0 at the point where the application needs a connection.
+It blocks through association and DHCP. An optional cancellation callback
+may service input while joining. Keep it out of network calls. Use
+`d3_tcp_poll(NULL, 0, 0)` regularly while idle. Close sockets before closing
+the link. Repeated closes are safe. A second open on a live link returns
+`D3_TCP_BUSY`.
+
+| `d3_3ds_wifi_status()` | Meaning |
+| --- | --- |
+| `D3_WIFI_OFF` | No active session |
+| `D3_WIFI_CONNECTING` | Joining or waiting for DHCP |
+| `D3_WIFI_ONLINE` | The current link has an IPv4 lease |
+| `D3_WIFI_DISCONNECTED` | The link was lost or the last attempt failed |
+| `D3_WIFI_NOT_CONFIGURED` | Open found no saved network |
+
+The status reflects the last network service pass. An IPv4 lease alone
+does not establish Internet access. Opening advances the per-card seed
+without changing the profile. On a build without a saved-network adapter,
+open returns `D3_TCP_OFFLINE` without reading the card. A custom transport
+can continue to use `wifi_net_attach` and the TCP API independently.
 
 ## Resolve a name to IPv4
 
@@ -181,6 +222,14 @@ clock wrap, link loss and closing with an unresponsive peer.
 The ARM guest uses Linux system calls only in the test harness.
 
 ## Driver integration
+
+For saved-network apps, set `D3_WIFI_ADAPTER` to an ARM archive implementing
+[the adapter interface](adapter.h). The SDK reserves the radio, validates
+the profile and hands temporary credentials and a fresh seed to the adapter.
+It clears the buffers on return and calls the adapter's stop function on
+failed startup, close, exit and successful handoff. A handoff can run with
+interrupts masked. Always bound any pending work and turn off the hardware
+even if the AP is unreachable. The settings app uses a separate adapter.
 
 For a custom build, link the `port.mk` outputs `$(ARM_STATION)`, `$(ARM_NET)`
 and `$(ARM_LIBS)` in a linker group. Exclude the test programs. The security

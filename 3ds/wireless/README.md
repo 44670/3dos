@@ -16,13 +16,43 @@ are supplied separately.
 
 After installing the dependencies, run the optional integration test
 from the 3DOS repository root. It builds one app in both modes and boots
-the images in the ARM simulator. It uses a synthetic Ethernet link with
-no DHCP reply to check asynchronous polling and cancellation.
+the images in the ARM simulator. It checks asynchronous polling, handoff
+and cancellation with a synthetic link. A simulated card tests the Menu
+editor and the status screen separately.
 
 ```sh
 make 3ds sdk
 PYTHONPATH=3ds/tools:tmp/test-tools python3 3ds/tests/check_wireless.py
 ```
+
+## Use a saved network
+
+The [status example](../examples/wifi/main.c) uses the network selected
+in Menu. It displays the connection state and exits with B. Apps can
+call `d3_3ds_wifi_open_saved(NULL)` on core 0, use the TCP and DNS APIs
+after a successful open, then call `d3_3ds_wifi_close()`.
+[`d3_3ds_wifi_status()`](wifi/d3_wifi.h) reads the last observed state
+without starting the radio or reading the card. Service the link with
+`d3_tcp_poll(NULL, 0, 0)` between transfers.
+
+For hardware, supply a [saved-network adapter](wifi/adapter.h) and a
+separate [settings adapter](wifi/setup/setup.h). The examples look for
+`libd3wifi.a` and `libd3wifi-settings.a` in `refs/wireless` by default.
+To use another location, pass absolute paths with `D3_WIFI_ADAPTER` and
+`D3_WIFI_SETTINGS_ADAPTER`, respectively. After `make sdk`, run these
+commands from the repository root.
+
+```sh
+make -C 3ds/examples/wifi d3app
+make -C 3ds/examples/menu/wifi d3app
+```
+
+Each example puts its executable in its own `build` directory. The SDK
+links the local saved-network archive only when the app uses the session
+API. Pass `D3_WIFI_ADAPTER=` to disable it or use `D3_WIFI_SOURCES` for a
+custom transport. Without an adapter, opening a saved network returns
+`D3_TCP_OFFLINE`. The archives and both executables are local build
+products and are excluded from the default distributions.
 
 ## Radio ownership
 
@@ -76,8 +106,9 @@ The firmware has its own build so that ordinary app changes do not require
 the Xtensa compiler. The default SD package contains no wireless payload.
 The host and firmware must agree on the mailbox layout. Reserve 16 RX
 slots of 1604 bytes each. Keep a matching firmware image with the platform
-adapter when building an application. The settings build embeds the radio
-code in the executable. It never loads a separate firmware file from SD.
+adapter when building an application. Both example builds embed the
+adapter's radio code in the executable. Neither loads a separate
+firmware file from SD.
 
 A New 3DS with a separate platform adapter joined an ESP32-S31 access
 point and verified DHCP and 2 MiB TCP echoes over WPA2 and WPA3. The

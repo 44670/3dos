@@ -5,6 +5,7 @@
 #include <3dos.h>
 #include "wireless/radio.h"
 #include "d3_tcp.h"
+#include "d3_wifi.h"
 #include "netif.h"
 #include "station.h"
 
@@ -33,13 +34,20 @@ int32_t wifi_net_write(const uint8_t *data, size_t len)
 static int check_link(void)
 {
     const uint8_t mac[6] = {2, 0, 0, 0, 0, 1};
-    if (wifi_stage() != WIFI_OFF || d3_tcp_poll(NULL, 0, 0) != D3_TCP_OFFLINE)
+    if (wifi_stage() != WIFI_OFF || d3_3ds_wifi_status() != D3_WIFI_OFF ||
+        d3_tcp_poll(NULL, 0, 0) != D3_TCP_OFFLINE)
         return 1;
     // Synthetic link without a DHCP server. No radio access.
     if (wifi_net_start(mac, 1234)) return 2;
+    uint32_t ip;
+    uint16_t local;
+    if (d3_3ds_wifi_status() != D3_WIFI_CONNECTING ||
+        d3_dns_resolve_ipv4("192.0.2.1", &ip, 1, 10) != 1 ||
+        ((uint8_t *)&ip)[0] != 192 || ((uint8_t *)&ip)[3] != 1) return 8;
     if (d3_tcp_connect_async("::1", 80) != D3_TCP_INVALID) return 3;
     d3_pollfd p = {.fd = d3_tcp_connect_async("192.0.2.1", 80), .events = D3_POLLOUT};
     if (p.fd <= 0 || writes) return 4;
+    if (d3_tcp_getsockname(p.fd, &ip, &local) != D3_TCP_AGAIN || writes) return 9;
     if (d3_tcp_poll(&p, 1, 0) || p.revents || p.error || !writes) return 5;
     if (d3_tcp_send(p.fd, "x", 1, 0) != D3_TCP_AGAIN) return 6;
     if (d3_tcp_close(p.fd) || d3_tcp_poll(&p, 1, 0) != 1 ||

@@ -4,6 +4,20 @@
 #include <stdlib.h>
 #include "profile.h"
 
+static bool write_profile(const WifiProfile *network)
+{
+    SavedWifi file={.version={'D','3','W','1'}};
+    if (network) {
+        if (!valid_profile(network)) return false;
+        file.network=*network;
+        memset(file.network.ssid+network->ssid_len,0,32-network->ssid_len);
+        memset(file.network.pass+network->pass_len,0,64-network->pass_len);
+    }
+    int rc=d3_replace_file(PROFILE_FILE,&file,sizeof(file));
+    wipe(&file,sizeof(file));
+    return rc==0;
+}
+
 #define BG D3_RGB(19,23,38)
 #define CARD D3_RGB(35,44,65)
 #define FOCUS D3_RGB(33,69,77)
