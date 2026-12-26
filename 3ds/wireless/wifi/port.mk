@@ -7,19 +7,20 @@ HOSTAP ?= refs/research/wpa_supplicant-2.12.2
 WOLF ?= refs/research/wolfssl
 DEVKITPRO ?= /opt/devkitpro
 CROSS ?= $(DEVKITPRO)/devkitARM/bin/arm-none-eabi-
+NIGHTLY ?= nightly
 TARGET := armv6-none-eabihf
 NET := $(abspath $(OUT))/net
 MANIFEST := $(WIFI)/Cargo.toml
 CARGO_IN := $(MANIFEST) $(WIFI)/Cargo.lock $(WIFI)/port.mk $(wildcard $(WIFI)/src/*.rs)
 RUST_ENV := CARGO_TARGET_DIR=$(NET)
-RUST_FLAGS = -Ctarget-cpu=mpcore -Cpanic=abort -Cdebuginfo=0 --remap-path-prefix=$(CURDIR)=. --remap-path-prefix=$(HOME)/.cargo=/cargo
-RUST_FLAGS += --remap-path-prefix=$(abspath $(WIFI))=/wifi --remap-path-prefix=$(shell rustc +nightly --print sysroot)=/rust
+RUST_FLAGS = -Ctarget-cpu=mpcore -Cpanic=abort -Cdebuginfo=0 --remap-path-prefix=$(CURDIR)=. --remap-path-prefix=$(or $(CARGO_HOME),$(HOME)/.cargo)=/cargo
+RUST_FLAGS += --remap-path-prefix=$(abspath $(WIFI))=/wifi --remap-path-prefix=$(shell rustc +$(NIGHTLY) --print sysroot)=/rust
 NATIVE_NET := $(NET)/release/libd3_tcp.a
 ARM_NET := $(NET)/$(TARGET)/release/libd3_tcp.a
 $(NATIVE_NET): $(CARGO_IN)
 	$(RUST_ENV) cargo build --manifest-path $(MANIFEST) --release --locked
 $(ARM_NET): $(CARGO_IN)
-	$(RUST_ENV) RUSTFLAGS="$(RUST_FLAGS)" cargo +nightly build --manifest-path $(MANIFEST) --release --locked \
+	$(RUST_ENV) RUSTFLAGS="$(RUST_FLAGS)" cargo +$(NIGHTLY) build --manifest-path $(MANIFEST) --release --locked \
 	  -Zbuild-std=core -Zbuild-std-features=compiler-builtins-mem --target $(TARGET)
 
 ARCH := -mcpu=mpcore -marm -mfpu=vfp -mfloat-abi=hard -mtp=soft -mno-unaligned-access
@@ -39,7 +40,7 @@ $(WOLF)/configure:
 	cd $(WOLF) && bash autogen.sh
 
 WARN := -Wall -Wextra -Werror
-BASE := -std=gnu11 -Os -g -ffunction-sections -fdata-sections -I$(WIFI)
+BASE := -std=gnu11 -Os -g -ffile-prefix-map=$(abspath $(HOSTAP))=/wpa -ffile-prefix-map=$(abspath $(WIFI))=/wifi -ffunction-sections -fdata-sections -I$(WIFI)
 WP := $(HOSTAP)/src
 WPA_FLAGS := -isystem $(WP) -isystem $(WP)/utils -DCONFIG_SAE -DCONFIG_SHA256 -DCONFIG_ECC \
     -DCONFIG_NO_RANDOM_POOL -DCONFIG_NO_RC4 -DCONFIG_NO_TKIP -DCONFIG_NO_VLAN \
@@ -90,6 +91,22 @@ $(OUT)/test-tcp: $(WIFI)/tests/tcp.c $(OUT)/pc/tests/ap.o $(PC_STA) $(WPA_PC_OBJ
 	$(CC) $(BASE) $(WARN) $(SLIRP_CFLAGS) -Wl,--gc-sections $(filter %.c %.o %.a,$^) -lcrypto $(SLIRP_LIBS) -lpthread -ldl -lm -o $@
 
 PORTLIBS := $(DEVKITPRO)/portlibs/3ds
+# A release can build just the required mbedTLS modules from pinned sources.
+# Other source builds use the devkitPro port as before.
+ifneq ($(strip $(MBEDTLS)),)
+MBED_FLAGS := -I$(MBEDTLS)/include -DMBEDTLS_CONFIG_FILE='"mbed_config.h"'
+MBED_OBJECTS := $(addprefix $(OUT)/mbed/,constant_time.o hmac_drbg.o md.o platform_util.o sha256.o)
+$(OUT)/mbed/%.o: $(MBEDTLS)/library/%.c $(WIFI)/port/mbed_config.h $(WIFI)/port.mk
+	@mkdir -p $(@D)
+	$(CROSS)gcc $(ARCH) -Os -ffunction-sections -fdata-sections -I$(WIFI)/port $(MBED_FLAGS) -c $< -o $@
+$(OUT)/libmbedcrypto.a: $(MBED_OBJECTS)
+	$(CROSS)ar rcsD $@ $^
+$(OUT)/arm/port/os.o: ARM_FLAGS += $(MBED_FLAGS)
+$(OUT)/arm/port/os.o: $(WIFI)/port/mbed_config.h
+arm $(OUT)/test-rsn-arm $(OUT)/test-tcp-arm: $(OUT)/libmbedcrypto.a
+else
+$(OUT)/arm/port/os.o: ARM_FLAGS += -I$(PORTLIBS)/include
+endif
 ARM_AUTH := $(ARM_STA) $(OUT)/arm/port/os.o $(WPA_ARM_OBJS)
 ARM_AP := $(OUT)/arm/tests/ap.o $(addprefix $(OUT)/arm/ap/,wpa_auth.o wpa_auth_ie.o pmksa_cache_auth.o)
 ARM_STATION := $(OUT)/libstation.a
@@ -97,8 +114,7 @@ ARM_STATION := $(OUT)/libstation.a
 arm: $(ARM_STATION) $(ARM_NET) $(WOLFLIB)
 $(ARM_STATION): $(ARM_AUTH)
 	$(CROSS)ar rcs $@ $^
-ARM_LIBS := $(WOLFLIB) -L$(PORTLIBS)/lib -lmbedcrypto -lm
-$(OUT)/arm/port/os.o: ARM_FLAGS += -I$(PORTLIBS)/include
+ARM_LIBS := $(WOLFLIB) $(if $(MBEDTLS),$(OUT)/libmbedcrypto.a,-L$(PORTLIBS)/lib -lmbedcrypto) -lm
 .PHONY: check-arm
 check-arm: $(OUT)/test-rsn-arm
 	qemu-arm -cpu arm11mpcore $<

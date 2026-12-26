@@ -45,9 +45,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            3dos/build/wireless/wifi-station.bin
-            3dos/build/wireless/wifi-station.sha256
-          key: wifi-station-${{ env.XTENSA_VERSION }}-${{ env.XTENSA_SHA256 }}-${{ hashFiles('3dos/3ds/wireless/firmware/Makefile', '3dos/3ds/wireless/firmware/*.c', '3dos/3ds/wireless/firmware/*.h', '3dos/3ds/wireless/firmware/*.ld') }}
+            3dos/build/wireless/wifi.bin
+            3dos/build/wireless/wifi.sha256
+          key: wifi-image-${{ env.XTENSA_VERSION }}-${{ env.XTENSA_SHA256 }}-${{ hashFiles('3dos/3ds/wireless/firmware/Makefile', '3dos/3ds/wireless/firmware/*.c', '3dos/3ds/wireless/firmware/*.h', '3dos/3ds/wireless/firmware/*.ld', '3dos/3ds/wireless/firmware/*.S') }}
 
       - name: Download Xtensa and build the Wi-Fi station on a cache miss
         if: steps.wifi.outputs.cache-hit != 'true'
@@ -57,18 +57,18 @@ jobs:
             "https://github.com/espressif/crosstool-NG/releases/download/esp-${XTENSA_VERSION}/xtensa-esp-elf-${XTENSA_VERSION}-x86_64-linux-gnu.tar.xz"
           echo "$XTENSA_SHA256  $archive" | sha256sum --check --strict
           tar -xJf "$archive" -C "$RUNNER_TEMP"
-          make -B -C 3dos/3ds/wireless/firmware FW_OUT="$GITHUB_WORKSPACE/3dos/build/wireless" \
-            XTENSA="$RUNNER_TEMP/xtensa-esp-elf/bin/xtensa-esp32-elf-"
-          cd 3dos/build/wireless
-          sha256sum wifi-station.bin >wifi-station.sha256
+          cd 3dos
+          XTENSA="$RUNNER_TEMP/xtensa-esp-elf/bin/xtensa-esp32-elf-" python3 3ds/tools/wifi_release.py --compile
 
-      - name: Verify the Wi-Fi station image
-        working-directory: 3dos/build/wireless
-        run: |
-          sha256sum wifi-station.bin | cmp - wifi-station.sha256
-          bytes=$(stat -c %s wifi-station.bin)
-          (( bytes > 0 && bytes <= 4096 && bytes % 4 == 0 ))
-          cat wifi-station.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the complete Wi-Fi image against the firmware sources
+        working-directory: 3dos
+        run: python3 3ds/tools/wifi_release.py --verify >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Cache pinned Wi-Fi source archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: 3dos/build/wireless/downloads
+          key: wifi-sources-${{ hashFiles('3dos/3ds/tools/wifi_release.py') }}
 
       - name: Cache the 3DS toolchain, Rust, Unicorn and race asset tools
         id: tools
@@ -100,14 +100,15 @@ jobs:
           path: |
             .cargo/registry/index
             .cargo/registry/cache
-          key: 3ds-crates-${{ env.NIGHTLY }}-${{ hashFiles('3dos/Cargo.lock', '3dos/3ds/Cargo.lock', 'wemu-public-git/3ds/Cargo.lock') }}
+          key: 3ds-crates-${{ env.NIGHTLY }}-${{ hashFiles('3dos/Cargo.lock', '3dos/3ds/Cargo.lock', '3dos/3ds/wireless/wifi/Cargo.lock', 'wemu-public-git/3ds/Cargo.lock') }}
           restore-keys: |
             3ds-crates-${{ env.NIGHTLY }}-
 
-      - name: Build race.3dox and the SD package, then boot it in the ARM simulator
+      - name: Build Wi-Fi, race.3dox and the SD package, then boot it in the ARM simulator
         id: package
         env:
           PYTHONPATH: ${{ github.workspace }}/3dos/tmp/test-tools
+          D3_WIFI_VERIFY_CACHE: "1"
         run: |
           make -C 3dos check-release
           echo "wemu=$(git -C wemu-public-git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -152,6 +153,8 @@ jobs:
           Download **$zip** and extract it to the root of your Nintendo 3DS SD card.
           Keep your existing **boot.firm**. Hold **START** at power-on and select **3dos.firm** in Luma3DS.
           Open **race.3dox** for Exozone Racing. Hold **A** to accelerate and press **SELECT** to return to the browser.
+
+          Use **START → Wi-Fi** on New 3DS. [First-time setup and SDK instructions]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/3ds/wireless/README.md) cover the per-card seed and the prebuilt \`3dos/__sys/libd3wifi.a\`. App developers can link it without Xtensa.
 
           [Quick start]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md#quick-start)
 

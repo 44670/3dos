@@ -27,6 +27,12 @@ int32_t d3_3ds_wifi_status(void);
 int32_t d3_3ds_wifi_open_saved(bool (*cancel)(void));
 void d3_3ds_wifi_close(void);
 
+/* Set the data TX rate after opening a saved network. Return the nearest
+ * supported Mb/s, preferring the lower rate on ties, or a D3_NET_* error.
+ * Zero requests the 2 Mb/s default. A negative argument is invalid.
+ * Applies to future frames in this session only. */
+int d3_3ds_wifi_set_tx_rate(int mbps);
+
 #ifdef __cplusplus
 }
 #endif

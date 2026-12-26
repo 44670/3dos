@@ -401,3 +401,9 @@ int wifi_transmit(const uint8_t *ethernet, size_t n)
     if (!network_type(type)) return -1;
     return send_data(ethernet,type,ethernet+14,n-14) ? -1 : (int)n;
 }
+
+unsigned wifi_station_rates(const uint8_t **rates_out)
+{
+    *rates_out = sta.common;
+    return sta.stage == WIFI_ONLINE ? sta.rate_count : 0;
+}

@@ -48,6 +48,7 @@ The shared [SDK](sdk/README.md) builds with `cargo build` or `make`. Run `make 3
 - [General SDK guide](docs/SDK_GENERAL_GUIDE.md) — Portable game code, input and rendering
 - [Nintendo 3DS SDK guide](3ds/docs/SDK_3DS_GUIDE.md) — Build a 3DOX, try the demos and tune performance
 - [Debug over USB and transfer files](3ds/docs/USB_DEBUG.md)
+- [Wi-Fi setup and application development](3ds/wireless/README.md) — Use **START → Wi-Fi** on New 3DS and link the prebuilt library from the SD ZIP without Xtensa
 - [Build and test 3DOS](3ds/docs/BUILD_AND_TEST.md)
 
 ## License

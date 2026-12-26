@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 
 import d3ox
 import kit
+import wifi_release
 
 OUTPUT = Path("build/3dos-3ds-copy-to-sd.zip")
 PLAYER = "3dos/subsystems/wemu.3dox"
@@ -41,6 +42,18 @@ connection dims both screens.
 Use the D-pad and A or tap a row. B goes up. X refreshes. Press START for
 brightness, DSpico USB debugging, the input monitor or stick calibration.
 Only connect USB debugging to a trusted computer.
+
+On a New 3DS with an AR6014, choose START > Wi-Fi to set up a 2.4 GHz
+WPA2 or WPA3 Personal network. The radio turns off on exit. Keep wifi.dat
+and wifi.seed on your card. The saved password is in clear text.
+Before the first connection on a new card, run this once from the SD root
+on a computer with Python 3. Existing seeds must be preserved.
+
+python3 -c 'import secrets; open("3dos/__sys/wifi.seed", "xb").write(secrets.token_bytes(64))'
+
+For app development, copy 3dos/__sys/libd3wifi.a to build/sdk/lib/ in the
+matching 3DOS checkout after make sdk. Set D3_WIRELESS=wifi in the app.
+No Xtensa tools are required to link the library.
 
 Open hello.3dox for Piano, 3D Orbit and the input monitor. Y returns to the
 demo list. SELECT returns to the file browser. In 3D Orbit, tilt with the
@@ -181,9 +194,8 @@ def player_sources(root, rev):
     return files
 
 
-def dependency_notices(player, nightly):
+def dependency_notices(cargo, nightly):
     """Verify locked crates and collect their licenses without bundling code."""
-    cargo = player / "3ds"
     lock = tomllib.loads((cargo / "Cargo.lock").read_text())
     hashes = {
         (p["name"], p["version"]): p["checksum"]
@@ -279,10 +291,20 @@ def build(root, rev, nightly):
             env.pop(var, None)
         make = ["make", "-s", "-j2", "NIGHTLY=" + nightly]
         subprocess.run(
-            [*make, "build/3dos.firm", "build/menu.3dox", "build/hello.3dox", "race"],
+            [
+                *make,
+                "build/3dos.firm",
+                "build/menu.3dox",
+                "build/hello.3dox",
+                "race",
+                "sdk",
+            ],
             cwd=stage / "3dos",
             env=env,
             check=True,
+        )
+        wifi_files, wifi_notices = wifi_release.build(
+            stage / "3dos", make, env, nightly, dependency_notices
         )
         player_workspace(stage, sources)
         subprocess.run(
@@ -308,13 +330,15 @@ def build(root, rev, nightly):
                     b"The wemu source retains its Apache 2.0 license."
                 ),
                 sources["LICENSE"],
-                dependency_notices(player, nightly),
+                dependency_notices(player / "3ds", nightly),
+                wifi_notices,
             ]
         )
         base = stage / "3dos"
         out = base / "build"
         font = base / "vendor/fusion-pixel"
         files = {
+            **wifi_files,
             WINMINE: game,
             "luma/payloads/3dos.firm": (out / "3dos.firm").read_bytes(),
             "3dos/menu.3dox": (out / "menu.3dox").read_bytes(),

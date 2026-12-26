@@ -23,6 +23,9 @@ typedef struct {
     uint32_t consumed, produced, length[WLAN_SLOTS];
     uint32_t received, skipped, bad, overflow, acked, missed;
     uint32_t rx_status[2], tx_status[2];
+    // The host selects a rate code for each TX. The target publishes
+    // the supported set at startup and the actual descriptor code on TX.
+    uint32_t rates, request_code, tx_code;
 } WlanExchange;
 
 enum { WLAN_RX_COUNT=8, WLAN_RX_ROOM=2048 };

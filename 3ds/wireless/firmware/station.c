@@ -129,9 +129,7 @@ LOCAL void receive(volatile WlanExchange *x, volatile WlanReceive *packet,
     x->produced=seq+1;
 }
 
-// Keep the windowed entry at byte zero and all calls inside this image
-// PC-relative. The host can place the image in any aligned code window.
-__attribute__((section(".text.station_entry")))
+// Enter after the platform has selected the channel and allocated the DMA ring.
 void wlan_station(volatile WlanExchange *x, const volatile uint8_t *tx,
                   volatile uint32_t *rx, WlanSend send)
 {

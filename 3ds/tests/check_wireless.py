@@ -16,6 +16,23 @@ from sdk_fixture import symbols
 
 
 class WirelessAppTests(unittest.TestCase):
+    def test_station_rates(self):
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            binary = Path(folder) / "rates"
+            subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    "-Wall",
+                    "-Werror",
+                    "3ds/tests/wifi_rates.c",
+                    "-o",
+                    binary,
+                ],
+                check=True,
+            )
+            subprocess.run([binary], check=True)
+
     def check_settings(self, image):
         def step(sim, key=0, point=None, frames=1):
             sim.input(keys=key, touch=point)
@@ -161,6 +178,7 @@ class WirelessAppTests(unittest.TestCase):
                 "MFLAGS",
                 "D3_WIRELESS",
                 "D3_WIFI_ADAPTER",
+                "D3_WIFI_LIB",
             ):
                 env.pop(var, None)
 
@@ -169,6 +187,7 @@ class WirelessAppTests(unittest.TestCase):
                     "make",
                     "-sj4",
                     "d3app",
+                    "D3_WIFI_LIB=",  # Exercise the source port and mock transports.
                     f"D3_SDK={Path('build/sdk').resolve()}",
                     *flags,
                 ]

@@ -23,23 +23,19 @@ D3_WIRELESS ?= none
 include $(D3_SDK)/3dos.mk
 ```
 
-For an SDK without built-in wireless rules, extract the source kit in the
-application directory and add `include 3ds/wireless/wireless.mk` after
-`3dos.mk`. See [wireless.mk](../wireless.mk). Build with the dependencies
-listed below.
+[Install the prebuilt ARM archive from the latest SD ZIP](../README.md#build-an-application-without-xtensa)
+to build without Xtensa, wpa_supplicant or wolfSSL source trees.
 
 ```sh
-make d3app
-make d3app D3_WIRELESS=wifi HOSTAP=/path/to/wpa_supplicant-2.12.2 WOLF=/path/to/wolfssl
+make d3app D3_WIRELESS=wifi
 make d3app D3_WIRELESS=none
 ```
 
 Guard the include and calls with `#ifdef D3_WIRELESS_WIFI` for a common
-source tree. A port can set `D3_WIFI_SOURCES` to additional driver C or
-object files for Wi-Fi builds. The source kit contains the protocol stack.
-The target supplies a radio adapter. Network calls return `D3_NET_OFFLINE`
-until the link starts. Building an app never starts the radio or supplies
-network credentials.
+source tree. To opt into a [source build](#build-and-test), pass
+`D3_WIFI_LIB=` and supply a [driver](#driver-integration).
+A port can set `D3_WIFI_SOURCES` to additional driver C or object files.
+Opening a saved connection without an adapter returns `D3_NET_OFFLINE`.
 
 ## Use the network saved in Menu
 
@@ -251,6 +247,26 @@ returns `D3_TCP_AGAIN` if no progress is possible. Close invalidates the
 handle. Continue polling to complete the FIN exchange. The stack reclaims
 unacknowledged closes after 30 seconds.
 
+## Select a transmit rate
+
+After a successful `d3_3ds_wifi_open_saved()`, call
+`int d3_3ds_wifi_set_tx_rate(int mbps)` on core 0. The default is 2 Mb/s
+CCK. The OFDM choices are 6, 9, 12, 18, 24, 36, 48 and 54 Mb/s. Only
+rates supported by both the chip and the selected access point qualify.
+The nearest available rate wins, with ties going to the lower rate.
+
+```c
+int selected = d3_3ds_wifi_set_tx_rate(20);  // 18 when available
+```
+
+The return value is the selected physical rate in Mb/s. Pass zero to
+restore the default. Negative input returns `D3_NET_INVALID`. Without an
+active saved session the call returns `D3_NET_OFFLINE`. An error leaves
+the last selection intact. Only subsequent data frames use the new rate.
+This setting leaves management traffic and the receive path unchanged.
+Closing Wi-Fi discards it. Application throughput also depends on signal
+quality, retries and SDIO transfers.
+
 ## Build and test
 
 Run from the repository root or a freshly extracted kit. Use a fresh build
@@ -260,8 +276,7 @@ development files. The ARM builds use devkitARM, the 3DS mbedTLS port,
 Rust nightly with rust-src, autoconf, automake, libtool and qemu-arm.
 
 ```sh
-WIFI=3dos/wifi
-test -f "$WIFI/port.mk" || WIFI=3ds/wireless/wifi
+WIFI=3ds/wireless/wifi
 mkdir -p refs/research
 curl -fL https://w1.fi/releases/wpa_supplicant-2.12.2.tar.gz -o refs/research/wpa.tar.gz
 echo '69355cba5418b1beefbb0ab1dee8516ad863b19abab942b22535b6cd113012c5  refs/research/wpa.tar.gz' | sha256sum -c -
@@ -291,7 +306,7 @@ The ARM guest uses Linux system calls only in the test harness.
 
 ## Driver integration
 
-For saved-network apps, set `D3_WIFI_ADAPTER` to an ARM archive implementing
+For a custom saved-network driver, set `D3_WIFI_ADAPTER` to an ARM archive implementing
 [the adapter interface](adapter.h). The SDK reserves the radio, validates
 the profile and hands temporary credentials and a fresh seed to the adapter.
 It clears the buffers on return and calls the adapter's stop function on

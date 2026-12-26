@@ -22,7 +22,8 @@ Run `make build/3dos.firm` to build the Luma payload alone. It includes the [USB
 
 ### Optional Wi-Fi
 
-Application builds default to `D3_WIRELESS=none`. To use the experimental
+App developers can [extract `3dos/__sys/libd3wifi.a` from the latest SD ZIP](../wireless/README.md#build-an-application-without-xtensa)
+and link it without installing Xtensa. Application builds default to `D3_WIRELESS=none`. To use the experimental
 [IPv4 sockets](../wireless/wifi/README.md), set `D3_WIRELESS := wifi`
 before including `3dos.mk` or run `make d3app D3_WIRELESS=wifi` in the app.
 The [status example](../examples/wifi/main.c) opens the network saved in

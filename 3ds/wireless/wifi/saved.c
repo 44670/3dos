@@ -67,3 +67,14 @@ void d3_3ds_wifi_close(void)
     if (wifi_saved_state==D3_WIFI_ONLINE) release();
 #endif
 }
+
+int d3_3ds_wifi_set_tx_rate(int mbps)
+{
+    __d3_core0();
+    if (mbps < 0) return D3_NET_INVALID;
+#ifdef D3_WIFI_HAS_ADAPTER
+    if (wifi_saved_state == D3_WIFI_ONLINE && wifi_net_status() == 1)
+        return wifi_adapter_set_rate(mbps);
+#endif
+    return D3_NET_OFFLINE;
+}

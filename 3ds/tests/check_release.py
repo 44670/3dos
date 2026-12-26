@@ -11,6 +11,7 @@ from pathlib import Path
 
 import d3ox
 import release
+import wifi_release
 from fixture import BASE, BOOT, MENU_BASE, fat_card, u32, word
 from power_fixture import Power
 from sdk_fixture import App, pages
@@ -54,6 +55,8 @@ class ReleaseTests(unittest.TestCase):
                 PLAYER,
                 GAMES,
                 WINMINE,
+                wifi_release.SETTINGS,
+                wifi_release.LIBRARY,
                 "3dos/README.txt",
                 "3dos/COPYING.txt",
                 "3dos/fonts/mono12.bin",
@@ -67,7 +70,16 @@ class ReleaseTests(unittest.TestCase):
         )
         self.assertIn(b"winmine.exe", files[GAMES])
         self.assertIn(b"race.3dox", files["3dos/README.txt"])
-        for name in (MENU, KEYS, RACE, PLAYER):
+        image = wifi_release.firmware(wifi_release.FIRMWARE, verify=True)
+        adapter = files[wifi_release.LIBRARY]
+        self.assertTrue(adapter.startswith(b"!<arch>\n"))
+        self.assertEqual(adapter.count(image), 1)
+        self.assertEqual(files[wifi_release.SETTINGS].count(image), 1)
+        self.assertIn(b"d3_3ds_wifi_set_tx_rate", adapter)
+        self.assertNotIn(b"WiFi password", adapter)
+        self.assertNotIn(image, files[MENU])
+        self.assertIn(b"libd3wifi.a", files["3dos/README.txt"])
+        for name in (MENU, KEYS, RACE, PLAYER, wifi_release.SETTINGS):
             image = files[name]
             d3ox.check(image)
             self.assertEqual(
@@ -75,7 +87,7 @@ class ReleaseTests(unittest.TestCase):
             )
             self.assertNotIn(b"/.rustup/toolchains/", image)
             self.assertNotIn(str(Path.cwd()).encode(), image)
-            if name != MENU:
+            if name not in (MENU, wifi_release.SETTINGS):
                 self.assertEqual(image[40:44], d3ox.ICON_MAGIC)
         # The travel wave table is generated at launch. Keep it out of
         # the payload and the BSS clear, but include it in the RAM budget.
@@ -96,7 +108,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn(Path(name).read_bytes(), copying)
         self.assertIn(b"GNU LESSER GENERAL PUBLIC LICENSE", copying)
         self.assertIn(b"Apache License", copying)
-        for crate in ("encoding_rs", "typed-path", "sha2", "dlmalloc"):
+        for crate in ("encoding_rs", "typed-path", "sha2", "dlmalloc", "smoltcp"):
             self.assertIn(f"https://crates.io/crates/{crate}/".encode(), copying)
         self.assertIn(
             b"https://github.com/44670/3dos/releases", files["3dos/README.txt"]

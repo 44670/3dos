@@ -36,3 +36,7 @@ int32_t d3_net_poll(d3_pollfd *fds, int32_t count, int32_t timeout) {
     (void)timeout;
     return active ? 0 : D3_NET_OFFLINE;
 }
+
+int wifi_adapter_set_rate(int mbps) {
+    return active && mbps >= 0 ? 2 : D3_NET_OFFLINE;
+}

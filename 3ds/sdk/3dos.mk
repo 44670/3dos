@@ -61,7 +61,15 @@ $(D3_TARGET).3dox: $(D3_TARGET).bin $(D3_TARGET).elf $(D3_PACK) $(D3_ICON)
 ifeq ($(D3_WIRELESS),wifi)
 D3_WIRELESS_ROOT ?= $(D3_SDK)/wireless
 D3_WIFI_DEPS ?= $(abspath $(D3_SDK)/../../refs/research)
-D3_WIFI_ADAPTER ?= $(if $(D3_WIFI_SOURCES),,$(wildcard $(abspath $(D3_SDK)/../../refs/wireless/libd3wifi.a)))
+# A custom adapter or transport selects a source build.
+ifeq ($(origin D3_WIFI_ADAPTER),undefined)
+ifeq ($(strip $(D3_WIFI_SOURCES)),)
+D3_WIFI_LIB ?= $(wildcard $(D3_SDK)/lib/libd3wifi.a)
+ifeq ($(strip $(D3_WIFI_LIB)),)
+D3_WIFI_ADAPTER ?= $(wildcard $(abspath $(D3_SDK)/../../refs/wireless/libd3wifi.a))
+endif
+endif
+endif
 HOSTAP ?= $(D3_WIFI_DEPS)/wpa_supplicant-2.12.2
 WOLF ?= $(D3_WIFI_DEPS)/wolfssl
 include $(D3_WIRELESS_ROOT)/wireless.mk

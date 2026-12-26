@@ -32,3 +32,5 @@ enum WifiStage wifi_stage(void);
 bool wifi_step(void);
 int wifi_receive(const uint8_t *mpdu, size_t len, uint8_t ethernet[WIFI_ETHERNET]);
 int wifi_transmit(const uint8_t *ethernet, size_t len);
+// Borrow the associated AP's rate set until the next station operation.
+unsigned wifi_station_rates(const uint8_t **rates_out);
