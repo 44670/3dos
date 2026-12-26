@@ -26,7 +26,17 @@ impl PollFd {
         if self.fd < 0 {
             return;
         }
-        let Ok(i) = net.index(self.fd) else {
+        if let Ok(i) = net.udp_index(self.fd) {
+            let udp = net.datagram(i);
+            if udp.can_recv() {
+                self.revents |= self.events & IN;
+            }
+            if net.iface.ipv4_addr().is_some() && udp.can_send() {
+                self.revents |= self.events & OUT;
+            }
+            return;
+        }
+        let Ok(i) = net.tcp_index(self.fd) else {
             self.revents = NVAL;
             self.error = INVALID;
             return;
@@ -62,7 +72,7 @@ impl PollFd {
 /// For positive count, fds must point to that many initialized, aligned C
 /// poll records exclusively owned by the caller until this call returns.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn d3_tcp_poll(fds: *mut PollFd, count: i32, ms: i32) -> i32 {
+pub unsafe extern "C" fn d3_net_poll(fds: *mut PollFd, count: i32, ms: i32) -> i32 {
     if count < 0
         || ms < -1
         || count as usize > isize::MAX as usize / size_of::<PollFd>()

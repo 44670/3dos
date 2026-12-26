@@ -5,6 +5,7 @@
 #include <3dos.h>
 #include "wireless/radio.h"
 #include "d3_tcp.h"
+#include "d3_udp.h"
 #include "d3_wifi.h"
 #include "netif.h"
 #include "station.h"
@@ -35,7 +36,7 @@ static int check_link(void)
 {
     const uint8_t mac[6] = {2, 0, 0, 0, 0, 1};
     if (wifi_stage() != WIFI_OFF || d3_3ds_wifi_status() != D3_WIFI_OFF ||
-        d3_tcp_poll(NULL, 0, 0) != D3_TCP_OFFLINE)
+        d3_net_poll(NULL, 0, 0) != D3_TCP_OFFLINE)
         return 1;
     // Synthetic link without a DHCP server. No radio access.
     if (wifi_net_start(mac, 1234)) return 2;
@@ -48,9 +49,17 @@ static int check_link(void)
     d3_pollfd p = {.fd = d3_tcp_connect_async("192.0.2.1", 80), .events = D3_POLLOUT};
     if (p.fd <= 0 || writes) return 4;
     if (d3_tcp_getsockname(p.fd, &ip, &local) != D3_TCP_AGAIN || writes) return 9;
-    if (d3_tcp_poll(&p, 1, 0) || p.revents || p.error || !writes) return 5;
+    int udp = d3_udp_open(0);
+    if (udp <= 0 || udp == p.fd || d3_udp_getsockname(udp, &ip, &local) != D3_NET_AGAIN) return 12;
+    d3_pollfd both[] = {p, {udp, D3_POLLIN | D3_POLLOUT, 1, 1}};
+    if (d3_net_poll(both, 2, 0) || both[0].revents || both[0].error ||
+        both[1].revents || both[1].error || !writes) return 5;
+    if (d3_udp_sendto(udp, "x", 1, ip, 3737, 0) != D3_NET_AGAIN ||
+        d3_udp_recvfrom(udp, NULL, 0, NULL, NULL, 0) != D3_NET_AGAIN) return 13;
+    if (d3_udp_close(udp) || d3_net_poll(both, 2, 0) != 1 ||
+        both[1].revents != D3_POLLNVAL || both[1].error != D3_NET_INVALID) return 14;
     if (d3_tcp_send(p.fd, "x", 1, 0) != D3_TCP_AGAIN) return 6;
-    if (d3_tcp_close(p.fd) || d3_tcp_poll(&p, 1, 0) != 1 ||
+    if (d3_tcp_close(p.fd) || d3_net_poll(&p, 1, 0) != 1 ||
         p.revents != D3_POLLNVAL || p.error != D3_TCP_INVALID) return 7;
     return 0;
 }
@@ -66,10 +75,10 @@ int main(void)
     d3_3ds_radio_release();
     if (stops!=1 || d3_3ds_radio_claim(stop_link)) return 11;
     if (rc) {
-        printf("TCP failed at step %d\n", rc);
+        printf("Network failed at step %d\n", rc);
         return rc;
     }
-    puts("TCP poll passed");
+    puts("TCP and UDP poll passed");
     // A missing menu leaves us running. A valid one takes over directly.
     if (d3_return_to_menu(0,NULL)>=0 || stops!=1) return 12;
     puts("Failed handoff kept the session");

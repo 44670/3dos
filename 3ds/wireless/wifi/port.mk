@@ -85,7 +85,8 @@ $(OUT)/test-rsn: $(WIFI)/tests/rsn.c $(WIFI)/tests/ap.h $(OUT)/pc/tests/ap.o $(P
 check-tcp: $(OUT)/test-tcp
 	$< 2
 	$< 3
-$(OUT)/test-tcp: $(WIFI)/tests/tcp.c $(OUT)/pc/tests/ap.o $(PC_STA) $(WPA_PC_OBJS) $(NATIVE_NET) $(WIFI)/d3_tcp.h $(WIFI)/netif.h
+NET_HEADERS := $(addprefix $(WIFI)/,d3_net.h d3_tcp.h d3_udp.h netif.h tests/datagram.h)
+$(OUT)/test-tcp: $(WIFI)/tests/tcp.c $(OUT)/pc/tests/ap.o $(PC_STA) $(WPA_PC_OBJS) $(NATIVE_NET) $(NET_HEADERS)
 	$(CC) $(BASE) $(WARN) $(SLIRP_CFLAGS) -Wl,--gc-sections $(filter %.c %.o %.a,$^) -lcrypto $(SLIRP_LIBS) -lpthread -ldl -lm -o $@
 
 PORTLIBS := $(DEVKITPRO)/portlibs/3ds
@@ -111,6 +112,6 @@ $(OUT)/test-tcp: $(WIFI)/tests/client.h $(WIFI)/tests/ap.h
 check-arm-tcp: $(OUT)/test-tcp $(OUT)/test-tcp-arm
 	$< 2 $(OUT)/test-tcp-arm
 	$< 3 $(OUT)/test-tcp-arm
-$(OUT)/test-tcp-arm: $(addprefix $(WIFI)/tests/,entry.S arm.c arm_tcp.c client.h ap.h) $(WIFI)/d3_tcp.h $(WIFI)/netif.h $(ARM_AP) $(ARM_AUTH) $(ARM_NET) $(WOLFLIB)
+$(OUT)/test-tcp-arm: $(addprefix $(WIFI)/tests/,entry.S arm.c arm_tcp.c client.h ap.h) $(NET_HEADERS) $(ARM_AP) $(ARM_AUTH) $(ARM_NET) $(WOLFLIB)
 	$(CROSS)gcc $(ARCH) $(BASE) $(WARN) -nostartfiles -Wl,-e,_start,--gc-sections,-z,noexecstack \
 	    $(filter %.c %.o %.S,$^) -Wl,--start-group $(ARM_NET) $(ARM_LIBS) -lc -lgcc -lnosys -Wl,--end-group -o $@

@@ -1,9 +1,11 @@
-# Wi-Fi station and TCP client
+# Wi-Fi station and IPv4 sockets
 
-Applications include [d3_tcp.h](d3_tcp.h). One foreground thread on core 0
-owns four outgoing IPv4 TCP sockets with 8 KiB buffers in each direction.
-The stack handles DHCPv4, ARP and DNS A queries. Pass a hostname or IPv4
-literal and a separate port. IPv6 literals return `D3_TCP_INVALID`.
+Include [d3_tcp.h](d3_tcp.h) for TCP and [d3_udp.h](d3_udp.h) for UDP.
+Both include [d3_net.h](d3_net.h) for DNS, errors and `d3_net_poll`.
+One foreground thread on core 0 owns four outgoing TCP sockets with
+8 KiB buffers in each direction and four independent UDP sockets.
+The stack handles DHCPv4, ARP and DNS A queries. TCP accepts a hostname
+or IPv4 literal and a separate port. IPv6 literals return `D3_TCP_INVALID`.
 Applications that need TLS must provide it separately.
 
 ## Select Wi-Fi when building an app
@@ -35,7 +37,7 @@ make d3app D3_WIRELESS=none
 Guard the include and calls with `#ifdef D3_WIRELESS_WIFI` for a common
 source tree. A port can set `D3_WIFI_SOURCES` to additional driver C or
 object files for Wi-Fi builds. The source kit contains the protocol stack.
-The target supplies a radio adapter. TCP calls return `D3_TCP_OFFLINE`
+The target supplies a radio adapter. Network calls return `D3_NET_OFFLINE`
 until the link starts. Building an app never starts the radio or supplies
 network credentials.
 
@@ -62,9 +64,9 @@ int lookup_example(uint32_t *address)
 Open on core 0 at the point where the application needs a connection.
 It blocks through association and DHCP. An optional cancellation callback
 may service input while joining. Keep it out of network calls. Use
-`d3_tcp_poll(NULL, 0, 0)` regularly while idle. Close sockets before closing
+`d3_net_poll(NULL, 0, 0)` regularly while idle. Close sockets before closing
 the link. Repeated closes are safe. A second open on a live link returns
-`D3_TCP_BUSY`.
+`D3_NET_BUSY`.
 
 | `d3_3ds_wifi_status()` | Meaning |
 | --- | --- |
@@ -77,8 +79,8 @@ the link. Repeated closes are safe. A second open on a live link returns
 The status reflects the last network service pass. An IPv4 lease alone
 does not establish Internet access. Opening advances the per-card seed
 without changing the profile. On a build without a saved-network adapter,
-open returns `D3_TCP_OFFLINE` without reading the card. A custom transport
-can continue to use `wifi_net_attach` and the TCP API independently.
+open returns `D3_NET_OFFLINE` without reading the card. A custom transport
+can continue to use `wifi_net_attach` and the socket APIs independently.
 
 ## Resolve a name to IPv4
 
@@ -105,16 +107,22 @@ int lookup(void)
 Pass an ASCII hostname, optionally with a trailing dot, or a dotted IPv4
 literal. A literal skips DNS. A positive timeout in milliseconds covers
 DHCP and resolution. A failed call leaves the output untouched. Errors
-include `D3_TCP_INVALID`, `D3_TCP_OFFLINE`, `D3_TCP_BUSY`, `D3_TCP_TIMEOUT`
-and `D3_TCP_RESOLVE`. The blocking lookup services pending traffic and
-uses its own query slot. All four TCP slots remain available. For
+include `D3_NET_INVALID`, `D3_NET_OFFLINE`, `D3_NET_BUSY`, `D3_NET_TIMEOUT`
+and `D3_NET_RESOLVE`. The blocking lookup services pending traffic and
+uses its own query slot. All eight application slots remain available. For
 nonblocking connections, pass the hostname to `d3_tcp_connect_async`
 directly and poll for completion.
 
 ## Foreground event loop
 
+`d3_net_poll` accepts TCP and UDP handles in the same `d3_pollfd` array.
+Use it once per frame with timeout zero. The event bits and return values
+are the same for both transports. A single deadline covers the whole array.
+Each handle is unique until closed. A stale handle sets `D3_POLLNVAL`.
+Existing `D3_TCP_*` errors have the same values as the shared `D3_NET_*` errors.
+
 `d3_tcp_connect_async` copies the host name and returns a positive handle
-without sending a packet. Call `d3_tcp_poll` regularly, including during DHCP.
+without sending a packet. Call `d3_net_poll` regularly, including during DHCP.
 Setup expires after 30 seconds. This example checks one pending connection
 per frame. The caller keeps the handle on success and closes it on every
 error or cancellation.
@@ -125,7 +133,7 @@ error or cancellation.
 int connection_step(int fd)
 {
     d3_pollfd p = {.fd = fd, .events = D3_POLLOUT};
-    int n = d3_tcp_poll(&p, 1, 0);
+    int n = d3_net_poll(&p, 1, 0);
     if (n < 0) return n;
     if (p.error) return p.error;
     if (p.revents & D3_POLLHUP) return D3_TCP_CLOSED;
@@ -144,7 +152,63 @@ unread data on `D3_POLLHUP`. Errors in individual entries are in
 Poll returns the number of ready entries. A zero timeout processes up
 to four incoming frames and one egress pass. A positive timeout waits up
 to that many milliseconds and -1 waits indefinitely. A timeout leaves
-connections intact. Use `d3_tcp_poll(NULL, 0, 0)` to service an idle link.
+connections intact. Use `d3_net_poll(NULL, 0, 0)` to service an idle link.
+
+## UDP datagrams
+
+Call `d3_udp_open(0)` for an ephemeral port or pass a fixed port to receive
+unsolicited datagrams. Opening is immediate, even during DHCP. A port already
+in use, the DHCP client port 68 or a fifth UDP socket returns `D3_NET_BUSY`.
+Close with `d3_udp_close(fd)` to discard queued packets and release the port.
+
+This example checks both open sockets and tries one UDP reply. The caller
+handles the TCP event bits. The example drops the reply if the transmit
+queue is busy. To retry, retain the payload and endpoint until `D3_POLLOUT`.
+
+```c
+#include "d3_udp.h"
+
+int reply_if_ready(int tcp, int udp, uint16_t *tcp_events)
+{
+    d3_pollfd fds[2] = {
+        {.fd = tcp, .events = D3_POLLIN},
+        {.fd = udp, .events = D3_POLLIN},
+    };
+    int n = d3_net_poll(fds, 2, 0);
+    if (n < 0) return n;
+    *tcp_events = fds[0].revents;
+    if (fds[1].error) return fds[1].error;
+    if (!(fds[1].revents & D3_POLLIN)) return D3_NET_AGAIN;
+
+    uint8_t data[D3_UDP_MAX_PAYLOAD];
+    uint32_t address;
+    uint16_t port;
+    n = d3_udp_recvfrom(udp, data, sizeof(data), &address, &port, 0);
+    if (n < 0) return n;
+    return d3_udp_sendto(udp, data, n, address, port, 0);
+}
+```
+
+| API | IPv4 word | Port |
+| --- | --- | --- |
+| `d3_dns_resolve_ipv4` | Network order | — |
+| `d3_udp_open` and TCP connect | — | Host order |
+| `d3_udp_sendto` and `d3_udp_recvfrom` | Network order | Host order |
+| `d3_udp_getsockname` and `d3_tcp_getsockname` | Network order | Network order |
+
+Each UDP socket has space for four received datagrams and one queued
+transmit. A successful send accepts one complete datagram. Delivery,
+ordering and duplicate suppression are up to the application. Send at
+most 1472 bytes per packet on the 1500-byte IPv4 link. A longer path
+with a smaller MTU may require shorter messages. IP fragmentation and
+multicast group membership are unsupported.
+
+An empty datagram returns zero and sets `D3_POLLIN` like any other packet.
+If the buffer is too small, receive discards that datagram and returns
+`D3_NET_MSGSIZE` without changing the buffer or source fields. Either
+source pointer can be NULL. A zero timeout tries once and returns
+`D3_NET_AGAIN` if the operation would block. A positive timeout waits
+up to that many milliseconds. When idle, continue servicing the link.
 
 ## Local TCP endpoint
 
@@ -217,8 +281,12 @@ personal modes, mixed-mode selection, group rekeying and protected frames,
 and connect through a local virtual Ethernet link to a loopback TCP server.
 The peer drops a SYN and a data segment and withholds a DNS reply while a
 second client completes an HTTP request. Tests also cover negative DNS
-answers, cancellation, four simultaneous sockets, TX backpressure,
-clock wrap, link loss and closing with an unresponsive peer.
+answers, cancellation, four simultaneous TCP and four UDP sockets, TX
+backpressure, clock wrap, link loss and closing with an unresponsive peer.
+The local UDP peer verifies the datagram checksum and reflects empty,
+odd-length and maximum-size payloads. Two back-to-back batches verify
+that the client drains buffered datagrams first. A separate test binds an
+application to an in-flight DNS source port and checks both reply paths.
 The ARM guest uses Linux system calls only in the test harness.
 
 ## Driver integration
@@ -255,8 +323,9 @@ target supplies a clock, a secure entropy source and frame I/O.
    Drivers that need to wait for TX completion can use `wifi_net_attach`
    with a readiness callback. It must also advance pending work when reads
    are deferred. Keep callbacks bounded because they run on the calling
-   thread. Avoid reentering the TCP API. `wifi_net_poll` reports 1 when
-   DHCP has configured IPv4, 0 while acquiring and a negative error on loss.
+   thread. Avoid reentering the network API. Use `d3_net_poll(NULL, 0, 0)`
+   to advance DHCP. `wifi_net_status()` reports 1 with an IPv4 lease,
+   0 while acquiring and a negative error on loss.
 5. On a normal disconnect, finish pending TX, call `wifi_notify_leave`
    once while the station still owns its keys and drain the final send.
    Stop the hardware even if delivery fails. On every shutdown call
@@ -279,8 +348,8 @@ a connection. A missing, invalid or unwritable seed prevents the attempt.
 No settings or seed file belongs in the source kit.
 
 The current scope is one visible infrastructure network, legacy rates,
-IPv4 and outgoing TCP. There is no roaming, enterprise authentication,
-TKIP, public UDP interface or TCP listener. The portable tests do not
+IPv4, outgoing TCP and UDP. There is no roaming, enterprise authentication,
+TKIP or TCP listener. The portable tests do not
 exercise a physical radio.
 
 ## Public implementation references

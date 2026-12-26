@@ -20,8 +20,17 @@ class DistributionTests(unittest.TestCase):
     def test_optional_wireless_sources_stay_in_the_development_kit(self):
         files = {f"wireless/{name}" for name in kit.WIRELESS}
         self.assertEqual(len(files), len(kit.WIRELESS))
-        self.assertIn("wireless/wifi/d3_tcp.h", files)
-        for name in ("d3_wifi.h", "adapter.h", "saved.c", "status.c"):
+        for name in (
+            "d3_net.h",
+            "d3_tcp.h",
+            "d3_udp.h",
+            "src/datagram.rs",
+            "tests/datagram.h",
+            "d3_wifi.h",
+            "adapter.h",
+            "saved.c",
+            "status.c",
+        ):
             self.assertIn(f"wireless/wifi/{name}", files)
         self.assertIn("wireless/firmware/station.c", files)
         with (

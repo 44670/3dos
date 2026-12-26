@@ -3,7 +3,7 @@
 #include <3dos.h>
 #include <string.h>
 #include "adapter.h"
-#include "d3_tcp.h"
+#include "d3_net.h"
 #include "d3_wifi.h"
 #include "netif.h"
 
@@ -18,7 +18,7 @@ int wifi_adapter_join(WifiProfile *profile, uint8_t seed[64], bool (*cancel)(voi
         profile->pass_len != 8 || memcmp(profile->pass, "12345678", 8) ||
         profile->mode != WIFI_PERSONAL_2 || profile->channel != 5 ||
         !memcmp(seed, (uint8_t[64]){0}, 64) || (cancel && cancel()))
-        return D3_TCP_OFFLINE;
+        return D3_NET_OFFLINE;
     active = true;
     return 0;
 }
@@ -29,10 +29,10 @@ void wifi_adapter_stop(bool foreground) {
 }
 
 uint32_t wifi_net_millis(void) { return d3_time_us() / 1000; }
-int32_t wifi_net_status(void) { return active ? 1 : D3_TCP_OFFLINE; }
-int32_t d3_tcp_poll(d3_pollfd *fds, int32_t count, int32_t timeout) {
+int32_t wifi_net_status(void) { return active ? 1 : D3_NET_OFFLINE; }
+int32_t d3_net_poll(d3_pollfd *fds, int32_t count, int32_t timeout) {
     (void)fds;
     (void)count;
     (void)timeout;
-    return active ? 0 : D3_TCP_OFFLINE;
+    return active ? 0 : D3_NET_OFFLINE;
 }

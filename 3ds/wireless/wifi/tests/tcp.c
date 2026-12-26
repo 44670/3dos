@@ -118,9 +118,35 @@ static void dns_reply(const uint8_t *q, size_t n)
     ++queries;
 }
 
+// Reflect the UDP fixture locally, including empty and full-size datagrams.
+// Swapping both endpoint pairs preserves the IP and UDP checksums.
+static void udp_echo(const uint8_t *q,size_t n)
+{
+    uint8_t r[1514];
+    assert(n>=42 && n<=sizeof(r) && q[14]==0x45);
+    assert(!memcmp(q+30,(uint8_t[]){10,0,2,2},4));
+    assert(n==34u+(q[38]<<8)+q[39] && (q[40] || q[41]));
+    unsigned sum=17+n-34;
+    for (size_t i=26;i<n;i+=2) sum+=(q[i]<<8)+(i+1<n ? q[i+1] : 0);
+    while (sum>>16) sum=(sum&65535)+(sum>>16);
+    assert(sum==65535);
+    memcpy(r,q,n);
+    memcpy(r,q+6,6); memcpy(r+6,q,6);
+    memcpy(r+26,q+30,4); memcpy(r+30,q+26,4);
+    memcpy(r+34,q+36,2); memcpy(r+36,q+34,2);
+    // A single request can release two complete batches into the link.
+    int copies=n==47 && !memcmp(q+42,"burst",5) ? 8 : 1;
+    for (int i=0;i<copies;++i) packet(r,n,NULL);
+}
+
 static int to_peer(const uint8_t *buf, size_t n)
 {
     if (unplugged) return -1;
+    if (n>=42 && buf[12]==8 && !buf[13] && buf[23]==17 &&
+        ((buf[36]<<8)+buf[37])==3737) {
+        udp_echo(buf,n);
+        return n;
+    }
     if (n >= 54 && buf[12]==8 && !buf[13]) {
         if (buf[23]==17 && !buf[36] && buf[37]==53) {
             if (n>=60 && !memcmp(buf+54,"\004drop",5)) {

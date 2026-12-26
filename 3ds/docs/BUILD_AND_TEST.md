@@ -23,14 +23,14 @@ Run `make build/3dos.firm` to build the Luma payload alone. It includes the [USB
 ### Optional Wi-Fi
 
 Application builds default to `D3_WIRELESS=none`. To use the experimental
-[IPv4 TCP interface](../wireless/wifi/README.md), set `D3_WIRELESS := wifi`
+[IPv4 sockets](../wireless/wifi/README.md), set `D3_WIRELESS := wifi`
 before including `3dos.mk` or run `make d3app D3_WIRELESS=wifi` in the app.
 The [status example](../examples/wifi/main.c) opens the network saved in
 Menu. It displays the connection state and closes Wi-Fi on exit. For
 driver setup and the separate **START → Wi-Fi** settings app, see
-[wireless setup](../wireless/README.md). The TCP header also provides
-[IPv4 lookup](../wireless/wifi/README.md#resolve-a-name-to-ipv4) and
-`d3_tcp_getsockname` for the local address and port.
+[wireless setup](../wireless/README.md). TCP and [UDP](../wireless/wifi/README.md#udp-datagrams)
+share `d3_net_poll` and [IPv4 lookup](../wireless/wifi/README.md#resolve-a-name-to-ipv4).
+Both have a `getsockname` operation for the local address and port.
 
 ### Pack a 3DOX image
 

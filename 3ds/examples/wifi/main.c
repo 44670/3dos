@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A regular application can use the saved network and show link status.
 #include <3dos.h>
-#include <d3_tcp.h>
+#include <d3_net.h>
 #include <d3_wifi.h>
 #include <string.h>
 
@@ -61,7 +61,7 @@ int main(void) {
     int state = d3_3ds_wifi_status();
     while (!back()) {
         if (state == D3_WIFI_ONLINE || state == D3_WIFI_CONNECTING) {
-            if (d3_tcp_poll(NULL, 0, 0) < 0) {
+            if (d3_net_poll(NULL, 0, 0) < 0) {
                 d3_3ds_wifi_close();
                 state = D3_WIFI_DISCONNECTED;
             } else {

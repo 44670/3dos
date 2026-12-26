@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Foreground IPv4 client with fixed storage and a small TCP-only application ABI.
+//! Foreground IPv4 stack with fixed storage and a shared TCP and UDP event loop.
 #![cfg_attr(target_os = "none", no_std, feature(linkage))]
 mod connect;
+mod datagram;
 mod device;
 mod poll;
 use connect::{Client, Phase};
@@ -10,10 +11,10 @@ use core::ffi::{CStr, c_char};
 use core::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use device::{Clock, Ethernet};
 use smoltcp::{
-    iface::{Config, Interface, PollIngressSingleResult, SocketHandle, SocketSet, SocketStorage},
+    iface::{Config, Interface, SocketHandle, SocketSet, SocketStorage},
     socket::{dhcpv4, dns, tcp},
     time::{Duration, Instant},
-    wire::{EthernetAddress, IpAddress, IpCidr},
+    wire::{EthernetAddress, IpAddress, IpCidr, IpEndpoint},
 };
 
 #[cfg(target_os = "none")]
@@ -34,18 +35,25 @@ const RESOLVE: i32 = -4;
 const CLOSED: i32 = -5;
 const BUSY: i32 = -6;
 const AGAIN: i32 = -7;
-const COUNT: usize = 4;
+const MSGSIZE: i32 = -8;
+const TCP_COUNT: usize = 4;
+const DNS_SLOTS: usize = TCP_COUNT + 1;
 const WINDOW: usize = 8192;
+const SLOTS: usize = TCP_COUNT + datagram::COUNT + 2;
 
 struct Storage {
-    slots: [SocketStorage<'static>; COUNT + 2],
+    slots: [SocketStorage<'static>; SLOTS],
     // Each connecting socket can hold one query. Foreground lookup has
     // its own slot, even with all four connections pending.
-    queries: [Option<dns::DnsQuery>; COUNT + 1],
+    queries: [Option<dns::DnsQuery>; DNS_SLOTS],
+    udp: [datagram::Metadata; datagram::COUNT],
 }
 
-// Keep the 64 KiB of initially empty TCP buffers in BSS.
-type Buffers = [[[u8; WINDOW]; 2]; COUNT];
+// Keep packet storage in BSS even when socket metadata is nonzero.
+struct Buffers {
+    tcp: [[[u8; WINDOW]; 2]; TCP_COUNT],
+    udp: [datagram::Buffers; datagram::COUNT],
+}
 
 struct Net {
     link: Ethernet,
@@ -54,15 +62,16 @@ struct Net {
     sockets: SocketSet<'static>,
     dhcp: SocketHandle,
     dns: SocketHandle,
-    handles: [SocketHandle; COUNT],
-    clients: [Client; COUNT],
+    handles: [SocketHandle; TCP_COUNT],
+    clients: [Client; TCP_COUNT],
+    udp: [datagram::Slot; datagram::COUNT],
     ephemeral: u16,
     have_dns: bool,
 }
 
 static LOCK: AtomicBool = AtomicBool::new(false);
 static NEXT: AtomicI32 = AtomicI32::new(1);
-struct BuffersCell(UnsafeCell<Buffers>);
+struct BuffersCell(UnsafeCell<(Buffers, [u8; device::FRAME])>);
 struct State {
     network: UnsafeCell<Option<Net>>,
     storage: UnsafeCell<Storage>,
@@ -72,13 +81,20 @@ struct State {
 // owns references into storage and buffers, and none escape the API.
 unsafe impl Sync for State {}
 unsafe impl Sync for BuffersCell {}
-static DATA: BuffersCell = BuffersCell(UnsafeCell::new([[[0; WINDOW]; 2]; COUNT]));
+static DATA: BuffersCell = BuffersCell(UnsafeCell::new((
+    Buffers {
+        tcp: [[[0; WINDOW]; 2]; TCP_COUNT],
+        udp: [const { datagram::Buffers::EMPTY }; datagram::COUNT],
+    },
+    [0; device::FRAME],
+)));
 
 static STATE: State = State {
     network: UnsafeCell::new(None),
     storage: UnsafeCell::new(Storage {
-        slots: [const { SocketStorage::EMPTY }; COUNT + 2],
-        queries: [const { None }; COUNT + 1],
+        slots: [const { SocketStorage::EMPTY }; SLOTS],
+        queries: [const { None }; DNS_SLOTS],
+        udp: [const { datagram::Metadata::EMPTY }; datagram::COUNT],
     }),
 };
 
@@ -106,7 +122,7 @@ fn online(f: impl FnOnce(&mut Net) -> Result<i32, i32>) -> i32 {
         let Some(net) = slot.as_mut() else {
             return OFFLINE;
         };
-        if net.link.lost {
+        if net.link.lost() {
             return OFFLINE;
         }
         f(net).unwrap_or_else(|err| err)
@@ -114,6 +130,25 @@ fn online(f: impl FnOnce(&mut Net) -> Result<i32, i32>) -> i32 {
 }
 
 impl Net {
+    fn next_id(&self) -> i32 {
+        // One handle space also survives link restarts. Skip live IDs on wrap.
+        loop {
+            let id = NEXT
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    Some(n.checked_add(1).unwrap_or(1))
+                })
+                .unwrap();
+            if self.tcp_index(id).is_err() && self.udp_index(id).is_err() {
+                return id;
+            }
+        }
+    }
+
+    fn next_port(&mut self) -> u16 {
+        self.ephemeral = self.ephemeral.wrapping_add(1) | 0xc000;
+        self.ephemeral
+    }
+
     fn new(
         mac: [u8; 6],
         seed: u64,
@@ -128,8 +163,8 @@ impl Net {
         let mut sockets = SocketSet::new(&mut buf.slots[..]);
         let dhcp = sockets.add(dhcpv4::Socket::new());
         let dns = sockets.add(dns::Socket::new(&[], &mut buf.queries[..]));
-        let mut handles = [SocketHandle::default(); COUNT];
-        for (handle, [rx, tx]) in handles.iter_mut().zip(data) {
+        let mut handles = [SocketHandle::default(); TCP_COUNT];
+        for (handle, [rx, tx]) in handles.iter_mut().zip(&mut data.tcp) {
             let mut tcp = tcp::Socket::new(
                 tcp::SocketBuffer::new(&mut rx[..]),
                 tcp::SocketBuffer::new(&mut tx[..]),
@@ -138,6 +173,7 @@ impl Net {
             tcp.set_nagle_enabled(false);
             *handle = sockets.add(tcp);
         }
+        let udp = datagram::sockets(&mut sockets, &mut buf.udp, &mut data.udp);
         Self {
             link,
             clock,
@@ -146,7 +182,8 @@ impl Net {
             dhcp,
             dns,
             handles,
-            clients: [const { Client::EMPTY }; COUNT],
+            clients: [const { Client::EMPTY }; TCP_COUNT],
+            udp,
             ephemeral: (seed as u16) | 0xc000,
             have_dns: false,
         }
@@ -158,15 +195,12 @@ impl Net {
         let now = self.clock.now();
         self.iface.poll_maintenance(now);
         for _ in 0..4 {
-            if self
-                .iface
-                .poll_ingress_single(now, &mut self.link, &mut self.sockets)
-                == PollIngressSingleResult::None
-            {
+            if !self.link.prepare() {
                 break;
             }
+            self.ingress(now);
         }
-        if self.link.lost {
+        if self.link.lost() {
             return Err(OFFLINE);
         }
         self.lease()?;
@@ -178,7 +212,7 @@ impl Net {
     fn flush(&mut self) -> Result<(), i32> {
         self.iface
             .poll_egress(self.clock.now(), &mut self.link, &mut self.sockets);
-        if self.link.lost {
+        if self.link.lost() {
             return Err(OFFLINE);
         }
         Ok(())
@@ -212,7 +246,10 @@ impl Net {
             .get_mut::<dns::Socket>(self.dns)
             .update_servers(server.map(IpAddress::Ipv4).as_slice());
         if old.is_some() && old != self.iface.ipv4_addr() {
-            for i in 0..COUNT {
+            for i in 0..datagram::COUNT {
+                self.release_udp(i);
+            }
+            for i in 0..TCP_COUNT {
                 self.release(i);
                 self.sockets.get_mut::<tcp::Socket>(self.handles[i]).abort();
             }
@@ -231,17 +268,24 @@ impl Net {
         ms: u32,
         mut op: impl FnMut(&mut tcp::Socket) -> Result<i32, i32>,
     ) -> Result<i32, i32> {
-        let i = self.index(fd)?;
+        let i = self.tcp_index(fd)?;
         let h = self.handles[i];
+        self.wait_io(ms, |net| match net.clients[i].phase {
+            Phase::Open => op(net.sockets.get_mut::<tcp::Socket>(h)),
+            Phase::Failed(err) => Err(err),
+            _ => Err(AGAIN),
+        })
+    }
+
+    fn wait_io(
+        &mut self,
+        ms: u32,
+        mut op: impl FnMut(&mut Self) -> Result<i32, i32>,
+    ) -> Result<i32, i32> {
         let end = self.deadline(ms);
         loop {
             self.tick()?;
-            let result = match self.clients[i].phase {
-                Phase::Open => op(self.sockets.get_mut::<tcp::Socket>(h)),
-                Phase::Failed(err) => Err(err),
-                _ => Err(AGAIN),
-            };
-            match result {
+            match op(self) {
                 Err(AGAIN) if ms > 0 => {
                     if self.clock.now() >= end {
                         return Err(TIMEOUT);
@@ -282,14 +326,14 @@ pub unsafe extern "C" fn wifi_net_attach(
         }
         // The previous session released all socket borrows in wifi_net_stop.
         let buf = unsafe { &mut *STATE.storage.get() };
-        let data = unsafe { &mut *DATA.0.get() };
+        let (data, frame) = unsafe { &mut *DATA.0.get() };
         *slot = Some(Net::new(
             bytes,
             seed,
             buf,
             data,
             Clock::new(millis),
-            Ethernet::new(read, write, tx_ready),
+            Ethernet::new(read, write, tx_ready, frame),
         ));
         0
     })
@@ -299,16 +343,8 @@ pub unsafe extern "C" fn wifi_net_attach(
 pub extern "C" fn wifi_net_status() -> i32 {
     access(|slot| match slot {
         None => OFFLINE,
-        Some(net) if net.link.lost => CLOSED,
+        Some(net) if net.link.lost() => CLOSED,
         Some(net) => net.iface.ipv4_addr().is_some() as i32,
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn wifi_net_poll() -> i32 {
-    online(|net| {
-        net.tick()?;
-        Ok(net.iface.ipv4_addr().is_some() as i32)
     })
 }
 
@@ -320,10 +356,13 @@ pub extern "C" fn wifi_net_stop() {
         let storage = unsafe { &mut *STATE.storage.get() };
         storage.slots.fill_with(|| SocketStorage::EMPTY);
         storage.queries.fill_with(|| None);
-        let data = unsafe { &mut *DATA.0.get() };
-        for buffer in data.iter_mut().flatten() {
+        storage.udp.fill_with(|| datagram::Metadata::EMPTY);
+        let (data, frame) = unsafe { &mut *DATA.0.get() };
+        for buffer in data.tcp.iter_mut().flatten() {
             buffer.fill(0);
         }
+        data.udp.fill_with(|| datagram::Buffers::EMPTY);
+        frame.fill(0);
         0
     });
 }
@@ -385,28 +424,16 @@ pub unsafe extern "C" fn d3_tcp_connect_async(host: *const c_char, port: u16) ->
     }
 }
 
-/// # Safety
-/// The caller provides two disjoint, aligned, writable output fields.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn d3_tcp_getsockname(fd: i32, address: *mut u32, port: *mut u16) -> i32 {
+unsafe fn local_endpoint(
+    address: *mut u32,
+    port: *mut u16,
+    get: impl FnOnce(&Net) -> Result<IpEndpoint, i32>,
+) -> i32 {
     if address.is_null() || port.is_null() || !address.is_aligned() || !port.is_aligned() {
         return INVALID;
     }
     online(|net| {
-        let i = net.index(fd)?;
-        match net.clients[i].phase {
-            Phase::Address | Phase::Lookup(_) => return Err(AGAIN),
-            Phase::Failed(err) => return Err(err),
-            Phase::Handshake | Phase::Open => {}
-            _ => return Err(INVALID),
-        }
-        // The socket owns its source address and port from the first SYN.
-        // A DHCP address alone cannot identify a particular connection.
-        let local = net
-            .sockets
-            .get::<tcp::Socket>(net.handles[i])
-            .local_endpoint()
-            .ok_or(CLOSED)?;
+        let local = get(net)?;
         let IpAddress::Ipv4(ip) = local.addr;
         unsafe {
             address.write(u32::from_ne_bytes(ip.octets()));
@@ -414,6 +441,29 @@ pub unsafe extern "C" fn d3_tcp_getsockname(fd: i32, address: *mut u32, port: *m
         }
         Ok(0)
     })
+}
+
+/// # Safety
+/// The caller provides two disjoint, aligned, writable output fields.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn d3_tcp_getsockname(fd: i32, address: *mut u32, port: *mut u16) -> i32 {
+    unsafe {
+        local_endpoint(address, port, |net| {
+            let i = net.tcp_index(fd)?;
+            match net.clients[i].phase {
+                Phase::Address | Phase::Lookup(_) => return Err(AGAIN),
+                Phase::Failed(err) => return Err(err),
+                Phase::Handshake | Phase::Open => {}
+                _ => return Err(INVALID),
+            }
+            // The socket owns its source address and port from the first SYN.
+            // A DHCP address alone cannot identify a particular connection.
+            net.sockets
+                .get::<tcp::Socket>(net.handles[i])
+                .local_endpoint()
+                .ok_or(CLOSED)
+        })
+    }
 }
 
 /// # Safety
@@ -468,7 +518,7 @@ pub unsafe extern "C" fn d3_tcp_recv(fd: i32, dst: *mut u8, len: usize, ms: u32)
 #[unsafe(no_mangle)]
 pub extern "C" fn d3_tcp_close(fd: i32) -> i32 {
     online(|net| {
-        let i = net.index(fd)?;
+        let i = net.tcp_index(fd)?;
         net.release(i);
         net.flush()?;
         Ok(0)

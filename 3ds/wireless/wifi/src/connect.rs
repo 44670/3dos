@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A slot owns its DNS query until completion, cancellation or timeout.
 // The blocking and polled APIs both advance these slots from Net::tick.
-use super::{BUSY, CLOSED, COUNT, INVALID, NEXT, Net, RESOLVE, TIMEOUT};
-use core::sync::atomic::Ordering;
+use super::{BUSY, CLOSED, INVALID, Net, RESOLVE, TCP_COUNT, TIMEOUT};
 use smoltcp::{
     socket::{dns, tcp},
     time::Instant,
@@ -105,7 +104,7 @@ impl Net {
         }
     }
 
-    pub(super) fn index(&self, fd: i32) -> Result<usize, i32> {
+    pub(super) fn tcp_index(&self, fd: i32) -> Result<usize, i32> {
         self.clients
             .iter()
             .position(|c| fd > 0 && c.id == fd)
@@ -118,23 +117,13 @@ impl Net {
         if host.is_empty() || host.len() > 253 || host.contains(':') || port == 0 || ms == 0 {
             return Err(INVALID);
         }
-        let i = (0..COUNT)
+        let i = (0..TCP_COUNT)
             .find(|&i| {
                 self.clients[i].id == 0
                     && !self.sockets.get::<tcp::Socket>(self.handles[i]).is_open()
             })
             .ok_or(BUSY)?;
-        // Do not reuse a live handle even if the counter wrapped.
-        let id = loop {
-            let n = NEXT
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                    Some(n.checked_add(1).unwrap_or(1))
-                })
-                .unwrap();
-            if self.index(n).is_err() {
-                break n;
-            }
-        };
+        let id = self.next_id();
         let expires = self.deadline(ms);
         let c = &mut self.clients[i];
         c.host[..host.len()].copy_from_slice(host.as_bytes());
@@ -147,22 +136,22 @@ impl Net {
     }
 
     fn dial(&mut self, i: usize, addr: IpAddress) -> Phase {
-        loop {
-            self.ephemeral = self.ephemeral.wrapping_add(1) | 0xc000;
+        let local_port = loop {
+            let port = self.next_port();
             if !self.handles.iter().any(|&h| {
                 self.sockets
                     .get::<tcp::Socket>(h)
                     .local_endpoint()
-                    .is_some_and(|p| p.port == self.ephemeral)
+                    .is_some_and(|p| p.port == port)
             }) {
-                break;
+                break port;
             }
-        }
+        };
         let tcp = self.sockets.get_mut::<tcp::Socket>(self.handles[i]);
         match tcp.connect(
             self.iface.context(),
             (addr, self.clients[i].port),
-            self.ephemeral,
+            local_port,
         ) {
             Ok(()) => Phase::Handshake,
             Err(_) => Phase::Failed(INVALID),
@@ -225,7 +214,7 @@ impl Net {
     }
 
     pub(super) fn advance(&mut self, now: Instant) {
-        for i in 0..COUNT {
+        for i in 0..TCP_COUNT {
             let c = &self.clients[i];
             // A peer that never acknowledges our FIN must not keep one
             // of the four slots forever after the caller has given it up.

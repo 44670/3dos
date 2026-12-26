@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Ordinary applications consume the network selected in Menu settings.
 #include "d3_wifi.h"
-#include "d3_tcp.h"
+#include "d3_net.h"
 #include "netif.h"
 
 extern void __d3_core0(void);
@@ -34,16 +34,16 @@ int32_t d3_3ds_wifi_open_saved(bool (*cancel)(void))
     __d3_core0();
 #ifdef D3_WIFI_HAS_ADAPTER
     // Refuse another owner before accessing the SD card or the session RNG.
-    if (wifi_net_status()!=D3_TCP_OFFLINE || d3_3ds_radio_claim(stop))
-        return D3_TCP_BUSY;
+    if (wifi_net_status()!=D3_NET_OFFLINE || d3_3ds_radio_claim(stop))
+        return D3_NET_BUSY;
     WifiProfile profile;
     uint8_t seed[64];
     int present=read_profile(&profile);
-    int rc=D3_TCP_OFFLINE;
+    int rc=D3_NET_OFFLINE;
     if (present==1 && next_seed(seed)) {
         wifi_saved_state=D3_WIFI_CONNECTING;
         rc=wifi_adapter_join(&profile,seed,cancel);
-        if (rc>0 || (!rc && wifi_net_status()!=1)) rc=D3_TCP_OFFLINE;
+        if (rc>0 || (!rc && wifi_net_status()!=1)) rc=D3_NET_OFFLINE;
     }
     wipe(seed,sizeof(seed));
     wipe(&profile,sizeof(profile));
@@ -56,7 +56,7 @@ int32_t d3_3ds_wifi_open_saved(bool (*cancel)(void))
     return rc;
 #else
     (void)cancel;
-    return D3_TCP_OFFLINE;
+    return D3_NET_OFFLINE;
 #endif
 }
 

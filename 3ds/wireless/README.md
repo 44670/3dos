@@ -1,7 +1,7 @@
 # Optional 3DS Wi-Fi
 
 Applications build with `D3_WIRELESS=none` by default. To enable the
-IPv4 TCP interface, set `D3_WIRELESS := wifi` before including the SDK's
+IPv4 socket interface, set `D3_WIRELESS := wifi` before including the SDK's
 `3dos.mk`, or pass `D3_WIRELESS=wifi` when building the app. The SDK
 installs these sources with `make sdk`. Enabling Wi-Fi leaves the
 bootloader, menu, shared library and other applications unchanged.
@@ -29,11 +29,13 @@ PYTHONPATH=3ds/tools:tmp/test-tools python3 3ds/tests/check_wireless.py
 
 The [status example](../examples/wifi/main.c) uses the network selected
 in Menu. It displays the connection state and exits with B. Apps can
-call `d3_3ds_wifi_open_saved(NULL)` on core 0, use the TCP and DNS APIs
+call `d3_3ds_wifi_open_saved(NULL)` on core 0, use TCP, UDP and DNS
 after a successful open, then call `d3_3ds_wifi_close()`.
 [`d3_3ds_wifi_status()`](wifi/d3_wifi.h) reads the last observed state
 without starting the radio or reading the card. Service the link with
-`d3_tcp_poll(NULL, 0, 0)` between transfers.
+`d3_net_poll(NULL, 0, 0)` between transfers. Use one array for
+[TCP](wifi/d3_tcp.h) and [UDP](wifi/d3_udp.h) readiness. Both headers
+include [d3_net.h](wifi/d3_net.h) for the shared poll and DNS functions.
 
 For hardware, supply a [saved-network adapter](wifi/adapter.h) and a
 separate [settings adapter](wifi/setup/setup.h). The examples look for
@@ -51,7 +53,7 @@ Each example puts its executable in its own `build` directory. The SDK
 links the local saved-network archive only when the app uses the session
 API. Pass `D3_WIFI_ADAPTER=` to disable it or use `D3_WIFI_SOURCES` for a
 custom transport. Without an adapter, opening a saved network returns
-`D3_TCP_OFFLINE`. The archives and both executables are local build
+`D3_NET_OFFLINE`. The archives and both executables are local build
 products and are excluded from the default distributions.
 
 ## Radio ownership
@@ -112,5 +114,6 @@ firmware file from SD.
 
 A New 3DS with a separate platform adapter joined an ESP32-S31 access
 point and verified DHCP and 2 MiB TCP echoes over WPA2 and WPA3. The
-SDK still needs an adapter for a live connection. TCP calls return
-`D3_TCP_OFFLINE` without an active link.
+same console also received a UDP DNS reply while opening a TCP connection
+in a single poll loop. The SDK needs an adapter for a live connection.
+Network calls return `D3_NET_OFFLINE` without an active link.

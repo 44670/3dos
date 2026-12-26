@@ -17,12 +17,12 @@ enum {
 
 /* Read the last observed status on core 0. No SD access or radio I/O.
  * ONLINE means an IPv4 lease is present. Keep serving the link with
- * d3_tcp_poll between transfers. */
+ * d3_net_poll between transfers. */
 int32_t d3_3ds_wifi_status(void);
 
 /* Use the single network saved in Menu settings. The optional cancellation
  * callback runs on core 0 during the blocking join. It must not reenter the
- * network stack. Returns zero after DHCP or a negative D3_TCP_* error.
+ * network stack. Returns zero after DHCP or a negative D3_NET_* error.
  * Close only releases the session opened by this API. */
 int32_t d3_3ds_wifi_open_saved(bool (*cancel)(void));
 void d3_3ds_wifi_close(void);

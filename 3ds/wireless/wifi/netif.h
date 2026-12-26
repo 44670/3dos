@@ -7,10 +7,9 @@
 extern "C" {
 #endif
 
-/* Internal port. Only start after link authentication. Poll on the foreground
- * thread while idle, including after close so the FIN exchange can finish. */
-int32_t wifi_net_poll(void); /* 0 acquiring, 1 has an IPv4 lease, negative on loss */
-/* Read the last observed link state without polling or starting DHCP. */
+/* Internal port. Only start after authentication. Use d3_net_poll to
+ * service the link. Reading status does no I/O. It returns 0 during DHCP,
+ * 1 with an IPv4 lease and a negative error after link loss. */
 int32_t wifi_net_status(void);
 void wifi_net_stop(void);
 

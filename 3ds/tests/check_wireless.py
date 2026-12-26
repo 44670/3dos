@@ -182,7 +182,7 @@ class WirelessAppTests(unittest.TestCase):
             stopped = symbols(str(image.resolve().with_suffix("")))["stops"]
             with Simulator(image) as sim:
                 sim.run()
-                self.assertIn(b"TCP poll passed", sim.log)
+                self.assertIn(b"TCP and UDP poll passed", sim.log)
                 self.assertIn(b"Failed handoff kept the session", sim.log)
                 self.assertEqual(word(sim.machine.a11, stopped), 2)
                 self.assertEqual(sim.state[:2], (d3ox.STOPPED, 5))
