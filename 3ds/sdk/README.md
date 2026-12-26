@@ -340,6 +340,7 @@ When other hardware reads a CPU-written FCRAM buffer directly, Rust `clean_data_
 The [C header](include/3dos.h) and Rust [`gpu` module](src/gpu.rs) expose the same operations on core 0. The caller owns the register stream and VRAM layout. Check every result. See the [GPU notes](../../docs/3DS_GPU_NOTES.md) for tested buffer layouts and timings.
 
 1. Call `d3_3ds_gpu_init()` once before drawing. It resets geometry and raster state. Reissue all state after another init.
+   Init also zeroes the vertex and geometry constants, clears their booleans and turns all samplers off. PICA keeps these over its reset, over other apps and over USB reloads, and after power-on they hold anything. A draw that reads a constant nobody has set can stop PICA for good, but only on a cold console: one good frame leaves harmless values behind. So set every constant that a shader reads and bind a texture to every enabled unit before the first draw. Test a cold start from SD, too.
 2. Use `d3_3ds_gpu_fill` for 32-bit patterns in aligned VRAM. Channels 0 and 1 can clear separate color and depth targets in parallel.
 3. Use `d3_3ds_gpu_wait(mask, timeout_us)` for all prior writers before reading or reusing memory. Combine engine bits with OR. Zero polls once. An unsubmitted engine, timeout or invalid mask returns false.
 4. Call `d3_3ds_gpu_submit` with a native, 8-byte-aligned list ending in FINALIZE. Size in bytes must be a multiple of 16. The SDK cleans the list. Publish referenced FCRAM data separately. Keep inputs unchanged through `D3_GPU_DRAW`.
