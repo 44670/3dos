@@ -356,6 +356,56 @@ class Expander:
             self.request.clear()
 
 
+class CSND:
+    """Model the SDK's PCM16 one-shot completion on the simulated clock."""
+
+    CLOCK = 67_027_964
+    FIRST = 0x400
+    STRIDE = 32
+
+    def __init__(self, console):
+        self.console = console
+        self.regs = bytearray(4096)
+        self.deadlines = {}
+        self.started = self.completed = 0
+        self.last = console.ticks
+        self.elapsed = 0
+
+    def update(self):
+        now = self.console.ticks
+        self.elapsed += (now - self.last) & 0xFFFFFFFF
+        self.last = now
+        for offset, deadline in tuple(self.deadlines.items()):
+            if self.elapsed >= deadline:
+                self.regs[offset + 1] &= 0x3F  # Clear ENABLE and PLAY.
+                del self.deadlines[offset]
+                self.completed += 1
+
+    def read(self, uc, offset, size, context):
+        self.update()
+        return int.from_bytes(self.regs[offset : offset + size], "little")
+
+    def write(self, uc, offset, size, value, context):
+        self.update()
+        self.regs[offset : offset + size] = value.to_bytes(size, "little")
+        if not self.FIRST <= offset < self.FIRST + 32 * self.STRIDE:
+            return
+        channel = offset - (offset - self.FIRST) % self.STRIDE
+        if offset >= channel + 2:
+            return
+        self.deadlines.pop(channel, None)
+        control, timer = struct.unpack_from("<HH", self.regs, channel)
+        # An enabled, playing PCM16 one-shot. Loops and tones need an
+        # explicit stop. The length register counts bytes, not samples.
+        if control & 0xFC00 != 0xD800:
+            return
+        length = struct.unpack_from("<I", self.regs, channel + 16)[0]
+        cycles = (length // 2) * (65536 - timer)
+        duration = (cycles * 1_000_000 + self.CLOCK - 1) // self.CLOCK
+        self.deadlines[channel] = self.elapsed + duration
+        self.started += 1
+
+
 class App(Console):
     def __init__(
         self,
@@ -409,7 +459,8 @@ class App(Console):
         # Back the optional SDK scratch region only after boot. Keep the
         # final page inaccessible. test_mp checks the actual MMU descriptors.
         uc.mem_map(0x1FF80000, 508 * 1024)
-        uc.mem_map(0x10103000, 4096)
+        self.csnd = CSND(self)
+        uc.mmio_map(0x10103000, 4096, self.csnd.read, None, self.csnd.write, None)
         uc.mem_map(0x10145000, 0x3000)
         uc.mmio_map(0x10142000, 4096, self.spi_read, None, self.spi_write, None)
         uc.mem_map(0x17E01000, 4096)

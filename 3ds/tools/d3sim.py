@@ -236,11 +236,14 @@ class Simulator:
             (out / f"{name}.png").write_bytes(data)
         (out / "debug.log").write_bytes(self.log)
         m = self.machine
+        m.csnd.update()
         report = {
             "app_sha256": self.app_sha256,
             "new_3ds": self.power is not None,
             "frames": len(m.display.frames),
             "samples": m.spi.fifo_reads,
+            "pcm_started": m.csnd.started,
+            "pcm_completed": m.csnd.completed,
             "stop": self.stop,
             "arm11_pc": f"{m.pc():08x}",
             "sd_reads": len(m.sd.reads),

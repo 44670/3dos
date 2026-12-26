@@ -73,6 +73,40 @@ class SimulatorTests(unittest.TestCase):
             subprocess.run(command, capture_output=True, check=False).returncode, 0
         )
 
+    def test_pcm_completion_stop_repeat_and_clock_wrap(self):
+        with Simulator(BUILD / "hello.3dox") as sim:
+            m = sim.machine
+            base = 0x10103400
+
+            def start(channel, mode):
+                register = base + 32 * channel
+                m.a11.mem_write(register + 2, struct.pack("<H", 65536 - 1520))
+                m.a11.mem_write(register + 16, struct.pack("<I", 2048))
+                m.a11.mem_write(register, struct.pack("<H", mode))
+
+            def status(channel):
+                return int.from_bytes(m.a11.mem_read(base + 32 * channel, 2), "little")
+
+            m.ticks = 0xFFFFF000
+            start(0, 0xD840)
+            start(1, 0xD440)  # Loop.
+            start(8, 0xF003)  # Tone.
+            start(31, 0xD840)
+            m.ticks = (m.ticks + 12000) & 0xFFFFFFFF
+            start(31, 0xD840)  # Replace a voice before its first deadline.
+            m.ticks += 11221
+            self.assertEqual(status(0), 0xD840)
+            m.ticks += 1
+            self.assertEqual(status(0), 0x1840)
+            self.assertEqual(status(31), 0xD840)
+            m.a11.mem_write(base + 31 * 32, bytes(2))
+            m.ticks += 100000
+            self.assertEqual(status(31), 0)
+            self.assertEqual(status(1), 0xD440)
+            self.assertEqual(status(8), 0xF003)
+            report = sim.save(self.root / "sound")
+            self.assertEqual((report["pcm_started"], report["pcm_completed"]), (3, 1))
+
     def test_input_and_frame_boundaries(self):
         with Simulator(BUILD / "hello.3dox") as sim:
             with self.assertRaises(ValueError):
