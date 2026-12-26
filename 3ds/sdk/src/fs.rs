@@ -355,6 +355,35 @@ unsafe fn write(fd: i32, src: *const u8, count: usize, size: &mut u32) -> Result
     Ok(written)
 }
 
+fn resize(fd: i32, end: u32, size: &mut u32) -> Result<()> {
+    let mut guard = exec::begin().ok_or(Error::Busy)?;
+    let (slot, cursor) = guard.storage().lookup(fd)?;
+    if cursor.mode & WRITE == 0 {
+        return Err(Error::InvalidHandle);
+    }
+    if end == cursor.size {
+        return Ok(());
+    }
+    if end < cursor.size {
+        check(unsafe { d3_file_truncate(slot, end) })?;
+        cursor.size = end;
+    } else {
+        let code = unsafe { d3_file_fill(slot, end, &mut cursor.size) };
+        *size = cursor.size;
+        check(code)?;
+        check(unsafe { d3_file_sync(slot) })?;
+    }
+    *size = cursor.size;
+    if cursor.position < cursor.size {
+        check(unsafe { d3_file_seek(slot, cursor.position) })?;
+    }
+    if *size != end {
+        Err(Error::NoSpace)
+    } else {
+        Ok(())
+    }
+}
+
 fn sync(fd: i32) -> Result<()> {
     let mut guard = exec::begin().ok_or(Error::Busy)?;
     let (slot, _) = guard.storage().lookup(fd)?;
@@ -481,32 +510,7 @@ impl File {
     /// Resize a writable file while retaining its logical cursor. Extending
     /// writes zeros. A short extension reports the actual size in len().
     pub fn set_len(&mut self, end: u32) -> Result<()> {
-        let mut guard = exec::begin().ok_or(Error::Busy)?;
-        let (slot, cursor) = guard.storage().lookup(self.fd)?;
-        if cursor.mode & WRITE == 0 {
-            return Err(Error::InvalidHandle);
-        }
-        if end == cursor.size {
-            return Ok(());
-        }
-        if end < cursor.size {
-            check(unsafe { d3_file_truncate(slot, end) })?;
-            cursor.size = end;
-        } else {
-            let code = unsafe { d3_file_fill(slot, end, &mut cursor.size) };
-            self.size = cursor.size;
-            check(code)?;
-            check(unsafe { d3_file_sync(slot) })?;
-        }
-        self.size = cursor.size;
-        if cursor.position < cursor.size {
-            check(unsafe { d3_file_seek(slot, cursor.position) })?;
-        }
-        if self.size != end {
-            Err(Error::NoSpace)
-        } else {
-            Ok(())
-        }
+        resize(self.fd, end, &mut self.size)
     }
 
     pub fn seek(&mut self, from: SeekFrom) -> Result<u32> {
@@ -830,6 +834,11 @@ unsafe extern "C" fn __d3_open(path: *const c_char, mode: u32) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn __d3_close(fd: i32) -> i32 {
     close(fd).map(|_| 0).unwrap_or_else(status)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn __d3_truncate(fd: i32, end: u32) -> i32 {
+    resize(fd, end, &mut 0).map(|_| 0).unwrap_or_else(status)
 }
 
 #[unsafe(no_mangle)]

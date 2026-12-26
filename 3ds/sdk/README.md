@@ -215,6 +215,13 @@ int main(void) {
 
 The [stdio test](../tests/stdio.c) exercises `r`, `w`, `a`, update modes with `+`, binary mode and exclusive creation with `wx`. The adapter also supports `mkdir`, `rename`, `remove`, `unlink`, `rmdir` and `fsync`. The destination of a rename must be free.
 
+Use `ftruncate(fd, length)` from `<unistd.h>` to resize an open writable file.
+It preserves the descriptor offset even beyond the new end and zero-fills
+extensions. Negative lengths fail with `EINVAL` and lengths above the FAT
+limit of 4,294,967,295 bytes fail with `EFBIG`. A full card can cause a
+partial extension and `ENOSPC`. Check the resulting size with `fstat`.
+Flush buffered output before resizing a stream through `fileno`.
+
 ```c
 int save_new(const void *data, size_t size) {
     FILE *fp = fopen("/save.dat", "wbx");

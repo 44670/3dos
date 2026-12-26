@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <sys/lock.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "ff.h"
 
 extern void __d3_core0(void);
@@ -17,6 +18,7 @@ extern int __d3_close(int);
 extern int __d3_read(int, void *, size_t);
 extern int __d3_write(int, const void *, size_t);
 extern int __d3_sync(int);
+extern int __d3_truncate(int, uint32_t);
 extern int __d3_path_op(unsigned, const char *, const char *);
 extern int64_t __d3_seek(int, int64_t, int);
 extern int64_t __d3_size(int);
@@ -127,6 +129,13 @@ _ssize_t _write_r(struct _reent *r, int fd, const void *src, size_t count) {
 int fsync(int fd) {
     __d3_core0();
     return result(_REENT, __d3_sync(fd));
+}
+
+int ftruncate(int fd, off_t length) {
+    __d3_core0();
+    if (length < 0) return fail(_REENT, EINVAL);
+    if (length > UINT32_MAX) return fail(_REENT, EFBIG);
+    return result(_REENT, __d3_truncate(fd, (uint32_t)length));
 }
 
 int mkdir(const char *path, mode_t mode) {

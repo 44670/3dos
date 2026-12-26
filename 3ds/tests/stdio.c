@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <3dos.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +49,30 @@ int exercise_writes(void) {
     CHECK(a && !fseek(a, -3, SEEK_END) && ftell(a) == 16501);
     CHECK(fread(buffer, 1, 3, a) == 3 && !memcmp(buffer, "end", 3));
     CHECK(!fclose(a));
+    /* Use the descriptor API directly, without stdio read-ahead. */
+    int fd = open("/saves/save.bin", O_RDWR);
+    struct stat st;
+    CHECK(fd >= 3 && lseek(fd, 700, SEEK_SET) == 700);
+    CHECK(ftruncate(fd, -1) == -1 && errno == EINVAL);
+    CHECK(ftruncate(fd, (off_t)UINT32_MAX + 1) == -1 && errno == EFBIG);
+    CHECK(!fstat(fd, &st) && st.st_size == 16504);
+    CHECK(!ftruncate(fd, 1025) && lseek(fd, 0, SEEK_CUR) == 700);
+    CHECK(read(fd, buffer, 1) == 1 && buffer[0] == (unsigned char)701);
+    CHECK(!ftruncate(fd, 513) && lseek(fd, 0, SEEK_CUR) == 701);
+    CHECK(read(fd, buffer, 1) == 0 && !fstat(fd, &st) && st.st_size == 513);
+    CHECK(!ftruncate(fd, 513) && !ftruncate(fd, 2050));
+    CHECK(lseek(fd, 0, SEEK_CUR) == 701 && write(fd, "x", 1) == 1);
+    CHECK(!close(fd) && ftruncate(fd, 0) == -1 && errno == EBADF);
+    fd = open("/saves/save.bin", O_RDONLY);
+    CHECK(fd >= 3 && ftruncate(fd, 2050) == -1 && errno == EBADF);
+    CHECK(read(fd, buffer, sizeof(buffer)) == 2050);
+    CHECK(buffer[0] == 1 && buffer[1] == 'B' && buffer[512] == 1);
+    for (unsigned i = 513; i < 2050; ++i)
+        CHECK(buffer[i] == (i == 701 ? 'x' : 0));
+    CHECK(!close(fd));
+    fd = open("/saves/save.bin", O_WRONLY | O_APPEND);
+    CHECK(fd >= 3 && !ftruncate(fd, 0) && write(fd, "a", 1) == 1);
+    CHECK(!fstat(fd, &st) && st.st_size == 1 && !close(fd));
     a = fopen("/saves/save.bin", "wb");
     CHECK(a && !fclose(a));
     a = fopen("/saves/save.bin", "r");
