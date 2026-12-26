@@ -25,6 +25,15 @@ typedef struct d3_pollfd {
     int32_t error;     /* Negative D3_TCP_* for ERR or NVAL, otherwise zero. */
 } d3_pollfd;
 
+/* Resolve a name without opening a TCP socket. Returns the positive number
+ * of distinct IPv4 addresses written, or a negative D3_TCP_* error. Capacity
+ * counts uint32_t entries. Each entry is in network byte order (sin_addr.s_addr).
+ * A positive timeout covers DHCP and DNS. On failure the output is unchanged.
+ * A dotted IPv4 literal needs no DNS request. */
+enum { D3_DNS_MAX_ADDRESSES = 8 };
+int32_t d3_dns_resolve_ipv4(const char *host, uint32_t *addresses, size_t capacity,
+                            uint32_t timeout_ms);
+
 /* IPv4 only. Pass an IPv4 literal or DNS name and a separate port.
  * IPv6 literals return D3_TCP_INVALID. One positive timeout covers DHCP,
  * DNS and the TCP handshake. A positive return value is a socket handle. */

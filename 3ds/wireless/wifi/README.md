@@ -39,6 +39,37 @@ The target supplies the radio and the session setup described below.
 Calls return `D3_TCP_OFFLINE` until the link starts. Building an app never
 starts the radio or supplies network credentials.
 
+## Resolve a name to IPv4
+
+Call `d3_dns_resolve_ipv4` on the foreground thread for a standalone
+lookup. The return value is the number of distinct addresses copied, up to
+eight. Each word is in network byte order and can be assigned directly to
+`sin_addr.s_addr`. Pass a capacity of one when only the first address is needed.
+
+```c
+#include <stdio.h>
+#include "d3_tcp.h"
+
+int lookup(void)
+{
+    uint32_t ip;
+    int n = d3_dns_resolve_ipv4("example.com", &ip, 1, 5000);
+    if (n < 0) return n;
+    const unsigned char *b = (const unsigned char *)&ip;
+    printf("%u.%u.%u.%u\n", b[0], b[1], b[2], b[3]);
+    return 0;
+}
+```
+
+Pass an ASCII hostname, optionally with a trailing dot, or a dotted IPv4
+literal. A literal skips DNS. A positive timeout in milliseconds covers
+DHCP and resolution. A failed call leaves the output untouched. Errors
+include `D3_TCP_INVALID`, `D3_TCP_OFFLINE`, `D3_TCP_BUSY`, `D3_TCP_TIMEOUT`
+and `D3_TCP_RESOLVE`. The blocking lookup services pending traffic and
+uses its own query slot. All four TCP slots remain available. For
+nonblocking connections, pass the hostname to `d3_tcp_connect_async`
+directly and poll for completion.
+
 ## Foreground event loop
 
 `d3_tcp_connect_async` copies the host name and returns a positive handle

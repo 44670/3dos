@@ -39,7 +39,9 @@ const WINDOW: usize = 8192;
 
 struct Storage {
     slots: [SocketStorage<'static>; COUNT + 2],
-    queries: [Option<dns::DnsQuery>; COUNT],
+    // Each connecting socket can hold one query. Foreground lookup has
+    // its own slot, even with all four connections pending.
+    queries: [Option<dns::DnsQuery>; COUNT + 1],
 }
 
 // Keep the 64 KiB of initially empty TCP buffers in BSS.
@@ -76,7 +78,7 @@ static STATE: State = State {
     network: UnsafeCell::new(None),
     storage: UnsafeCell::new(Storage {
         slots: [const { SocketStorage::EMPTY }; COUNT + 2],
-        queries: [const { None }; COUNT],
+        queries: [const { None }; COUNT + 1],
     }),
 };
 
@@ -328,6 +330,31 @@ unsafe fn with_host(
         return INVALID;
     };
     online(|net| f(net, name))
+}
+
+/// # Safety
+/// The host is a readable NUL-terminated string. The caller provides exclusive
+/// access to capacity aligned u32 outputs, disjoint from the host string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn d3_dns_resolve_ipv4(
+    host: *const c_char,
+    addresses: *mut u32,
+    capacity: usize,
+    ms: u32,
+) -> i32 {
+    if addresses.is_null() || !addresses.is_aligned() || capacity == 0 || ms == 0 {
+        return INVALID;
+    }
+    unsafe {
+        with_host(host, |net, name| {
+            // Stage the response so even an uninitialised C buffer is valid.
+            let mut result = [0u32; 8];
+            let len = capacity.min(result.len());
+            let count = net.resolve(name, &mut result[..len], ms)?;
+            core::ptr::copy_nonoverlapping(result.as_ptr(), addresses, count);
+            Ok(count as i32)
+        })
+    }
 }
 
 /// # Safety

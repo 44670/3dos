@@ -11,6 +11,8 @@ int32_t wifi_net_read(uint8_t *buf, size_t max)
     assert(max==sizeof(raw));
     assert(wifi_net_poll()==D3_TCP_BUSY); // Driver callbacks cannot reenter the stack.
     assert(d3_tcp_poll(NULL,0,0)==D3_TCP_BUSY);
+    uint32_t ip;
+    assert(d3_dns_resolve_ipv4("echo.test",&ip,1,10)==D3_TCP_BUSY);
     ++reads;
     int n=from_peer(raw,max);
     return n>0 ? ap_downlink(raw,n,buf) : n;
@@ -126,10 +128,53 @@ static void expiry(void)
     }
 }
 
+static void lookup(void)
+{
+    uint32_t ips[D3_DNS_MAX_ADDRESSES+1]={0};
+    ips[0]=42;
+    const char *bad[]={NULL,"",".","::1","echo.test:80","http://echo.test",
+                       "a..test","echo.test..","a b","\xff",
+                       "1234567890123456789012345678901234567890123456789012345678901234.test"};
+    unsigned before=reads+writes;
+    for (size_t i=0;i<sizeof(bad)/sizeof(*bad);++i)
+        assert(d3_dns_resolve_ipv4(bad[i],ips,1,20)==D3_TCP_INVALID);
+    assert(d3_dns_resolve_ipv4("echo.test",NULL,1,20)==D3_TCP_INVALID);
+    assert(d3_dns_resolve_ipv4("echo.test",ips,0,20)==D3_TCP_INVALID);
+    assert(d3_dns_resolve_ipv4("echo.test",ips,1,0)==D3_TCP_INVALID);
+    assert(ips[0]==42 && d3_dns_resolve_ipv4("198.51.100.37",ips,1,1)==1);
+    assert(!memcmp(ips,(uint8_t[]){198,51,100,37},4) && before==reads+writes);
+
+    // Leave a lookup in each TCP slot. A standalone query must not need
+    // a free socket or consume the result of any other request.
+    int sockets[4];
+    for (int i=0;i<4;++i) {
+        sockets[i]=d3_tcp_connect_async("drop.test",80);
+        assert(sockets[i]>0);
+    }
+    assert(d3_tcp_poll(NULL,0,0)==0);
+    ips[0]=42;
+    for (int i=0;i<6;++i)
+        assert(d3_dns_resolve_ipv4("drop.test",ips,1,10)==D3_TCP_TIMEOUT);
+    assert(d3_dns_resolve_ipv4("gone.test",ips,1,2000)==D3_TCP_RESOLVE);
+    assert(ips[0]==42);
+    ips[1]=99;
+    assert(d3_dns_resolve_ipv4("many.test",ips,1,2000)==1 && ips[1]==99);
+    assert(d3_dns_resolve_ipv4("dual.test.",ips,8,2000)==2);
+    assert(!memcmp(ips,(uint8_t[]){10,0,2,2,10,0,2,3},8));
+    ips[8]=42;
+    assert(d3_dns_resolve_ipv4("many.test",ips,9,2000)==8 && ips[8]==42);
+    for (int i=0;i<8;++i)
+        assert(!memcmp(ips+i,(uint8_t[]){10,0,2,2+i},4));
+    for (int i=0;i<4;++i) assert(!d3_tcp_close(sockets[i]));
+    puts("IPv4 DNS, network byte order, capacity, duplicates, timeout and 4 concurrent lookups passed");
+}
+
 static void client_test(int mode,uint16_t port)
 {
     epoch = wifi_net_millis()+150;  // Cross the wrapping clock during TCP retry.
     ap_connect(mode,mode==3,mode==3,false,NULL);
+    uint32_t ip=42;
+    assert(d3_dns_resolve_ipv4("echo.test",&ip,1,20)==D3_TCP_OFFLINE && ip==42);
     assert(d3_tcp_connect("echo.test",1,1) == D3_TCP_OFFLINE);
     assert(d3_tcp_connect_async("echo.test",1)==D3_TCP_OFFLINE);
     assert(d3_tcp_poll(NULL,0,0)==D3_TCP_OFFLINE);
@@ -137,6 +182,7 @@ static void client_test(int mode,uint16_t port)
     assert(wifi_net_attach(mac,1234,NULL,wifi_net_read,wifi_net_write,NULL)==D3_TCP_INVALID);
     assert(!wifi_net_attach(mac,1234,wifi_net_millis,wifi_net_read,wifi_net_write,tx_ready));
     assert(wifi_net_start(mac,1234)==D3_TCP_BUSY);
+    assert(d3_dns_resolve_ipv4("echo.test",&ip,1,8)==D3_TCP_TIMEOUT && ip==42);
     assert(d3_tcp_connect("",80,50)==D3_TCP_INVALID);
     assert(d3_tcp_connect(NULL,80,50)==D3_TCP_INVALID);
     assert(d3_tcp_connect("echo.test",0,50)==D3_TCP_INVALID);
@@ -193,9 +239,11 @@ static void client_test(int mode,uint16_t port)
     for (unsigned i=0;i<4;++i) assert(!d3_tcp_close(sockets[i]));
     tx_state=1;
     expiry();
+    lookup();
     int pending=d3_tcp_connect_async("drop.test",80);
     assert(pending>0 && !d3_tcp_poll(NULL,0,0));
     unplugged = true;
+    assert(d3_dns_resolve_ipv4("echo.test",&ip,1,30)==D3_TCP_OFFLINE && ip==42);
     d3_pollfd lost={pending,D3_POLLIN,42,42};
     assert(d3_tcp_poll(&lost,1,0)==D3_TCP_OFFLINE && !lost.revents && !lost.error);
     assert(wifi_net_poll()==D3_TCP_OFFLINE);

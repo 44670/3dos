@@ -93,16 +93,22 @@ static void dns_reply(const uint8_t *q, size_t n)
     static const uint8_t a[] = {0xc0,12,0,1,0,1,0,0,0,10,0,4,10,0,2,2};
     assert(n>=54+sizeof(name));
     bool missing=!memcmp(q+54,"\004gone",5);
-    assert(missing || !memcmp(q+54,name,sizeof(name)));
-    uint8_t r[54+sizeof(name)+sizeof(a)];
+    bool many=!memcmp(q+54,"\004many",5), duplicate=!memcmp(q+54,"\004dual",5);
+    assert(missing || many || duplicate || !memcmp(q+54,name,sizeof(name)));
+    unsigned answers=missing ? 0 : many ? 9 : duplicate ? 3 : 1;
+    uint8_t r[54+sizeof(name)+9*sizeof(a)];
     memcpy(r,q,54+sizeof(name));
-    memcpy(r+54+sizeof(name),a,sizeof(a));
+    unsigned length=54+sizeof(name);
+    for (unsigned i=0;i<answers;++i) {
+        memcpy(r+length,a,sizeof(a));
+        length+=sizeof(a);
+        r[length-1]+=duplicate ? i/2 : i;
+    }
     memcpy(r,q+6,6); memcpy(r+6,q,6);
     memcpy(r+26,q+30,4); memcpy(r+30,q+26,4);
     memcpy(r+34,q+36,2); memcpy(r+36,q+34,2);
-    unsigned length=sizeof(r)-(missing ? sizeof(a) : 0);
     put16(r+38,length-34); put16(r+40,0);
-    put16(r+44,missing ? 0x8183 : 0x8180); put16(r+48,!missing); put16(r+50,0); put16(r+52,0);
+    put16(r+44,missing ? 0x8183 : 0x8180); put16(r+48,answers); put16(r+50,0); put16(r+52,0);
     put16(r+16,length-14); put16(r+24,0);
     unsigned sum = 0;
     for (int i=14; i<34; i+=2) sum += (r[i]<<8) + r[i+1];

@@ -41,6 +41,70 @@ impl Client {
 }
 
 impl Net {
+    pub(super) fn resolve(&mut self, host: &str, out: &mut [u32], ms: u32) -> Result<usize, i32> {
+        if let Ok(ip) = host.parse::<Ipv4Address>() {
+            out[0] = u32::from_ne_bytes(ip.octets());
+            return Ok(1);
+        }
+        let name = host.strip_suffix('.').unwrap_or(host);
+        if name.len() > 253
+            || name.split('.').any(|label| {
+                label.is_empty()
+                    || label.len() > 63
+                    || !label
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            })
+        {
+            return Err(INVALID);
+        }
+        let end = self.deadline(ms);
+        while self.iface.ipv4_addr().is_none() {
+            self.tick()?;
+            if self.clock.now() >= end {
+                return Err(TIMEOUT);
+            }
+        }
+        if !self.have_dns {
+            return Err(RESOLVE);
+        }
+        let query = self
+            .sockets
+            .get_mut::<dns::Socket>(self.dns)
+            .start_query(self.iface.context(), name, DnsQueryType::A)
+            .map_err(|e| match e {
+                dns::StartQueryError::NoFreeSlot => BUSY,
+                _ => INVALID,
+            })?;
+        loop {
+            let result = self.tick();
+            let dns = self.sockets.get_mut::<dns::Socket>(self.dns);
+            if result.is_err() || self.clock.now() >= end {
+                dns.cancel_query(query);
+                return Err(result.err().unwrap_or(TIMEOUT));
+            }
+            // get_query_result consumes the handle on either terminal result.
+            match dns.get_query_result(query) {
+                Err(dns::GetQueryResultError::Pending) => continue,
+                Err(dns::GetQueryResultError::Failed) => return Err(RESOLVE),
+                Ok(ips) => {
+                    let mut count = 0;
+                    for IpAddress::Ipv4(ip) in ips {
+                        let word = u32::from_ne_bytes(ip.octets());
+                        if !out[..count].contains(&word) {
+                            out[count] = word;
+                            count += 1;
+                            if count == out.len() {
+                                break;
+                            }
+                        }
+                    }
+                    return if count == 0 { Err(RESOLVE) } else { Ok(count) };
+                }
+            }
+        }
+    }
+
     pub(super) fn index(&self, fd: i32) -> Result<usize, i32> {
         self.clients
             .iter()
