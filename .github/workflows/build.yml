@@ -16,6 +16,8 @@ jobs:
     env:
       NIGHTLY: nightly-2026-05-27
       DEVKITARM_SHA256: 4debd5b33cf4361a557b6bf3be5ff823804868125ce1429912f1a4e773e7ac5d
+      XTENSA_VERSION: 15.2.0_20251204
+      XTENSA_SHA256: 3d50f5cd5f173acfd524e07c1cd69bc99585731a415ca2e5bce879997fe602b8
       UNICORN_VERSION: 2.1.4
       NUMPY_VERSION: 2.2.4
       SCIPY_VERSION: 1.15.3
@@ -37,6 +39,36 @@ jobs:
           ref: 33daf0d7b27111076697e8cecc4e2e0a5dfbfe83
           path: wemu-public-git
           persist-credentials: false
+
+      - name: Cache the compiled Wi-Fi station firmware
+        id: wifi
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            3dos/build/wireless/wifi-station.bin
+            3dos/build/wireless/wifi-station.sha256
+          key: wifi-station-${{ env.XTENSA_VERSION }}-${{ env.XTENSA_SHA256 }}-${{ hashFiles('3dos/3ds/wireless/firmware/Makefile', '3dos/3ds/wireless/firmware/*.c', '3dos/3ds/wireless/firmware/*.h', '3dos/3ds/wireless/firmware/*.ld') }}
+
+      - name: Download Xtensa and build the Wi-Fi station on a cache miss
+        if: steps.wifi.outputs.cache-hit != 'true'
+        run: |
+          archive="$RUNNER_TEMP/xtensa.tar.xz"
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://github.com/espressif/crosstool-NG/releases/download/esp-${XTENSA_VERSION}/xtensa-esp-elf-${XTENSA_VERSION}-x86_64-linux-gnu.tar.xz"
+          echo "$XTENSA_SHA256  $archive" | sha256sum --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          make -B -C 3dos/3ds/wireless/firmware FW_OUT="$GITHUB_WORKSPACE/3dos/build/wireless" \
+            XTENSA="$RUNNER_TEMP/xtensa-esp-elf/bin/xtensa-esp32-elf-"
+          cd 3dos/build/wireless
+          sha256sum wifi-station.bin >wifi-station.sha256
+
+      - name: Verify the Wi-Fi station image
+        working-directory: 3dos/build/wireless
+        run: |
+          sha256sum wifi-station.bin | cmp - wifi-station.sha256
+          bytes=$(stat -c %s wifi-station.bin)
+          (( bytes > 0 && bytes <= 4096 && bytes % 4 == 0 ))
+          cat wifi-station.sha256 >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cache the 3DS toolchain, Rust, Unicorn and race asset tools
         id: tools

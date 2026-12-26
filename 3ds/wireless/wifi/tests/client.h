@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared assertions for the host and ARM11 builds.
+#pragma once
+static unsigned reads, writes;
+static int tx_state;
+static int32_t tx_ready(void) { return tx_state; }
+static const uint8_t mac[6] = {2, 15, 18, 22, 10, 43};
+int32_t wifi_net_read(uint8_t *buf, size_t max)
+{
+    uint8_t raw[1514];
+    assert(max==sizeof(raw));
+    assert(wifi_net_poll()==D3_TCP_BUSY); // Driver callbacks cannot reenter the stack.
+    assert(d3_tcp_poll(NULL,0,0)==D3_TCP_BUSY);
+    ++reads;
+    int n=from_peer(raw,max);
+    return n>0 ? ap_downlink(raw,n,buf) : n;
+}
+
+int32_t wifi_net_write(const uint8_t *buf, size_t n)
+{
+    uint8_t raw[1514];
+    ++writes;
+    return to_peer(raw,ap_uplink(buf,n,raw));
+}
+
+enum { PAYLOAD = 32781 };
+static const char get[]="GET / HTTP/1.0\r\nHost: echo.test\r\n\r\n";
+static const char page[]="HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nKite";
+
+// A simulated event loop starts before DHCP. One DNS server response is
+// withheld and another name returns NXDOMAIN while the HTTP request runs.
+static void event_loop(uint16_t port)
+{
+    _Static_assert(sizeof(d3_pollfd)==12 && offsetof(d3_pollfd,error)==8,"poll ABI");
+    assert(d3_tcp_poll(NULL,1,0)==D3_TCP_INVALID && d3_tcp_poll(NULL,-1,0)==D3_TCP_INVALID);
+    assert(d3_tcp_poll(NULL,0,-2)==D3_TCP_INVALID);
+    assert(d3_tcp_connect_async(NULL,port)==D3_TCP_INVALID);
+    assert(d3_tcp_connect_async("",port)==D3_TCP_INVALID);
+    assert(d3_tcp_connect_async("echo.test",0)==D3_TCP_INVALID);
+    assert(d3_tcp_connect_async("::1",port)==D3_TCP_INVALID);
+    assert(d3_tcp_connect_async("[2001:db8::1]",port)==D3_TCP_INVALID);
+    assert(d3_tcp_connect_async("echo.test:80",port)==D3_TCP_INVALID);
+    assert(d3_tcp_connect("::ffff:10.0.2.2",port,100)==D3_TCP_INVALID);
+    char name[]="echo.test";
+    unsigned before=reads+writes;
+    int slow=d3_tcp_connect_async("drop.test",port);
+    int fast=d3_tcp_connect_async(name,port);
+    int fail=d3_tcp_connect_async("gone.test",port);
+    int cancel=d3_tcp_connect_async("drop.test",port);
+    assert(slow>0 && fast>0 && fail>0 && cancel>0);
+    assert(d3_tcp_connect_async("echo.test",port)==D3_TCP_BUSY);
+    assert(before==reads+writes);
+    memset(name,'x',sizeof(name)); // The API must own a copy.
+    assert(d3_tcp_close(cancel)==0);
+    // A pending packet on the transport holds both RX and TX tokens.
+    assert(!d3_tcp_poll(NULL,0,0) && reads+writes==before);
+    tx_state=1;
+    assert(!d3_tcp_poll(NULL,0,0));
+    uint8_t byte;
+    assert(d3_tcp_recv(slow,&byte,1,0)==D3_TCP_AGAIN);
+    assert(d3_tcp_send(slow,get,1,0)==D3_TCP_AGAIN);
+    d3_pollfd a[]={{slow,D3_POLLOUT,1,1},{fast,D3_POLLOUT,1,1},
+                   {fail,0,1,1},{-1,D3_POLLIN,1,1}};
+    bool missing=false, ready=false;
+    uint32_t start=wifi_net_millis();
+    while (!ready || !missing) {
+        int n=d3_tcp_poll(a,4,0);
+        assert(n>=0 && !a[0].revents && !a[0].error && !a[3].revents && !a[3].error);
+        assert(n==!!a[1].revents+!!a[2].revents);
+        if (a[2].revents) {
+            assert(a[2].revents==D3_POLLERR && a[2].error==D3_TCP_RESOLVE);
+            assert(d3_tcp_send(fail,get,1,0)==D3_TCP_RESOLVE);
+            assert(!d3_tcp_close(fail));
+            a[2].fd=-1;
+            missing=true;
+        }
+        if (a[1].revents) {
+            assert(a[1].revents==D3_POLLOUT && !a[1].error);
+            ready=true;
+            a[1].events=0;
+        }
+        assert(wifi_net_millis()-start<6000);
+    }
+    assert(!d3_tcp_poll(a,4,3)); // Short waits leave the lookup pending.
+    a[1].events=D3_POLLOUT;
+    assert(d3_tcp_poll(a,4,-1)==1 && a[1].revents==D3_POLLOUT);
+    assert(!d3_tcp_close(slow));
+    assert(d3_tcp_poll(a,4,0)==2 && a[0].revents==D3_POLLNVAL && a[0].error==D3_TCP_INVALID);
+    assert(a[1].revents==D3_POLLOUT && !a[1].error);
+    a[0].fd=-1;
+    assert(d3_tcp_send(fast,get,sizeof(get)-1,0)==sizeof(get)-1);
+    a[1].events=D3_POLLIN;
+    char body[sizeof(page)];
+    unsigned received=0;
+    for (;;) {
+        assert(d3_tcp_poll(a,4,2000)==1 && !a[0].revents && !a[0].error);
+        assert(a[1].revents&D3_POLLIN);
+        assert(!a[1].error && d3_tcp_poll(a,4,0)==1); // Level triggered.
+        int n=d3_tcp_recv(fast,body+received,1,0);
+        if (!n) {
+            assert(a[1].revents&D3_POLLHUP);
+            break;
+        }
+        assert(n==1 && ++received<sizeof(body));
+    }
+    assert(received==sizeof(page)-1 && !memcmp(body,page,received));
+    assert(!d3_tcp_close(fast));
+    puts("Async HTTP, concurrent DNS, cancel, error, stale handle and drain to EOF passed");
+}
+
+static void expiry(void)
+{
+    d3_pollfd p={.fd=d3_tcp_connect_async("drop.test",80),.events=D3_POLLOUT};
+    assert(p.fd>0 && !d3_tcp_poll(&p,1,0));
+    epoch-=30001;
+    ap_beacon();
+    assert(d3_tcp_poll(&p,1,0)==1 && p.revents==D3_POLLERR && p.error==D3_TCP_TIMEOUT);
+    assert(!d3_tcp_close(p.fd));
+    // Cancel before a network pass and while a query is in flight.
+    for (unsigned i=0;i<12;++i) {
+        int old=p.fd;
+        p.fd=d3_tcp_connect_async("drop.test",80);
+        assert(p.fd>0 && p.fd!=old);
+        if (i%2) assert(!d3_tcp_poll(&p,1,0));
+        assert(!d3_tcp_close(p.fd));
+    }
+}
+
+static void client_test(int mode,uint16_t port)
+{
+    epoch = wifi_net_millis()+150;  // Cross the wrapping clock during TCP retry.
+    ap_connect(mode,mode==3,mode==3,false);
+    assert(d3_tcp_connect("echo.test",1,1) == D3_TCP_OFFLINE);
+    assert(d3_tcp_connect_async("echo.test",1)==D3_TCP_OFFLINE);
+    assert(d3_tcp_poll(NULL,0,0)==D3_TCP_OFFLINE);
+    assert(wifi_net_start(mac,0) == D3_TCP_INVALID);
+    assert(wifi_net_attach(mac,1234,NULL,wifi_net_read,wifi_net_write,NULL)==D3_TCP_INVALID);
+    assert(!wifi_net_attach(mac,1234,wifi_net_millis,wifi_net_read,wifi_net_write,tx_ready));
+    assert(wifi_net_start(mac,1234)==D3_TCP_BUSY);
+    assert(d3_tcp_connect("",80,50)==D3_TCP_INVALID);
+    assert(d3_tcp_connect(NULL,80,50)==D3_TCP_INVALID);
+    assert(d3_tcp_connect("echo.test",0,50)==D3_TCP_INVALID);
+    assert(d3_tcp_connect("echo.test",80,0)==D3_TCP_INVALID);
+    event_loop(port);
+    int fd=d3_tcp_connect("echo.test",port,7000);
+    if (fd<=0) fprintf(stderr,"TCP connect failed (%d)\n",fd);
+    assert(fd>0);
+    uint8_t buf[PAYLOAD],got[PAYLOAD];
+    assert(d3_tcp_recv(fd,got,1,0)==D3_TCP_AGAIN);
+    assert(d3_tcp_recv(fd,got,1,8)==D3_TCP_TIMEOUT);
+    assert(d3_tcp_send(fd,NULL,1,0)==D3_TCP_INVALID && !d3_tcp_send(fd,NULL,0,0));
+    for (unsigned i=0; i<PAYLOAD; ++i) buf[i]=31*i+(i>>8);
+    size_t sent=0,received=0;
+    while (received<PAYLOAD) {
+        if (sent<PAYLOAD) {
+            int n=d3_tcp_send(fd,buf+sent,PAYLOAD-sent,0);
+            assert(n>0 || n==D3_TCP_AGAIN);
+            if (n>0) sent+=n;
+        }
+        int n=d3_tcp_recv(fd,got+received,PAYLOAD-received,2);
+        assert(n>0 || n==D3_TCP_TIMEOUT);
+        if (n>0) received+=n;
+    }
+    assert(sent==PAYLOAD && !memcmp(buf,got,PAYLOAD));
+    assert(d3_tcp_recv(fd,got,1,1000)==0);
+    assert(!d3_tcp_close(fd) && d3_tcp_close(fd)==D3_TCP_INVALID);
+    assert(d3_tcp_connect("drop.test",port,125)==D3_TCP_TIMEOUT);
+    // Four simultaneous sockets. Reusing a slot cannot revive a stale handle.
+    int sockets[4];
+    for (unsigned i=0;i<4;++i) {
+        sockets[i]=d3_tcp_connect(i ? "10.0.2.2" : "echo.test",port,2000);
+        assert(sockets[i]>0 && sockets[i]!=fd);
+        assert(d3_tcp_send(sockets[i],buf+i,1,1000)==1);
+    }
+    assert(d3_tcp_connect("10.0.2.2",port,2000)==D3_TCP_BUSY);
+    assert(d3_tcp_recv(fd,got,1,0)==D3_TCP_INVALID);
+    for (unsigned i=0;i<4;++i) {
+        assert(d3_tcp_recv(sockets[i],got,1,2000)==1 && got[0]==buf[i]);
+        assert(d3_tcp_recv(sockets[i],got,1,1000)==0);
+    }
+    // Leave every FIN unacknowledged. Closing sockets must release their
+    // buffers after the grace period even if the radio is still busy.
+    tx_state=0;
+    for (unsigned i=0;i<4;++i) assert(!d3_tcp_close(sockets[i]));
+    assert(d3_tcp_connect_async("echo.test",port)==D3_TCP_BUSY);
+    epoch-=30001;
+    ap_beacon();
+    assert(!d3_tcp_poll(NULL,0,0));
+    for (unsigned i=0;i<4;++i) {
+        sockets[i]=d3_tcp_connect_async("echo.test",port);
+        assert(sockets[i]>0);
+    }
+    for (unsigned i=0;i<4;++i) assert(!d3_tcp_close(sockets[i]));
+    tx_state=1;
+    expiry();
+    int pending=d3_tcp_connect_async("drop.test",80);
+    assert(pending>0 && !d3_tcp_poll(NULL,0,0));
+    unplugged = true;
+    d3_pollfd lost={pending,D3_POLLIN,42,42};
+    assert(d3_tcp_poll(&lost,1,0)==D3_TCP_OFFLINE && !lost.revents && !lost.error);
+    assert(wifi_net_poll()==D3_TCP_OFFLINE);
+    wifi_net_stop();
+    unplugged = false;
+    assert(!wifi_net_start(mac,9876) && d3_tcp_recv(fd,got,1,0)==D3_TCP_INVALID);
+    wifi_net_stop();
+    tx_state=-1;
+    assert(!wifi_net_attach(mac,4321,wifi_net_millis,wifi_net_read,wifi_net_write,tx_ready));
+    assert(wifi_net_poll()==D3_TCP_OFFLINE);
+    wifi_net_stop();
+    ap_close();
+}

@@ -20,6 +20,14 @@ To build the installable ZIP, clone [wemu](https://github.com/44670/wemu) into `
 
 Run `make build/3dos.firm` to build the Luma payload alone. It includes the [USB debugger](USB_DEBUG.md#test-the-usb-route).
 
+### Optional Wi-Fi
+
+Application builds default to `D3_WIRELESS=none`. To use the experimental
+[IPv4 TCP interface](../wireless/wifi/README.md), set `D3_WIRELESS := wifi`
+before including `3dos.mk` or run `make d3app D3_WIRELESS=wifi` in the app.
+See [wireless setup](../wireless/README.md) for dependencies and the
+platform driver boundary.
+
 ### Pack a 3DOX image
 
 The [SDK build rules](../sdk/3dos.mk) package applications automatically. For a custom build, link an ARM-state entry at `0x20100000` with the entry instruction first. To build a custom menu, use `D3_MENU := 1` as in the [menu Makefile](../examples/menu/Makefile). Convert the result to a flat binary before wrapping it. See [the demo](../examples/demo.S), [the linker script](../examples/demo.ld) and the [handoff contract](../BOOT.md).

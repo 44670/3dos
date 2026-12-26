@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Include from an application Makefile after setting D3_APP and D3_SOURCES.
-D3_SDK ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+ifndef D3_SDK
+D3_SDK := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+endif
 D3_APP ?= app
 D3_DEBUG ?= 0
 D3_MENU ?= 0
-D3_SOURCES ?= $(wildcard *.c)
+D3_WIRELESS ?= none
+D3_SOURCES ?= $(filter-out $(D3_WIFI_SOURCES),$(wildcard *.c))
 D3_HEADERS ?= $(wildcard *.h)
 D3_ICON ?= $(wildcard $(dir $(firstword $(D3_SOURCES)))$(D3_APP).icon)
 D3_OUT ?= build
@@ -37,11 +40,11 @@ usb console:
 	$(MAKE) D3_DEBUG=1 d3app
 	$(PYTHON) $(D3_PACK) $(if $(filter console,$@),console,reload) $(D3_TARGET).3dox
 
-# A debug or menu mode change must relink even if both libraries predate
+# A mode change must relink even if both libraries predate
 # the last ELF. Retain the timestamp when the selected mode is unchanged.
 $(D3_TARGET).mode: d3-check-options
 	mkdir -p $(@D)
-	@printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON)' | cmp -s - $@ || printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON)' >$@
+	@printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS)' | cmp -s - $@ || printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS)' >$@
 
 $(D3_TARGET).elf: $(D3_SOURCES) $(D3_HEADERS) $(D3_FILES) $(D3_TARGET).mode Makefile
 	mkdir -p $(@D)
@@ -52,3 +55,15 @@ $(D3_TARGET).bin: $(D3_TARGET).elf
 
 $(D3_TARGET).3dox: $(D3_TARGET).bin $(D3_TARGET).elf $(D3_PACK) $(D3_ICON)
 	$(PYTHON) $(D3_PACK) pack $< $@ --bss-from-elf $(D3_TARGET).elf $(if $(D3_ICON),--icon $(D3_ICON))
+
+# Only the selected app loads the wireless build rules. The default SDK
+# works without wireless sources, dependencies or a radio toolchain.
+ifeq ($(D3_WIRELESS),wifi)
+D3_WIRELESS_ROOT ?= $(D3_SDK)/wireless
+D3_WIFI_DEPS ?= $(abspath $(D3_SDK)/../../refs/research)
+HOSTAP ?= $(D3_WIFI_DEPS)/wpa_supplicant-2.12.2
+WOLF ?= $(D3_WIFI_DEPS)/wolfssl
+include $(D3_WIRELESS_ROOT)/wireless.mk
+else ifneq ($(D3_WIRELESS),none)
+$(error D3_WIRELESS must be none or wifi)
+endif

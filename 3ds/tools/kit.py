@@ -21,7 +21,48 @@ SHARED = {
     "examples/keys/orbit.h": Path("3ds/examples/keys/orbit.h"),
 }
 TEXTS = ("LICENSES/MIT.txt", "LICENSES/GPL-3.0.txt")
+# Ship reviewed wireless sources in the development kit. Generated files
+# and local dependencies are never inputs to this list.
+WIRELESS = (
+    "README.md",
+    "firmware/Makefile",
+    "firmware/exchange.h",
+    "firmware/station.c",
+    "firmware/station.ld",
+    "wifi/Cargo.lock",
+    "wifi/Cargo.toml",
+    "wifi/README.md",
+    "wifi/d3_tcp.h",
+    "wifi/netif.h",
+    "wifi/port.mk",
+    "wifi/port/entropy.h",
+    "wifi/port/os.c",
+    "wifi/port/seed.h",
+    "wifi/port/sys/uio.h",
+    "wifi/port/target.h",
+    "wifi/protection.c",
+    "wifi/protection.h",
+    "wifi/security.c",
+    "wifi/security.h",
+    "wifi/src/connect.rs",
+    "wifi/src/device.rs",
+    "wifi/src/lib.rs",
+    "wifi/src/poll.rs",
+    "wifi/station.c",
+    "wifi/station.h",
+    "wifi/tests/ap.c",
+    "wifi/tests/ap.h",
+    "wifi/tests/arm.c",
+    "wifi/tests/arm_tcp.c",
+    "wifi/tests/client.h",
+    "wifi/tests/entry.S",
+    "wifi/tests/rsn.c",
+    "wifi/tests/tcp.c",
+    "wifi/timers.c",
+    "wireless.mk",
+)
 SDK_FILES = (
+    *(f"sdk/wireless/{name}" for name in WIRELESS),
     "sdk/3dos.mk",
     *(f"sdk/{guide.name}" for guide in GUIDES),
     "sdk/include/3dos.h",
@@ -100,6 +141,7 @@ def source_files():
         )
     }
     files.update(SHARED.values())
+    files.update(Path("3ds/wireless") / name for name in WIRELESS)
     race = Path("3ds/examples/race")
     patterns = ("Makefile", "README.md", "*.c", "*.h", "*.S", "*.icon", "*.pica")
     for pattern in (*patterns, "art/*.py", "tests/*.c"):
@@ -185,6 +227,15 @@ def sdk_guide(guide):
     )
 
 
+def install_wireless(sdk):
+    for name in WIRELESS:
+        data = read_source(Path("3ds/wireless") / name)
+        target = sdk / "wireless" / name
+        if not target.is_file() or target.read_bytes() != data:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -200,6 +251,7 @@ def main():
             "COPYING.txt": notices(),
         }
         (out / "sdk").mkdir(exist_ok=True)
+        install_wireless(out / "sdk")
         for name, data in bundle.items():
             (out / "sdk" / name).write_bytes(data)
         for guide in GUIDES:

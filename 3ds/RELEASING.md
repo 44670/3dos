@@ -6,6 +6,8 @@ Publish **`3dos-3ds-copy-to-sd.zip`** as the only installable download. It insta
 
 Choose **Actions → Build and release SD ZIP → Run workflow**. The [manual workflow](../.github/workflows/build.yml) runs `make check-release`, then publishes the tested ZIP as the latest [GitHub Release](https://github.com/44670/3dos/releases). The ZIP is also available under **Artifacts**. The workflow caches the 3DS toolchain, Rust with `rust-src`, Unicorn, NumPy and SciPy by version. A separate cache stores the Cargo index and crate archives. Every run builds and tests a fresh ZIP.
 
+The [Wi-Fi station](wireless/README.md#station-firmware) has a separate cache for the compiled image and its checksum. Only changes to its C sources, headers, Makefile, linker script or pinned compiler change the key. On a miss, including after cache eviction, the workflow downloads and verifies the Xtensa toolchain and rebuilds the image. Every run checks the image size and checksum. The default SD ZIP stays wireless-free.
+
 Tags use the commit's UTC year and month followed by the first eight characters of its SHA, for example `v26.12-c26712dd`. Rerunning the same commit leaves an existing release unchanged. When updating wemu, push its public commit first and update the pinned `ref` in the workflow.
 
 ## Build locally

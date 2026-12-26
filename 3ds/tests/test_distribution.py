@@ -17,6 +17,25 @@ BUILD = Path("build")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_optional_wireless_sources_stay_in_the_development_kit(self):
+        files = {f"wireless/{name}" for name in kit.WIRELESS}
+        self.assertEqual(len(files), len(kit.WIRELESS))
+        self.assertIn("wireless/wifi/d3_tcp.h", files)
+        self.assertIn("wireless/firmware/station.c", files)
+        with (
+            zipfile.ZipFile(BUILD / "3dos-source.zip") as source,
+            zipfile.ZipFile(BUILD / "3dos-kit.zip") as dev,
+        ):
+            for name in files:
+                self.assertNotIn(Path(name).suffix, {".bin", ".elf", ".o", ".a"})
+                data = Path("3ds", name).read_bytes()
+                self.assertEqual(source.read("3dos/3ds/" + name), data)
+                self.assertEqual((BUILD / "sdk" / name).read_bytes(), data)
+                self.assertEqual(dev.read("3dos/build/sdk/" + name), data)
+        for name in ("3dos-portable.zip", "3dos-sd.zip"):
+            with zipfile.ZipFile(BUILD / name) as archive:
+                self.assertFalse(any("/wireless/" in f for f in archive.namelist()))
+
     def test_default_workspace_builds_only_the_shared_sdk(self):
         metadata = json.loads(
             subprocess.check_output(
