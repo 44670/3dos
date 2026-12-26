@@ -135,6 +135,17 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(save(m, fd, BODY[1024:]), -22)
         self.assertEqual(invoke(m, "__d3_close", fd), 0)
         self.assertEqual(load(m, SAVE, 1024), BODY[:1024])
+        # Keep the one allocated cluster, then fail partway through an
+        # extension. The prefix and logical offset must survive the error.
+        fd = open_file(m, SAVE, 3)
+        self.assertGreaterEqual(fd, 3)
+        # AAPCS passes off_t in the aligned r2/r3 pair after the descriptor.
+        self.assertEqual(invoke(m, "ftruncate", fd, 0, 512, 0), 0)
+        self.assertEqual(invoke(m, "ftruncate", fd, 0, 2048, 0), -1)
+        self.assertEqual(invoke(m, "__d3_size", fd), 1024)
+        self.assertEqual(save(m, fd, b"+"), 1)
+        self.assertEqual(invoke(m, "__d3_close", fd), 0)
+        self.assertEqual(load(m, SAVE, 1024), b"+" + BODY[1:512] + bytes(512))
         self.detached(m)
 
     def test_usb_cannot_pause_or_reset_during_a_write(self):
