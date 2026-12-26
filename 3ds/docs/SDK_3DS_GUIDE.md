@@ -138,3 +138,5 @@ Use FAT32. The path **on the card** is `/3dos/menu.3dox`. On a computer that mou
 The bootloader mounts the console SD card read-only. It does not access the filesystem on the DSpico microSD or write NAND. In an application, Rust and newlib stdio share 16 [read/write file slots](../sdk/README.md#console-sd-files).
 
 **Batch SD access.** Keep streams open for sequential 16 KiB reads or use Rust `fs::with_mount` for many small files. Writes synchronize on core 0. Group save data into a buffer and write outside the frame loop.
+
+**Recover a file replacement.** Reserve the `.tmp` and `.bak` suffixes for `d3_replace_file`. At load time `d3_recover_file` restores a missing primary from its backup. After reading and validating the primary, call `d3_finish_file_recovery` to discard leftover siblings. See [the failure cases](../sdk/README.md#recovering-a-replacement).

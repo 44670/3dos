@@ -277,7 +277,13 @@ The SDK keeps the original argument block read-only and passes a writable copy o
 
 `d3_read_file(path, out, capacity)` reads and closes one complete file without a heap or stdio. It returns the byte count without a terminator, or a negative launch error. An undersized buffer returns `D3_EXEC_ARGS` before reading data. Discard output after any error.
 
-`d3_replace_file(path, data, size)` and Rust `fs::replace_file` sync and close a new file before replacing the previous one. The C call returns zero or a negative launch error. Leave room for `.tmp` and `.bak` suffixes within both the component and path limits. FAT uses two renames to replace a file. After a power loss check the backup if the original name is missing.
+`d3_replace_file(path, data, size)` and Rust `fs::replace_file` sync and close a new file before replacing the previous one. The C call returns zero or a negative launch error. Reserve `.tmp` and `.bak` exclusively for that file and leave room for both suffixes within the component and path limits. FAT uses two renames to replace a file.
+
+### Recovering a replacement
+
+1. Call `d3_recover_file(path)` or Rust `fs::recover_file` when loading. An existing primary wins (0 or `Ok(false)`). If it is missing, the SDK renames the backup back to the primary (1 or `Ok(true)`). A temporary file may be incomplete and stays untouched. If neither committed name exists the result is `D3_EXEC_NOT_FOUND` or `Err(Error::NotFound)`.
+2. Read the primary and check its format, length and checksum. On any error preserve the remaining files. For an interrupted first save, inspect a lone temporary file separately before deciding whether to keep it.
+3. Only after successful validation, `d3_finish_file_recovery(path)` or Rust `fs::finish_file_recovery` removes any leftover temporary and backup files. It requires an existing primary and refuses directories. On failure check the card and retry. Both C calls return negative `D3_EXEC_*` errors on failure.
 
 Scans and launches reuse an existing mount. A scan or failed image verification preserves open streams and their positions. A verified launch closes all streams, detaches FatFs and gates the SD clock before jumping. A teardown failure cancels the jump and can invalidate the old handles. Discard partial directory output after an error. USB pause, reset and command input are blocked only during an active SD operation. A normal USB reset also releases idle streams through the SDK.
 

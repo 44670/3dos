@@ -718,9 +718,8 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
     })
 }
 
-/// Install a complete file without truncating the previous copy. FAT has
-/// no overwrite-by-rename. Leave an existing staging or backup file alone.
-pub fn replace_file(path: &str, data: &[u8]) -> Result<()> {
+// Reserve the same two sibling names for saving and explicit recovery.
+fn with_siblings<T>(path: &str, op: impl FnOnce(&str, &str) -> Result<T>) -> Result<T> {
     hw::core0();
     fn sibling<'a>(buf: &'a mut [u8; MAX_PATH], name: &str, suffix: &[u8]) -> Result<&'a str> {
         let out = buf
@@ -734,7 +733,19 @@ pub fn replace_file(path: &str, data: &[u8]) -> Result<()> {
     let mut old = [0; MAX_PATH];
     let temp = sibling(&mut new, path, b".tmp")?;
     let backup = sibling(&mut old, path, b".bak")?;
-    with_mount(|| {
+    if ![path, temp, backup]
+        .iter()
+        .all(|p| valid_path(p.as_bytes()))
+    {
+        return Err(Error::InvalidPath);
+    }
+    with_mount(|| op(temp, backup))
+}
+
+/// Install a complete file without truncating the previous copy. FAT has
+/// no overwrite-by-rename. Leave an existing staging or backup file alone.
+pub fn replace_file(path: &str, data: &[u8]) -> Result<()> {
+    with_siblings(path, |temp, backup| {
         let exists = match metadata(path) {
             Ok(info) if info.is_dir() => return Err(Error::IsDirectory),
             Ok(info) if info.is_read_only() => return Err(Error::ReadOnly),
@@ -766,6 +777,77 @@ pub fn replace_file(path: &str, data: &[u8]) -> Result<()> {
         }
         result
     })
+}
+
+fn regular_file(path: &str) -> Result<DirEntry> {
+    let info = metadata(path)?;
+    if info.is_dir() {
+        return Err(Error::IsDirectory);
+    }
+    Ok(info)
+}
+
+/// Restore the last committed file if a reset interrupted the two renames.
+/// Returns true if restored, false if already present. Never promote .tmp.
+pub fn recover_file(path: &str) -> Result<bool> {
+    with_siblings(path, |_, backup| match regular_file(path) {
+        Ok(_) => Ok(false),
+        Err(Error::NotFound) => {
+            regular_file(backup)?;
+            rename(backup, path)?;
+            Ok(true)
+        }
+        Err(err) => Err(err),
+    })
+}
+
+/// After the application validates the primary file, explicitly discard
+/// stale replacement files. Leave the only remaining copies intact.
+pub fn finish_file_recovery(path: &str) -> Result<()> {
+    with_siblings(path, |temp, backup| {
+        regular_file(path)?;
+        let disposable = |name| match regular_file(name) {
+            Ok(info) if info.is_read_only() => Err(Error::ReadOnly),
+            Ok(_) => Ok(true),
+            Err(Error::NotFound) => Ok(false),
+            Err(err) => Err(err),
+        };
+        let staged = disposable(temp)?;
+        let saved = disposable(backup)?;
+        if staged {
+            remove(temp)?;
+        }
+        if saved {
+            remove(backup)?;
+        }
+        Ok(())
+    })
+}
+
+unsafe fn recovery(path: *const c_char, finish: bool) -> i32 {
+    hw::core0();
+    if path.is_null() {
+        return -1;
+    }
+    let Ok(name) = unsafe { CStr::from_ptr(path) }.to_str() else {
+        return -1;
+    };
+    if finish {
+        finish_file_recovery(name).map(|()| 0)
+    } else {
+        recover_file(name).map(i32::from)
+    }
+    .unwrap_or_else(directory_error)
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_recover_file(path: *const c_char) -> i32 {
+    unsafe { recovery(path, false) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_finish_file_recovery(path: *const c_char) -> i32 {
+    unsafe { recovery(path, true) }
 }
 
 #[unsafe(no_mangle)]

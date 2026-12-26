@@ -50,6 +50,77 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(m.sd.awaiting_status or m.sd.remaining or m.sd.fifo)
         self.assertEqual(word(m.a11, symbols("stdio")["FatFs"]), 0)
 
+    def test_recover_interrupted_replacement(self):
+        # Recreate each durable state on both kinds of card, including a
+        # power cut between the two renames and a partially written .tmp.
+        def create(m, suffix, data):
+            fd = open_file(m, SAVE + suffix, CREATE_NEW)
+            self.assertGreaterEqual(fd, 3)
+            self.assertEqual(save(m, fd, data), len(data))
+            self.assertEqual(invoke(m, "__d3_close", fd), 0)
+
+        def recover(m, finish=False):
+            m.a11.mem_write(SCRATCH, SAVE + b"\0")
+            fn = "d3_finish_file_recovery" if finish else "d3_recover_file"
+            return invoke(m, fn, SCRATCH)
+
+        for fat32 in (False, True):
+            m = start(disk(fat32))
+
+            create(m, b".tmp", b"part")
+            self.assertEqual(recover(m), -6)
+            self.assertEqual(recover(m, finish=True), -6)
+            self.assertEqual(load(m, SAVE + b".tmp", 4), b"part")
+            create(m, b".bak", b"old")
+            m.sd.writable = False
+            self.assertLess(recover(m), 0)
+            m.sd.writable = True
+            self.assertEqual(load(m, SAVE + b".bak", 3), b"old")
+            self.assertEqual(recover(m), 1)
+            self.assertEqual(recover(m), 0)
+            self.assertEqual(load(m, SAVE, 3), b"old")
+            self.assertEqual(load(m, SAVE + b".tmp", 4), b"part")
+            self.assertEqual(open_file(m, SAVE + b".bak"), -4)
+            self.assertEqual(recover(m, finish=True), 0)
+            self.assertEqual(open_file(m, SAVE + b".tmp"), -4)
+
+            # A completed installation awaiting backup removal. Reading
+            # the primary must leave the backup for the caller to verify.
+            create(m, b".bak", b"older")
+            self.assertEqual(recover(m), 0)
+            self.assertEqual(load(m, SAVE, 3), b"old")
+            self.assertEqual(load(m, SAVE + b".bak", 5), b"older")
+            self.assertEqual(recover(m, finish=True), 0)
+            self.assertEqual(recover(m, finish=True), 0)
+            m.a11.mem_write(DATA, b"new")
+            self.assertEqual(invoke(m, "d3_replace_file", SCRATCH, DATA, 3), 0)
+            self.assertEqual(load(m, SAVE, 3), b"new")
+            self.detached(m)
+
+    def test_recovery_rejects_invalid_names_and_directories(self):
+        m = start(disk())
+        for name in (b"/", b"../slot", b"/" + b"x" * 29, b"/bad\xff"):
+            m.a11.mem_write(SCRATCH, name + b"\0")
+            for fn in ("d3_recover_file", "d3_finish_file_recovery"):
+                self.assertEqual(invoke(m, fn, 0), -1)
+                self.assertEqual(invoke(m, fn, SCRATCH), -1)
+        self.assertFalse(m.sd.cmds)
+        m.a11.mem_write(SCRATCH, SAVE + b".bak\0")
+        self.assertEqual(invoke(m, "__d3_path_op", 0, SCRATCH, 0), 0)
+        m.a11.mem_write(SCRATCH, SAVE + b"\0")
+        self.assertLess(invoke(m, "d3_recover_file", SCRATCH), 0)
+        self.assertEqual(open_file(m, SAVE), -4)
+        for path in (SAVE, SAVE + b".tmp"):
+            fd = open_file(m, path, CREATE_NEW)
+            self.assertGreaterEqual(fd, 3)
+            self.assertEqual(invoke(m, "__d3_close", fd), 0)
+        m.a11.mem_write(SCRATCH, SAVE + b"\0")
+        self.assertLess(invoke(m, "d3_finish_file_recovery", SCRATCH), 0)
+        self.assertEqual(load(m, SAVE + b".tmp", 0), b"")
+        m.a11.mem_write(SCRATCH, SAVE + b".bak\0")
+        self.assertEqual(invoke(m, "__d3_path_op", 4, SCRATCH, 0), 0)
+        self.detached(m)
+
     def test_guest_pages_and_file_resize(self):
         m = start(disk(), "sdk_memory")
         end = symbols("sdk_memory")["__d3_exit"]

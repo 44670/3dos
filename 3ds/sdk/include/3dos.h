@@ -112,6 +112,13 @@ int32_t d3_read_file(const char *path, void *out, uint32_t capacity);
 /* Write and sync a complete file before switching names. Reserve room for
  * .tmp and .bak suffixes. Returns zero or a negative D3_EXEC_* error. */
 int32_t d3_replace_file(const char *path, const void *data, uint32_t size);
+/* Recover an interrupted replacement. Returns 0 for an existing file, 1
+ * after restoring a missing file from .bak, or a negative D3_EXEC_* error.
+ * Leaves .tmp alone. Reserve both suffixes exclusively for this file. */
+int32_t d3_recover_file(const char *path);
+/* Only after validating the primary file, remove stale .tmp and .bak.
+ * Requires the primary file. Returns zero or a negative D3_EXEC_* error. */
+int32_t d3_finish_file_recovery(const char *path);
 /* Reuse one SD mount across a synchronous group of operations. Return the
  * callback's result or a negative D3_EXEC_* error. Close streams in the callback. */
 int32_t d3_with_mount(int32_t (*callback)(void *), void *context);
