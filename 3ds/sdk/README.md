@@ -117,8 +117,23 @@ static void prepare(uint32_t *table, size_t count) {
 
 - Keep inputs alive and read-only. Give the job exclusive output until join. The SDK synchronizes CPU access to shared memory. Clean FCRAM before giving the results to hardware.
 - Join once per successful start, even if the job has already finished. A missing job or an exception returns `false`. Rebuild the full output on failure. Rust exposes [`mp::start_excore` and `mp::join_excore`](src/mp.rs) with the same contract.
+- Poll with `d3_mp_ready(1)` or Rust `mp::ready(1)` when core 0 has useful work to do instead of waiting. A completed job, including a fault, stays ready until join. A running job, missing job or unsupported ID returns false. Polling never releases storage or lets another job start.
 - Use at most 16 KiB of stack. Return promptly. Keep interrupts enabled and avoid SDK calls, allocation, I/O and locks. An SDK call from a worker fails the job. Handoff can interrupt a job without cleanup.
 - Exit, power-off, image switches and USB reset stop outstanding work before the image can be reused. USB pause freezes core 0. The monitor rejects memory writes until core 1 finishes.
+
+For a cycle budget, compute `(uint64_t)d3_3ds_cpu_hz() * budget_us / 1000000` on core 0 after selecting the clock. Pass the result to the job. The following ARM instructions are inline helpers, so a callback can time its own work without touching the runtime.
+
+```c
+static void work(uintptr_t data, uintptr_t budget) {
+    d3_3ds_begin_worker_cycles();
+    uint32_t start = d3_3ds_worker_cycles();
+    while (d3_3ds_worker_cycles() - start < budget)
+        if (!do_one_small_step(data))
+            break;
+}
+```
+
+The begin helper resets the calling core's PMU cycle counter, including in a core 0 fallback. Use unsigned differences within one job and leave room for the final step. In Rust use `cpu_hz()`, `mp::begin_worker_cycles()`, `mp::worker_cycles()` and `wrapping_sub`. The normal clock and all exported services still require core 0.
 
 ### Power and exit callbacks
 

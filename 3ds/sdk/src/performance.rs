@@ -21,6 +21,14 @@ pub enum CpuMode {
     New = 1,
 }
 
+/// Nominal cycles per second for the active ARM11 profile.
+#[unsafe(export_name = "d3_3ds_cpu_hz")]
+pub extern "C" fn cpu_hz() -> u32 {
+    core0();
+    const BASE_HZ: u32 = 268_111_856;
+    if fast_clock() { 3 * BASE_HZ } else { BASE_HZ }
+}
+
 // All powered cores must be idle. Mask IRQs in CPSR but leave the
 // acknowledgement and the deadline visible to WFI.
 fn handshake(target: u16, deadline: usize) -> bool {

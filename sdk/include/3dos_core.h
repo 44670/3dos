@@ -20,6 +20,9 @@ int d3_atexit(void (*callback)(void));
  * data alive and exclusively owned until join. Unsupported IDs return false. */
 typedef void (*d3_mp_callback)(uintptr_t arg0, uintptr_t arg1);
 bool d3_mp_start_excore(uint32_t core_id, d3_mp_callback callback, uintptr_t arg0, uintptr_t arg1);
+/* Poll once without consuming the job. True for a completed job, including
+ * a fault. Only a successful join grants access to the output. */
+bool d3_mp_ready(uint32_t core_id);
 bool d3_mp_join_excore(uint32_t core_id);
 
 /* Nonblocking debug console. */

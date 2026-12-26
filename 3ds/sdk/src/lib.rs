@@ -88,7 +88,7 @@ pub use ffi::d3_3ds_load_stick_calibration as load_stick_calibration;
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_process_events_and_scan_input as process_events_and_scan_input;
 #[cfg(target_arch = "arm")]
-pub use performance::{CpuMode, set_cpu_mode};
+pub use performance::{CpuMode, cpu_hz, set_cpu_mode};
 
 #[cfg(all(target_arch = "arm", feature = "usb-debug"))]
 pub use ffi::usb_image_size;

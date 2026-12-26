@@ -42,6 +42,7 @@ static int exercise(int argc, char **argv) {
     CHECK(d3_3ds_status() == (D3_READY_VIDEO | D3_READY_AUDIO | D3_READY_ADC));
     CHECK(!d3_3ds_set_cpu_mode(99));
     CHECK(d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD));
+    CHECK(d3_3ds_cpu_hz() == 268111856);
     CHECK(!d3_3ds_set_cpu_mode(D3_CPU_MODE_NEW));
     uint32_t start = d3_time_us();
 

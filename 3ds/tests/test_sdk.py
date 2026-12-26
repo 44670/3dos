@@ -250,7 +250,10 @@ class SdkTests(unittest.TestCase):
                     uc.reg_write(UC_ARM_REG_R0 + ((instr >> 12) & 15), cpu)
                     uc.reg_write(UC_ARM_REG_PC, pc + 4)
 
-            u.hook_add(UC_HOOK_CODE, simulate_mpidr, None, BASE, BASE + 65535)
+            # Both the entry point and panic code can link beyond 64 KiB.
+            u.hook_add(
+                UC_HOOK_CODE, simulate_mpidr, None, BASE, sym["__d3_rom_end"] - 1
+            )
             u.reg_write(UC_ARM_REG_R0, 0)
             u.emu_start(sym["d3_audio_master"], 0x28000000, count=1000)
             self.assertEqual(word(u, sym["D3_PANIC"] + 4 * cpu), 1)

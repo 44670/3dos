@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-/* All SDK functions must be called from core 0. Use int main(int argc, char **argv)
+/* Call exported SDK functions from core 0. Use int main(int argc, char **argv)
  * or int main(void). Direct SD and USB launches have argc == 0.
  * Returning from main runs up to 32 exit callbacks before stdio and SD teardown.
  * Browser launches then reload the browser. Direct USB debug launches stop in the monitor.
@@ -31,6 +31,22 @@ uint32_t d3_3ds_status(void);
  * Returns true only when the requested profile is active. */
 enum { D3_CPU_MODE_OLD = 0, D3_CPU_MODE_NEW = 1 };
 bool d3_3ds_set_cpu_mode(uint32_t mode);
+/* Nominal ARM11 cycles per second. Query on core 0 after selecting a profile. */
+uint32_t d3_3ds_cpu_hz(void);
+
+#if defined(__arm__)
+/* Local ARM11 instructions for a compute callback or its core 0 fallback.
+ * Begin resets this core's PMU cycle counter and selects one tick per cycle.
+ * Use unsigned differences on the same core within the same job. */
+static inline void d3_3ds_begin_worker_cycles(void) {
+    __asm__ volatile("mcr p15, 0, %0, c15, c12, 0" : : "r"(5u) : "memory");
+}
+static inline uint32_t d3_3ds_worker_cycles(void) {
+    uint32_t cycles;
+    __asm__ volatile("mrc p15, 0, %0, c15, c12, 1" : "=r"(cycles) : : "memory");
+    return cycles;
+}
+#endif
 
 /* Check a nonempty range in DSP RAM or AXI WRAM on core 0. The query
  * does not change bank mappings or power state. Check each region separately.

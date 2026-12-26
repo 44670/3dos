@@ -90,6 +90,14 @@ pub unsafe extern "C" fn start_excore(
     })
 }
 
+/// Check once for a joinable job. A fault also makes a job ready.
+/// The result stays pending and the worker owns the output until join.
+#[unsafe(export_name = "d3_mp_ready")]
+pub extern "C" fn ready(core_id: u32) -> bool {
+    hw::core0();
+    core_id == 1 && running() && !busy()
+}
+
 /// Wait for the submitted job. A missing or faulted job returns false.
 /// Output is safe to consume after a successful join.
 #[unsafe(export_name = "d3_mp_join_excore")]
@@ -114,4 +122,23 @@ pub(crate) fn running() -> bool {
 pub(crate) fn shutdown() {
     stop();
     PENDING.store(false, Ordering::Release);
+}
+
+/// Start the local ARM11 cycle counter at full rate, resetting its value.
+/// Inlined in a compute callback or its local fallback, without SDK state.
+#[inline(always)]
+pub fn begin_worker_cycles() {
+    unsafe {
+        core::arch::asm!("mcr p15, 0, {}, c15, c12, 0", in(reg) 5u32, options(nostack, preserves_flags));
+    }
+}
+
+/// Read the local 32-bit counter. Subtract readings with wrapping_sub.
+#[inline(always)]
+pub fn worker_cycles() -> u32 {
+    let cycles;
+    unsafe {
+        core::arch::asm!("mrc p15, 0, {}, c15, c12, 1", out(reg) cycles, options(nostack, preserves_flags));
+    }
+    cycles
 }

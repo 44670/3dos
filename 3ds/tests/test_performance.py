@@ -90,11 +90,13 @@ class PowerTests(unittest.TestCase):
         p.writes.clear()
         self.assertFalse(change(2))
         self.assertTrue(change(1))
+        self.assertEqual(call(m, "d3_3ds_cpu_hz", owner="api"), 804335568)
         self.assertFalse(p.writes)
         self.assertEqual(p.waits, 1)
         before = call(m, "d3_time_us", owner="api")
         p.ack = 0x8001
         self.assertTrue(change(0))
+        self.assertEqual(call(m, "d3_3ds_cpu_hz", owner="api"), 268111856)
         self.assertEqual(p.writes, [(FLUSH, 0xFFFF), (SYNC, 0), (CTRL, 0)])
         self.assertEqual(call(m, "d3_3ds_status", owner="api"), 7)
         self.assertEqual(p.reg(0x608), (66 << 8) | 3)

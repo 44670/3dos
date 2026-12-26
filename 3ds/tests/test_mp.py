@@ -254,9 +254,13 @@ class WorkerTests(unittest.TestCase):
         def join(core=1):
             return call(m, "d3_mp_join_excore", core, owner="mp")
 
+        def ready(core=1):
+            return call(m, "d3_mp_ready", core, owner="mp")
+
         def scratch():
             return call(m, "d3_3ds_request_fast_mem", AXI, AXI_END - AXI, owner="mp")
 
+        self.assertFalse(ready())
         self.assertFalse(join())
         self.assertFalse(start(0))
         self.assertFalse(start(2))
@@ -269,6 +273,7 @@ class WorkerTests(unittest.TestCase):
             (names["__d3_mp_entry"], 0, names["transform"], 0x201A9870, 4096),
         )
         self.assertFalse(start())
+        self.assertFalse(ready())
         self.assertFalse(join(3))
         self.assertTrue(scratch())
         table = names["__d3_mp_l1"]
@@ -279,9 +284,14 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(word(u, table + 4 * 0x201), 0x2011940E)
         self.assertEqual(word(u, table + 4 * 0x202), 0x2021140E)
         u.mem_write(REQUEST, u32(0) + u32(1))
+        self.assertFalse(ready(0))
+        self.assertFalse(ready(2))
+        self.assertTrue(ready())
+        self.assertTrue(ready())
         self.assertFalse(start())  # Retain the previous result until join.
         self.assertTrue(scratch())
         self.assertTrue(join())
+        self.assertFalse(ready())
         self.assertFalse(join())
         self.assertTrue(scratch())
         self.assertTrue(start())
@@ -290,7 +300,9 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(desc, AXI_SECTION)
         self.assertEqual(installs, [(ONLINE, AXI_SECTION)])
         u.mem_write(REQUEST, u32(0))
+        self.assertTrue(ready())
         self.assertFalse(join())  # Private exception vector reported a job fault.
+        self.assertFalse(ready())
 
     def test_return_power_and_monitor_reset_cancel_stuck_worker(self):
         for mode in ("return", "power", "reset"):

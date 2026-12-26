@@ -57,6 +57,7 @@ The SDK starts each C or Rust image in VFP11 RunFast mode. Small values can flus
 
 At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the upper screen's pixel count.
 
+- **Budget a worker job** in cycles. On core 0 compute the budget from `d3_3ds_cpu_hz()`. Inside the callback use the local instructions `d3_3ds_begin_worker_cycles()` and `d3_3ds_worker_cycles()`. The [worker example](../sdk/README.md#compute-jobs) shows the ownership rules.
 - **Keep frequently accessed state compact.** The 16 KiB L1 data cache also holds stack and other working data. On a New 3DS XL at 804 MHz, dependent reads took about 5 ns in L1 and 34 ns in L2. Old 3DS has no L2.
 - **Time drawing separately from presentation** with Rust `time_us().wrapping_sub(start)` or unsigned C `d3_time_us() - start`. Include cache writeback when budgeting for hardware reads. Log outside the timed loop.
 - **Link the font you need.** [UTF-8 drawing](../sdk/README.md#optional-utf-8-text) uses a 12 px Fusion Pixel font. Text drawing, measurement and glyph lookup can share a 778 KiB embedded font. For smaller images the browser demonstrates `d3_3ds_load_glyphs` and `d3_draw_glyph` with a resident subset and an SD font. ASCII drawing and UTF-8 conversion work independently.
