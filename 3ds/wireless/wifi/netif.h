@@ -10,6 +10,8 @@ extern "C" {
 /* Internal port. Only start after link authentication. Poll on the foreground
  * thread while idle, including after close so the FIN exchange can finish. */
 int32_t wifi_net_poll(void); /* 0 acquiring, 1 has an IPv4 lease, negative on loss */
+/* Read the last observed link state without polling or starting DHCP. */
+int32_t wifi_net_status(void);
 void wifi_net_stop(void);
 
 /* The driver provides a wrapping millisecond clock and Ethernet II frames.

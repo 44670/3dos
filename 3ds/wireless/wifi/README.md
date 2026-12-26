@@ -105,6 +105,20 @@ to four incoming frames and one egress pass. A positive timeout waits up
 to that many milliseconds and -1 waits indefinitely. A timeout leaves
 connections intact. Use `d3_tcp_poll(NULL, 0, 0)` to service an idle link.
 
+## Local TCP endpoint
+
+`d3_tcp_getsockname(fd, &address, &port)` reads the local endpoint of a
+TCP handle without polling the network. Both fields use network byte order.
+For example, a socket wrapper can pass `&local.sin_addr.s_addr` and
+`&local.sin_port` directly. The port supplied to `d3_tcp_connect` still
+uses host byte order.
+
+The result is zero once the first SYN has an assigned endpoint, including
+while the handshake is pending. DHCP and DNS waits return `D3_TCP_AGAIN`.
+An invalid or already released handle on a live link returns
+`D3_TCP_INVALID`. Both pointers must be valid. Errors preserve the
+previous values in both fields.
+
 ## Blocking calls
 
 ```c

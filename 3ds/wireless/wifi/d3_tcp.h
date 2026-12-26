@@ -44,6 +44,12 @@ int32_t d3_tcp_connect(const char *host, uint16_t port, uint32_t timeout_ms);
  * handle on cancellation or failure. All calls use one foreground thread. */
 int32_t d3_tcp_connect_async(const char *host, uint16_t port);
 
+/* Read the socket's local endpoint without doing I/O. On success return
+ * zero and write both fields in network byte order, ready for sin_addr.s_addr
+ * and sin_port. D3_TCP_AGAIN means DHCP or DNS is still pending. A failed
+ * call leaves both fields unchanged. Both output pointers are required. */
+int32_t d3_tcp_getsockname(int32_t socket, uint32_t *address, uint16_t *port);
+
 /* Advance all sockets. Return the number of ready entries, zero on timeout,
  * or a negative error for the entire call. Negative fds are ignored.
  * A timeout of 0 does one service pass, -1 waits indefinitely. Timeouts

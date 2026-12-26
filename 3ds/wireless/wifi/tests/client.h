@@ -2,6 +2,8 @@
 // Shared assertions for the host and ARM11 builds.
 #pragma once
 static unsigned reads, writes;
+static uint32_t syn_address;
+static uint16_t syn_port;
 static int tx_state;
 static int32_t tx_ready(void) { return tx_state; }
 static const uint8_t mac[6] = {2, 15, 18, 22, 10, 43};
@@ -13,6 +15,8 @@ int32_t wifi_net_read(uint8_t *buf, size_t max)
     assert(d3_tcp_poll(NULL,0,0)==D3_TCP_BUSY);
     uint32_t ip;
     assert(d3_dns_resolve_ipv4("echo.test",&ip,1,10)==D3_TCP_BUSY);
+    uint16_t port;
+    assert(d3_tcp_getsockname(1,&ip,&port)==D3_TCP_BUSY);
     ++reads;
     int n=from_peer(raw,max);
     return n>0 ? ap_downlink(raw,n,buf) : n;
@@ -21,6 +25,11 @@ int32_t wifi_net_read(uint8_t *buf, size_t max)
 int32_t wifi_net_write(const uint8_t *buf, size_t n)
 {
     uint8_t raw[1514];
+    // Compare the local endpoint with the address and port on the outgoing SYN.
+    if (n>=54 && buf[12]==8 && !buf[13] && buf[14]==0x45 && buf[23]==6 && (buf[47]&2)) {
+        memcpy(&syn_address,buf+26,sizeof(syn_address));
+        memcpy(&syn_port,buf+34,sizeof(syn_port));
+    }
     ++writes;
     return to_peer(raw,ap_uplink(buf,n,raw));
 }
@@ -51,6 +60,13 @@ static void event_loop(uint16_t port)
     int cancel=d3_tcp_connect_async("drop.test",port);
     assert(slow>0 && fast>0 && fail>0 && cancel>0);
     assert(d3_tcp_connect_async("echo.test",port)==D3_TCP_BUSY);
+    uint32_t local=42;
+    uint16_t source=99;
+    assert(d3_tcp_getsockname(fast,&local,&source)==D3_TCP_AGAIN);
+    assert(d3_tcp_getsockname(fast,NULL,&source)==D3_TCP_INVALID);
+    assert(d3_tcp_getsockname(fast,&local,NULL)==D3_TCP_INVALID);
+    assert(d3_tcp_getsockname(0,&local,&source)==D3_TCP_INVALID);
+    assert(local==42 && source==99 && wifi_net_status()==0);
     assert(before==reads+writes);
     memset(name,'x',sizeof(name)); // The API must own a copy.
     assert(d3_tcp_close(cancel)==0);
@@ -63,13 +79,20 @@ static void event_loop(uint16_t port)
     assert(d3_tcp_send(slow,get,1,0)==D3_TCP_AGAIN);
     d3_pollfd a[]={{slow,D3_POLLOUT,1,1},{fast,D3_POLLOUT,1,1},
                    {fail,0,1,1},{-1,D3_POLLIN,1,1}};
-    bool missing=false, ready=false;
+    bool missing=false, ready=false, assigned=false;
     uint32_t start=wifi_net_millis();
     while (!ready || !missing) {
         int n=d3_tcp_poll(a,4,0);
         assert(n>=0 && !a[0].revents && !a[0].error && !a[3].revents && !a[3].error);
         assert(n==!!a[1].revents+!!a[2].revents);
+        if (syn_port && !ready) {
+            before=reads+writes;
+            assert(!d3_tcp_getsockname(fast,&local,&source) && before==reads+writes);
+            assert(local==syn_address && source==syn_port);
+            assigned=true;
+        }
         if (a[2].revents) {
+            assert(d3_tcp_getsockname(fail,&local,&source)==D3_TCP_RESOLVE);
             assert(a[2].revents==D3_POLLERR && a[2].error==D3_TCP_RESOLVE);
             assert(d3_tcp_send(fail,get,1,0)==D3_TCP_RESOLVE);
             assert(!d3_tcp_close(fail));
@@ -86,6 +109,9 @@ static void event_loop(uint16_t port)
     assert(!d3_tcp_poll(a,4,3)); // Short waits leave the lookup pending.
     a[1].events=D3_POLLOUT;
     assert(d3_tcp_poll(a,4,-1)==1 && a[1].revents==D3_POLLOUT);
+    assert(assigned && wifi_net_status()==1);
+    assert(d3_tcp_getsockname(slow,&local,&source)==D3_TCP_AGAIN);
+    assert(!memcmp(&local,(uint8_t[]){10,0,2,15},4) && source==syn_port);
     assert(!d3_tcp_close(slow));
     assert(d3_tcp_poll(a,4,0)==2 && a[0].revents==D3_POLLNVAL && a[0].error==D3_TCP_INVALID);
     assert(a[1].revents==D3_POLLOUT && !a[1].error);
@@ -106,7 +132,9 @@ static void event_loop(uint16_t port)
         assert(n==1 && ++received<sizeof(body));
     }
     assert(received==sizeof(page)-1 && !memcmp(body,page,received));
+    assert(!d3_tcp_getsockname(fast,&local,&source) && source==syn_port);
     assert(!d3_tcp_close(fast));
+    assert(d3_tcp_getsockname(fast,&local,&source)==D3_TCP_INVALID);
     puts("Async HTTP, concurrent DNS, cancel, error, stale handle and drain to EOF passed");
 }
 
@@ -174,6 +202,9 @@ static void client_test(int mode,uint16_t port)
     epoch = wifi_net_millis()+150;  // Cross the wrapping clock during TCP retry.
     ap_connect(mode,mode==3,mode==3,false,NULL);
     uint32_t ip=42;
+    uint16_t local_port=99;
+    assert(wifi_net_status()==D3_TCP_OFFLINE);
+    assert(d3_tcp_getsockname(1,&ip,&local_port)==D3_TCP_OFFLINE && local_port==99);
     assert(d3_dns_resolve_ipv4("echo.test",&ip,1,20)==D3_TCP_OFFLINE && ip==42);
     assert(d3_tcp_connect("echo.test",1,1) == D3_TCP_OFFLINE);
     assert(d3_tcp_connect_async("echo.test",1)==D3_TCP_OFFLINE);
@@ -213,14 +244,22 @@ static void client_test(int mode,uint16_t port)
     assert(d3_tcp_connect("drop.test",port,125)==D3_TCP_TIMEOUT);
     // Four simultaneous sockets. Reusing a slot cannot revive a stale handle.
     int sockets[4];
+    uint16_t ports[4];
     for (unsigned i=0;i<4;++i) {
         sockets[i]=d3_tcp_connect(i ? "10.0.2.2" : "echo.test",port,2000);
         assert(sockets[i]>0 && sockets[i]!=fd);
+        uint32_t local;
+        assert(!d3_tcp_getsockname(sockets[i],&local,&ports[i]));
+        assert(local==syn_address && ports[i] && ports[i]==syn_port);
+        for (unsigned j=0;j<i;++j) assert(ports[j]!=ports[i]);
         assert(d3_tcp_send(sockets[i],buf+i,1,1000)==1);
     }
     assert(d3_tcp_connect("10.0.2.2",port,2000)==D3_TCP_BUSY);
+    assert(d3_tcp_getsockname(fd,&ip,&local_port)==D3_TCP_INVALID && ip==42 && local_port==99);
     assert(d3_tcp_recv(fd,got,1,0)==D3_TCP_INVALID);
     for (unsigned i=0;i<4;++i) {
+        uint32_t local;
+        assert(!d3_tcp_getsockname(sockets[i],&local,&local_port) && local_port==ports[i]);
         assert(d3_tcp_recv(sockets[i],got,1,2000)==1 && got[0]==buf[i]);
         assert(d3_tcp_recv(sockets[i],got,1,1000)==0);
     }
@@ -244,6 +283,8 @@ static void client_test(int mode,uint16_t port)
     assert(pending>0 && !d3_tcp_poll(NULL,0,0));
     unplugged = true;
     assert(d3_dns_resolve_ipv4("echo.test",&ip,1,30)==D3_TCP_OFFLINE && ip==42);
+    assert(wifi_net_status()==D3_TCP_CLOSED);
+    assert(d3_tcp_getsockname(pending,&ip,&local_port)==D3_TCP_OFFLINE);
     d3_pollfd lost={pending,D3_POLLIN,42,42};
     assert(d3_tcp_poll(&lost,1,0)==D3_TCP_OFFLINE && !lost.revents && !lost.error);
     assert(wifi_net_poll()==D3_TCP_OFFLINE);
@@ -255,5 +296,6 @@ static void client_test(int mode,uint16_t port)
     assert(!wifi_net_attach(mac,4321,wifi_net_millis,wifi_net_read,wifi_net_write,tx_ready));
     assert(wifi_net_poll()==D3_TCP_OFFLINE);
     wifi_net_stop();
+    puts("TCP local endpoints match the wire during handshake, at EOF and across slot reuse");
     ap_close();
 }

@@ -296,6 +296,15 @@ pub unsafe extern "C" fn wifi_net_attach(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn wifi_net_status() -> i32 {
+    access(|slot| match slot {
+        None => OFFLINE,
+        Some(net) if net.link.lost => CLOSED,
+        Some(net) => net.iface.ipv4_addr().is_some() as i32,
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn wifi_net_poll() -> i32 {
     online(|net| {
         net.tick()?;
@@ -374,6 +383,37 @@ pub unsafe extern "C" fn d3_tcp_connect_async(host: *const c_char, port: u16) ->
             Ok(net.clients[i].id)
         })
     }
+}
+
+/// # Safety
+/// The caller provides two disjoint, aligned, writable output fields.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn d3_tcp_getsockname(fd: i32, address: *mut u32, port: *mut u16) -> i32 {
+    if address.is_null() || port.is_null() || !address.is_aligned() || !port.is_aligned() {
+        return INVALID;
+    }
+    online(|net| {
+        let i = net.index(fd)?;
+        match net.clients[i].phase {
+            Phase::Address | Phase::Lookup(_) => return Err(AGAIN),
+            Phase::Failed(err) => return Err(err),
+            Phase::Handshake | Phase::Open => {}
+            _ => return Err(INVALID),
+        }
+        // The socket owns its source address and port from the first SYN.
+        // A DHCP address alone cannot identify a particular connection.
+        let local = net
+            .sockets
+            .get::<tcp::Socket>(net.handles[i])
+            .local_endpoint()
+            .ok_or(CLOSED)?;
+        let IpAddress::Ipv4(ip) = local.addr;
+        unsafe {
+            address.write(u32::from_ne_bytes(ip.octets()));
+            port.write(local.port.to_be());
+        }
+        Ok(0)
+    })
 }
 
 /// # Safety
