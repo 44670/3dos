@@ -492,6 +492,37 @@ class MenuTests(unittest.TestCase):
         step(reboot)
         self.assertEqual(call(reboot, "d3_brightness"), 60)
 
+    def test_wifi_settings_handoff_and_return(self):
+        for tapped in (True, False):
+            with self.subTest(tapped=tapped):
+                m = make_menu({"__sys": {"wifi.3dox": KEYS}, "hello.3dox": KEYS})
+                self.assertEqual(word(m.a11, NAMES["count"]), 1)
+                step(m, START)
+                if tapped:
+                    step(m, touch=(150, 185))
+                else:
+                    for key in (UP, 0, UP, A):
+                        step(m, key)
+                path = b"/3dos/__sys/wifi.3dox"
+                self.assertEqual(args(m.a11), [path])
+                step(m, SELECT)
+                self.assertEqual(args(m.a11), [BROWSER, path])
+                step(m)
+                step(m, A)
+                self.assertEqual(args(m.a11), [path])
+                self.assertFalse(m.sd.writes)
+
+    def test_missing_wifi_helper_keeps_settings_open(self):
+        m = menu()
+        step(m)
+        step(m, START)
+        step(m, touch=(150, 185))
+        self.assertTrue(word(m.a11, NAMES["message"]))
+        step(m, B)
+        step(m, A)
+        self.assertEqual(args(m.a11), [PATH])
+        self.assertFalse(m.sd.writes)
+
     def test_debug_handoff_dims_again_without_overwriting_the_saved_level(self):
         m = menu(debug=True)
         step(m)

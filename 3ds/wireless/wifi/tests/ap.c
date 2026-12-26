@@ -146,7 +146,7 @@ static void sae_exchange(const WifiProfile *p, bool h2e)
     sae_clear_data(&s);
 }
 
-void ap_connect(unsigned mode,bool pmf,bool h2e,bool mixed)
+void ap_connect(unsigned mode,bool pmf,bool h2e,bool mixed,uint32_t *clock)
 {
     WifiProfile p={.ssid="echo",.ssid_len=4,.pass="example-only",.pass_len=12,.channel=5,.mode=mode};
     if (mode==2) assert(!pbkdf2_sha1((char *)p.pass,p.ssid,p.ssid_len,4096,psk,sizeof(psk)));
@@ -189,6 +189,17 @@ void ap_connect(unsigned mode,bool pmf,bool h2e,bool mixed)
     const u8 *ies=wpa_auth_get_wpa_ie(auth,&n);
     assert(ies && n>18 && n<512);
     memcpy(f+offset,ies,n);
+    WifiNetwork found;
+    assert(wifi_scan_beacon(f,offset+n,5,&found));
+    assert(found.ssid_len==4 && !memcmp(found.ssid,"echo",4) && found.channel==5);
+    assert(found.modes==(mixed ? WIFI_OFFER_PSK|WIFI_OFFER_SAE :
+                         sae ? WIFI_OFFER_SAE : WIFI_OFFER_PSK));
+    assert(!wifi_scan_beacon(f,offset+n,4,&found));
+    for (size_t i=0;i<offset+2+ies[1];++i) assert(!wifi_scan_beacon(f,i,5,&found));
+    f[38]=0;
+    assert(!wifi_scan_beacon(f,offset+n,5,&found));
+    f[38]='e';
+    assert(wifi_stage()==WIFI_OFF && !count);
     WifiRadio radio={station_send,select_bss};
     if (!mixed) {
         // Explicit profiles never downgrade, even for a matching name.
@@ -220,6 +231,19 @@ void ap_connect(unsigned mode,bool pmf,bool h2e,bool mixed)
         deliver(f,30);
     }
     assert(wifi_stage()==WIFI_ASSOC && count>=40 && packet[0]==0);
+    if (clock) {
+        // The AP asks us to wait 1000 TU while it checks a previous session.
+        uint16_t seq=WPA_GET_LE16(packet+22);
+        count=0;
+        header(f,0x10);
+        memcpy(f+24,(uint8_t[]){17,0,30,0,0,0,56,5,3,0xe8,3,0,0},13);
+        deliver(f,37);
+        *clock+=1023;
+        assert(wifi_step() && !count && wifi_stage()==WIFI_ASSOC);
+        ++*clock;
+        assert(wifi_step() && count>=40 && packet[0]==0 && !(packet[1]&8));
+        assert(WPA_GET_LE16(packet+22)!=seq);
+    }
     assert(packet[34]==WLAN_EID_SUPP_RATES && packet[35]==offered);
     assert(!memcmp(packet+36,basic,offered));
     if (sae) {
@@ -269,6 +293,24 @@ void ap_connect(unsigned mode,bool pmf,bool h2e,bool mixed)
     assert(group[group_id].live && (!pmf || management[mgmt_id-4].live));
     link_stage=pmf ? 2 : 1;
     printf("WPA%u-Personal %s PMF=%u mixed=%u, hostapd authorized\n",mode,sae ? (h2e ? "H2E" : "SAE") : "PSK",pmf,mixed);
+}
+
+void ap_check_leave(void)
+{
+    assert(authorized && !count && wifi_notify_leave());
+    assert(packet[0]==0xc0 && !memcmp(packet+4,ap,6));
+    assert(!memcmp(packet+10,client,6) && !memcmp(packet+16,ap,6));
+    u8 reason[2];
+    if (link_stage==2) {
+        assert(count==42 && packet[1]==0x40);
+        assert(wifi_unprotect(&pair,0,packet,count,reason)==2);
+    } else {
+        assert(count==26 && !packet[1]);
+        memcpy(reason,packet+24,2);
+    }
+    assert(WPA_GET_LE16(reason)==WLAN_REASON_DEAUTH_LEAVING);
+    count=0;
+    assert(!wifi_notify_leave() && !count);
 }
 
 void ap_close(void)

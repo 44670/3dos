@@ -10,6 +10,8 @@
 // transferring another frame. The platform reserves the full queue.
 enum { WLAN_SLOTS=16, WLAN_FRAME=1600, WLAN_FCS=4, WLAN_RX_BYTES=WLAN_FRAME+WLAN_FCS };
 enum { WLAN_SELECT=1, WLAN_SEND, WLAN_STOP };
+// A zero-length SSID selects passive discovery. This session can only stop.
+enum { WLAN_PASSIVE=0 };
 enum { WLAN_STARTING, WLAN_RUNNING, WLAN_STOPPED, WLAN_BAD_SETUP, WLAN_BAD_TX,
        WLAN_STALLED, WLAN_BAD_COMMAND, WLAN_EXPIRED };
 typedef struct {
@@ -54,7 +56,8 @@ static inline WLAN_CODE int wlan_match(const volatile WlanExchange *x, unsigned 
 {
     if (n<24 || n>WLAN_FRAME) return 0;
     if (selected) return ((f[4]&1) || wlan_equal(f+4,x->addr,6)) && wlan_equal(f+10,x->bssid,6);
-    if (f[0]!=0x80 || !x->ssid_len || x->ssid_len>32) return 0;
+    if (f[0]!=0x80 || x->ssid_len>32) return 0;
+    if (x->ssid_len==WLAN_PASSIVE) return n>=36 && !(f[1]&0x47);
     for (unsigned pos=36; pos+2<=n;) {
         unsigned len=f[pos+1];
         if (pos+2+len>n) return 0;
@@ -69,6 +72,9 @@ static inline WLAN_CODE int wlan_outgoing(const volatile WlanExchange *x, const 
     if (n<24 || n>WLAN_FRAME || !wlan_equal(f+4,x->bssid,6) || !wlan_equal(f+10,x->addr,6))
         return 0;
     if (f[0]==8) return x->aid && (f[1]&3)==1;
+    // Only the associated station may notify its own AP that it is leaving.
+    if (f[0]==0xc0) return x->aid && wlan_equal(f+16,x->bssid,6) &&
+        ((n==42 && f[1]==64) || (n==26 && !f[1] && f[24]==3 && !f[25]));
     return !(f[1]&3) && wlan_equal(f+16,x->bssid,6) &&
         (f[0]==0xb0 || f[0]==0 || (x->aid && f[0]==0xd0 && (f[1]&64)));
 }

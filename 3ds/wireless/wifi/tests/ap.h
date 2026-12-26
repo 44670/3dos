@@ -2,7 +2,8 @@
 #pragma once
 #include "station.h"
 
-void ap_connect(unsigned mode, bool pmf, bool h2e, bool mixed);
+void ap_connect(unsigned mode, bool pmf, bool h2e, bool mixed, uint32_t *clock);
+void ap_check_leave(void);
 void ap_beacon(void);
 void ap_rekey(void);
 void ap_check_data(void);

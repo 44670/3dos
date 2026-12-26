@@ -163,8 +163,26 @@ target supplies a clock, a secure entropy source and frame I/O.
    are deferred. Keep callbacks bounded because they run on the calling
    thread. Avoid reentering the TCP API. `wifi_net_poll` reports 1 when
    DHCP has configured IPv4, 0 while acquiring and a negative error on loss.
-5. On failure or shutdown, call `wifi_net_stop`, `wifi_leave` and
-   `wifi_entropy_end`. All sockets must be reopened after reconnecting.
+5. On a normal disconnect, finish pending TX, call `wifi_notify_leave`
+   once while the station still owns its keys and drain the final send.
+   Stop the hardware even if delivery fails. On every shutdown call
+   `wifi_net_stop`, `wifi_leave` and `wifi_entropy_end`. Reopen sockets
+   after reconnecting.
+
+## Foreground Wi-Fi settings
+
+The [settings app](setup/main.c) uses the [driver interface](setup/setup.h)
+for passive scanning and a DHCP test. The driver supplies FCS-checked
+beacons to `wifi_scan_beacon` and reports supported networks through
+`setup_found`. Discovery neither authenticates nor sends probe requests.
+Release the radio on each return, including errors and cancellation.
+
+The [profile reader](setup/profile.h) accepts one versioned 104-byte
+record in `/3dos/__sys/wifi.dat`. The password is stored in clear text.
+The installer must provide a distinct 64-byte OS-generated seed on each
+card in `/3dos/__sys/wifi.seed`. The app advances the seed before testing
+a connection. A missing, invalid or unwritable seed prevents the attempt.
+No settings or seed file belongs in the source kit.
 
 The current scope is one visible infrastructure network, legacy rates,
 IPv4 and outgoing TCP. There is no roaming, enterprise authentication,
@@ -174,6 +192,8 @@ exercise a physical radio.
 ## Public implementation references
 
 Linux v6.12 documents [association rates](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c#L1262-L1294),
+[association comeback timing](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c#L5815-L5833),
+[local disconnect](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c#L6963-L6976),
 [Ethernet address mapping](https://github.com/torvalds/linux/blob/v6.12/net/wireless/util.c#L599-L678),
 [CCMP fields](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/wpa.c#L318-L413)
 and [BIP fields](https://github.com/torvalds/linux/blob/v6.12/net/mac80211/wpa.c#L794-L820).

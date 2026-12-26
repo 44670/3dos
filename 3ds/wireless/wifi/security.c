@@ -84,19 +84,35 @@ void wifi_rsn_close(void)
     forced_memzero(&rsn,sizeof(rsn));
 }
 
+// Use the same cipher and management-frame checks when listing and joining.
+static unsigned modes(const uint8_t *ie, const uint8_t *x, bool *pmf)
+{
+    struct wpa_ie_data parsed;
+    if (!ie || ie[1]<18 || wpa_parse_wpa_ie_rsn(ie,2+ie[1],&parsed) ||
+        !(parsed.pairwise_cipher & WPA_CIPHER_CCMP) || parsed.group_cipher != WPA_CIPHER_CCMP)
+        return 0;
+    *pmf=(parsed.capabilities & WPA_CAPABILITY_MFPC)!=0;
+    if ((!*pmf && (parsed.capabilities & WPA_CAPABILITY_MFPR)) ||
+        (*pmf && parsed.mgmt_group_cipher != WPA_CIPHER_AES_128_CMAC) ||
+        (x && (!x[1] || x[1] != (x[2]&15)+1))) return 0;
+    unsigned offer=(parsed.key_mgmt & WPA_KEY_MGMT_PSK) ? WIFI_OFFER_PSK : 0;
+    if (*pmf && (parsed.key_mgmt & WPA_KEY_MGMT_SAE)) offer|=WIFI_OFFER_SAE;
+    return offer;
+}
+
+unsigned wifi_rsn_modes(const uint8_t *ie, const uint8_t *x)
+{
+    bool pmf;
+    return modes(ie,x,&pmf);
+}
+
 bool wifi_rsn_open(WifiSecurity *keys, const WifiProfile *p, const uint8_t *mac, const uint8_t *ap,
                    const uint8_t *ie, const uint8_t *x)
 {
-    struct wpa_ie_data parsed;
+    bool pmf;
     bool sae = p->mode == WIFI_PERSONAL_3;
     int auth = sae ? WPA_KEY_MGMT_SAE : WPA_KEY_MGMT_PSK;
-    if (rsn.sm || !ie || ie[1]<18 || wpa_parse_wpa_ie_rsn(ie,2+ie[1],&parsed) ||
-        !(parsed.pairwise_cipher & WPA_CIPHER_CCMP) || parsed.group_cipher != WPA_CIPHER_CCMP ||
-        !(parsed.key_mgmt & auth)) return false;
-    bool pmf = (parsed.capabilities & WPA_CAPABILITY_MFPC) != 0;
-    if ((!pmf && (sae || (parsed.capabilities & WPA_CAPABILITY_MFPR))) ||
-        (pmf && parsed.mgmt_group_cipher != WPA_CIPHER_AES_128_CMAC)) return false;
-    if (x && (!x[1] || x[1] != (x[2]&15)+1)) return false;
+    if (rsn.sm || !(modes(ie,x,&pmf) & (sae ? WIFI_OFFER_SAE : WIFI_OFFER_PSK))) return false;
     struct wpa_sm_ctx *ctx = os_zalloc(sizeof(*ctx));
     if (!ctx) return false;
     *ctx = (struct wpa_sm_ctx){

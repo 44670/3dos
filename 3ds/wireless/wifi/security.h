@@ -10,6 +10,7 @@ typedef struct {
 } WifiSecurity;
 
 // The project has one radio. Only one security association can own it.
+unsigned wifi_rsn_modes(const uint8_t *rsn, const uint8_t *rsnxe);
 bool wifi_rsn_open(WifiSecurity *, const WifiProfile *, const uint8_t *mac, const uint8_t *ap,
                    const uint8_t *rsn, const uint8_t *rsnxe);
 void wifi_rsn_close(void);

@@ -34,7 +34,7 @@ static void framing(uint8_t type,uint8_t flags,const uint8_t *body,
 
 static void check(unsigned mode,bool pmf,bool h2e,bool mixed)
 {
-    ap_connect(mode,pmf,h2e,mixed);
+    ap_connect(mode,pmf,h2e,mixed,&tick);
     // Run the authenticator's normal group rekey timer across a clock wrap.
     for (unsigned i=0;i<20;++i) {
         tick+=3000;
@@ -66,6 +66,12 @@ int main(void)
     check(3,true,true,false);
     check(2,true,false,true);
     check(3,true,true,true);
+    for (unsigned mode=2;mode<=3;++mode) {
+        ap_connect(mode,mode==3,mode==3,false,&tick);
+        ap_check_leave();
+        ap_close();
+        assert(!wifi_notify_leave());
+    }
     puts("Group rekey and protected data passed");
     fflush(stdout);
     return 0;

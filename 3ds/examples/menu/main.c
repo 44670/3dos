@@ -16,8 +16,9 @@
 #define BLUE D3_RGB(131, 193, 255)
 
 #define HOME "/3dos"
+#define WIFI HOME "/__sys/wifi.3dox"
 
-enum { BRIGHTNESS, USB, INPUTS, STICKS, OPTION_COUNT };
+enum { BRIGHTNESS, USB, INPUTS, WIRELESS, STICKS, OPTION_COUNT };
 enum { CAPACITY = 4096, ROWS = 5, PATH_BYTES = D3_PATH_BYTES + 1 };
 static const char *message;
 static int option, brightness, initial_brightness;
@@ -76,6 +77,13 @@ static void keys(bool monitor) {
     launch("/3dos/hello.3dox", 1, args);
 }
 
+static void open_wifi(void) {
+    if (!save_changes()) return;
+    int code = d3_exec(WIFI, 0, NULL);
+    if (code == D3_EXEC_NOT_FOUND) message = "Install /3dos/__sys/wifi.3dox to set up Wi-Fi.";
+    else report(code);
+}
+
 static void list_apps(void) {
     d3_app apps[64];
     int found = d3_list_apps(apps, 64);
@@ -98,9 +106,10 @@ static void command(char *line) {
     if (same(line, "keys")) keys(false);
     else if (same(line, "inputs")) keys(true);
     else if (same(line, "sticks")) open_sticks();
+    else if (same(line, "wifi")) open_wifi();
     else if (same(line, "wemu")) launch(WEMU, 0, NULL);
     else if (same(line, "list")) list_apps();
-    else if (same(line, "help")) d3_debug_log("keys | wemu | inputs | sticks | list | run /path.3dox [args...]\n");
+    else if (same(line, "help")) d3_debug_log("keys | wemu | inputs | sticks | wifi | list | run /path.3dox [args...]\n");
     else if (line[0] == 'r' && line[1] == 'u' && line[2] == 'n' && line[3] == ' ') {
         const char *argv[32];
         int argc = 0;
@@ -296,6 +305,7 @@ static int32_t read_folder(void *context) {
         if (entry->attributes & (D3_ATTR_HIDDEN | D3_ATTR_SYSTEM)) continue;
         if (!*name || same(name, ".") || same(name, "..") || strchr(name, '?')) continue;
         if (folder(entry)) {
+            if (home && !compare(name, "__sys")) continue;
             if (home) check_bundle(entry);
         } else if (extension(name, ".3dox")) {
             if (home && !compare(name, "menu.3dox")) continue;
@@ -552,12 +562,15 @@ static void draw_choices(void) {
     if (first + ROWS < choice_count) d3_text(D3_BOTTOM, 264, 219, 1, MINT, "Next >");
 }
 
+enum { SETTING_Y = 112, SETTING_STEP = 32 };
+
 static void draw_settings(void) {
-    static const char *const labels[] = {"Brightness", "USB Debug", "Input monitor", "Calibrate sticks"};
+    static const char *const labels[] = {"Brightness", "USB Debug", "Input monitor", "Wi-Fi", "Calibrate sticks"};
     static const char *const details[] = {
         "Left / Right or drag. Saved when you leave.",
         "Connect DSpico to a trusted computer, then press A.",
         "Test the buttons, touch screen and Circle Pad.",
+        "Choose a network and test the connection.",
         "Set the center and range of each stick."
     };
     bool active = d3_debug_active();
@@ -572,14 +585,14 @@ static void draw_settings(void) {
     d3_text(D3_BOTTOM, 17, 17, 1, GRAY, "SETTINGS");
     d3_text(D3_BOTTOM, 258, 17, 1, MINT, "B  Back");
     for (int i = 0; i < OPTION_COUNT; i++) {
-        int y = i == BRIGHTNESS ? 38 : 112 + (i - 1) * 42;
-        int h = i == BRIGHTNESS ? 66 : 38;
+        int y = i == BRIGHTNESS ? 38 : SETTING_Y + (i - 1) * SETTING_STEP;
+        int h = i == BRIGHTNESS ? 66 : SETTING_STEP - 3;
         d3_color color = i == BRIGHTNESS ? GOLD : MINT;
         d3_fill_rect(D3_BOTTOM, 16, y, 288, h, CARD);
         if (option == i) d3_fill_rect(D3_BOTTOM, 16, y, 4, h, color);
-        d3_text(D3_BOTTOM, 32, y + 12, 2, option == i ? color : TEXT, labels[i]);
-        if (i == USB && active) d3_text(D3_BOTTOM, 232, y + 16, 1, MINT, "Connected");
-        else if (i) d3_text(D3_BOTTOM, 274, y + 12, 2, GRAY, ">");
+        d3_text(D3_BOTTOM, 32, y + (i ? 7 : 12), 2, option == i ? color : TEXT, labels[i]);
+        if (i == USB && active) d3_text(D3_BOTTOM, 232, y + 10, 1, MINT, "Connected");
+        else if (i) d3_text(D3_BOTTOM, 274, y + 7, 2, GRAY, ">");
     }
     char buf[11];
     const char *level = number(buf, brightness);
@@ -644,8 +657,9 @@ static void settings_input(const Controls *in) {
     if (touch && in->y >= 38 && in->y < 104) {
         option = BRIGHTNESS;
         dragging = in->y >= 70;
-    } else if (touch && in->y >= 112 && in->y < 234) {
-        option = USB + (in->y - 112) / 42;
+    } else if (touch && in->y >= SETTING_Y &&
+               in->y < SETTING_Y + (OPTION_COUNT - USB) * SETTING_STEP) {
+        option = USB + (in->y - SETTING_Y) / SETTING_STEP;
         open = true;
     }
     if (old != option) message = NULL;
@@ -660,6 +674,7 @@ static void settings_input(const Controls *in) {
     } else if (open) {
         if (option == USB) enter_usb();
         else if (option == INPUTS) keys(true);
+        else if (option == WIRELESS) open_wifi();
         else open_sticks();
     }
 }
@@ -681,9 +696,11 @@ int main(int argc, char **argv) {
     if (d3_3ds_boot_source() == D3_BOOT_SD) {
         /* A held Luma START or a returning game's exit chord is not a new press. */
         (void)read_controls(&history);
-        if (!locate(focus)) scan(HOME, same(focus, "keys") ? "hello.3dox" : "games");
+        if (same(focus, WIFI) || !locate(focus))
+            scan(HOME, same(focus, "keys") ? "hello.3dox" : "games");
     }
     if (same(focus, "inputs")) show_settings(INPUTS);
+    if (same(focus, WIFI)) show_settings(WIRELESS);
     if (result < 0) report(result);
     draw();
     for (;;) {

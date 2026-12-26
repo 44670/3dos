@@ -61,7 +61,7 @@ INLINE void arm_receive(volatile WlanReceive *slot)
 LOCAL int start_rx(volatile WlanExchange *x, volatile WlanBuffers *b)
 {
     volatile uint32_t *mac=pcu(), *engine=dma();
-    if ((x->addr[0]&1) || !(low(x->addr)|high(x->addr)) || !x->ssid_len || x->ssid_len>32) return 0;
+    if ((x->addr[0]&1) || !(low(x->addr)|high(x->addr)) || x->ssid_len>32) return 0;
     unsigned halt_mask, sta_flags;
     __asm__("movi %0, 1\n\tslli %0, %0, 25" : "=a"(halt_mask));
     __asm__("movi %0, 0x401\n\tslli %0, %0, 19" : "=a"(sta_flags));
@@ -139,6 +139,7 @@ void wlan_station(volatile WlanExchange *x, const volatile uint8_t *tx,
     volatile WlanBuffers *b=(volatile WlanBuffers *)x->dma;
     unsigned state=b && tx && rx && send && start_rx(x,b) ? WLAN_RUNNING : WLAN_BAD_SETUP;
     unsigned head=0, tail=WLAN_RX_COUNT-1, selected=0, last=0;
+    unsigned passive=x->ssid_len==WLAN_PASSIVE;
     unsigned ping=x->heartbeat, start=ticks();
     x->state=state;
     while (state==WLAN_RUNNING) {
@@ -160,6 +161,7 @@ void wlan_station(volatile WlanExchange *x, const volatile uint8_t *tx,
         barrier();
         if (seq!=last+1) state=WLAN_BAD_COMMAND;
         else if (x->op==WLAN_STOP) state=WLAN_STOPPED;
+        else if (passive) state=WLAN_BAD_COMMAND;
         else if (x->op==WLAN_SELECT && select_ap(x)) selected=1;
         else if (x->op==WLAN_SEND && selected)
             state=wlan_outgoing(x,tx,x->tx_len) ? send(x) : WLAN_BAD_TX;

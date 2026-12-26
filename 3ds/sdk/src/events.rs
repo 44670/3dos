@@ -10,6 +10,33 @@ const CAPACITY: usize = 32;
 static mut CALLBACKS: [Option<Callback>; CAPACITY] = [None; CAPACITY];
 #[unsafe(link_section = ".bss.d3_private")]
 static EXITING: AtomicBool = AtomicBool::new(false);
+// One physical radio. A platform driver owns it from claim until release.
+#[unsafe(link_section = ".bss.d3_private")]
+static mut RADIO_STOP: Option<Callback> = None;
+
+#[unsafe(no_mangle)]
+extern "C" fn d3_3ds_radio_claim(stop: Option<Callback>) -> i32 {
+    hw::core0();
+    if stop.is_none() || exiting() || exec::busy() {
+        return -1;
+    }
+    // Core 0 owns the driver. Never call application code from an IRQ.
+    if unsafe { RADIO_STOP }.is_some() {
+        return -1;
+    }
+    unsafe { RADIO_STOP = stop };
+    0
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn d3_3ds_radio_release() {
+    hw::core0();
+    // Consume before calling so explicit release and exit cannot stop twice.
+    let stop = unsafe { (&mut *(&raw mut RADIO_STOP)).take() };
+    if let Some(stop) = stop {
+        stop();
+    }
+}
 
 pub(crate) fn exiting() -> bool {
     EXITING.load(Ordering::Relaxed)
@@ -51,6 +78,7 @@ fn cleanup() -> bool {
             call();
         }
     }
+    d3_3ds_radio_release();
     let flushed = ffi::flush_output();
     let detached = fs::finish();
     audio::mute();

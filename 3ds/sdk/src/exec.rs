@@ -318,6 +318,7 @@ fn acquire(local_io: bool) -> Option<SdGuard> {
 fn commit(params: &Parameters, header: &Header) -> ! {
     // No call below this point can use FatFs or return to the old program.
     unsafe { asm!("cpsid aif", options(nostack)) };
+    crate::events::d3_3ds_radio_release();
     #[cfg(feature = "usb-debug")]
     crate::debug::shutdown();
     audio::mute();
@@ -451,6 +452,7 @@ extern "C" fn d3_3ds_enter_usb_debug() -> i32 {
         }
         // The call returns only on probe failure. No SDK state is borrowed
         // when the FIRM takes exclusive ownership of the two image slots.
+        crate::events::d3_3ds_radio_release();
         match debug::enter_usb() {
             0 => UNAVAILABLE,
             code => code,

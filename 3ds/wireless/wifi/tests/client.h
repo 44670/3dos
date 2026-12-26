@@ -129,7 +129,7 @@ static void expiry(void)
 static void client_test(int mode,uint16_t port)
 {
     epoch = wifi_net_millis()+150;  // Cross the wrapping clock during TCP retry.
-    ap_connect(mode,mode==3,mode==3,false);
+    ap_connect(mode,mode==3,mode==3,false,NULL);
     assert(d3_tcp_connect("echo.test",1,1) == D3_TCP_OFFLINE);
     assert(d3_tcp_connect_async("echo.test",1)==D3_TCP_OFFLINE);
     assert(d3_tcp_poll(NULL,0,0)==D3_TCP_OFFLINE);

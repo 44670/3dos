@@ -2,11 +2,20 @@
 // Compile the same application with and without the optional SDK module.
 #include <stdio.h>
 #ifdef D3_WIRELESS_WIFI
+#include <3dos.h>
+#include "wireless/radio.h"
 #include "d3_tcp.h"
 #include "netif.h"
 #include "station.h"
 
 static unsigned writes;
+static volatile unsigned stops;
+
+static void stop_link(void)
+{
+    wifi_net_stop();
+    ++stops;
+}
 uint32_t wifi_net_millis(void) { return 1; }
 int32_t wifi_net_read(uint8_t *data, size_t len)
 {
@@ -42,13 +51,20 @@ static int check_link(void)
 int main(void)
 {
 #ifdef D3_WIRELESS_WIFI
+    if (d3_3ds_radio_claim(NULL)==0 || d3_3ds_radio_claim(stop_link) ||
+        d3_3ds_radio_claim(stop_link)==0) return 10;
     int rc = check_link();
-    wifi_net_stop();
+    d3_3ds_radio_release();
+    d3_3ds_radio_release();
+    if (stops!=1 || d3_3ds_radio_claim(stop_link)) return 11;
     if (rc) {
         printf("TCP failed at step %d\n", rc);
         return rc;
     }
     puts("TCP poll passed");
+    // A missing menu leaves us running. A valid one takes over directly.
+    if (d3_return_to_menu(0,NULL)>=0 || stops!=1) return 12;
+    puts("Failed handoff kept the session");
 #else
     puts("Wireless disabled");
 #endif

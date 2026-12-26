@@ -25,6 +25,7 @@ TEXTS = ("LICENSES/MIT.txt", "LICENSES/GPL-3.0.txt")
 # and local dependencies are never inputs to this list.
 WIRELESS = (
     "README.md",
+    "radio.h",
     "firmware/Makefile",
     "firmware/exchange.h",
     "firmware/station.c",
@@ -44,6 +45,9 @@ WIRELESS = (
     "wifi/protection.h",
     "wifi/security.c",
     "wifi/security.h",
+    "wifi/setup/main.c",
+    "wifi/setup/profile.h",
+    "wifi/setup/setup.h",
     "wifi/src/connect.rs",
     "wifi/src/device.rs",
     "wifi/src/lib.rs",
