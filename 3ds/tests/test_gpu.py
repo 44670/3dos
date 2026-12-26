@@ -148,8 +148,10 @@ class GpuTests(unittest.TestCase):
             self.assertFalse(self.gpu("texture_copy", src, out, size, src_dim, dst_dim))
         self.assertTrue(self.gpu("texture_copy", VRAM, dst, EYE, 0, pitch))
         r = self.m.display.reg
-        self.assertEqual([r(i) for i in (0xC00, 0xC04, 0xC10, 0xC18, 0xC20, 0xC24, 0xC28)],
-                         [VRAM >> 3, dst >> 3, 8, 1, EYE, 0, pitch])
+        self.assertEqual(
+            [r(i) for i in (0xC00, 0xC04, 0xC10, 0xC18, 0xC20, 0xC24, 0xC28)],
+            [VRAM >> 3, dst >> 3, 8, 1, EYE, 0, pitch],
+        )
         self.assertFalse(self.gpu("transfer", VRAM, dst, DIM, DIM, 0x2200))
         self.mark(COPY)
         self.assertTrue(self.gpu("transfer", VRAM, dst, DIM, DIM, 0x2200))
@@ -186,6 +188,75 @@ class GpuTests(unittest.TestCase):
         self.assertTrue(invoke(m, ready))
         self.assertTrue(invoke(m, "d3_present"))
         self.assertEqual(lcd.frames[-1], pages(1))
+
+    def test_interval_counts_work_and_paces_cpu_and_vram_pages(self):
+        m = self.m
+        interval = "d3_3ds_set_swap_interval"
+
+        def present(frames, vram=False, work=0):
+            before = m.ticks // 16667
+            m.ticks += work
+            ok = self.gpu("present", VRAM, 0, 0) if vram else invoke(m, "d3_present")
+            self.assertTrue(ok)
+            self.assertEqual(m.ticks // 16667 - before, frames)
+
+        self.assertTrue(invoke(m, "d3_present"))
+        present(1)
+        self.assertTrue(invoke(m, interval, 2))
+        present(1, True)
+        for invalid in (0, 3, 0xFFFFFFFF):
+            self.assertFalse(invoke(m, interval, invalid))
+        present(2)
+        present(2, True, 24000)
+        present(3, work=37000)
+        present(2)
+        self.assertTrue(invoke(m, interval, 1))
+        present(1)
+
+    def test_async_interval_separates_page_ownership_from_pacing(self):
+        m = self.m
+        interval = "d3_3ds_set_swap_interval"
+        due = "d3_3ds_present_due"
+        submit = "d3_3ds_present_async"
+        self.assertTrue(invoke(m, interval, 2))
+        self.assertTrue(invoke(m, "d3_present"))
+        before = m.ticks
+        count = len(m.display.frames)
+        self.assertFalse(invoke(m, due))
+        self.assertFalse(invoke(m, submit, VRAM, 0, 0))
+        self.assertEqual(len(m.display.frames), count)
+        self.assertLess(m.ticks - before, 16667)
+        m.ticks += 20000
+        self.assertTrue(invoke(m, due))
+        self.assertTrue(invoke(m, submit, VRAM, 0, 0))
+        self.assertFalse(invoke(m, due))
+        self.assertFalse(invoke(m, interval, 1))
+        m.ticks += 16667
+        self.assertTrue(invoke(m, "d3_3ds_present_ready"))
+        self.assertTrue(invoke(m, "d3_framebuffer", 0))
+        self.assertFalse(invoke(m, due))
+        self.assertFalse(invoke(m, submit, 0, 0, 0))
+        self.assertTrue(invoke(m, interval, 1))
+        self.assertTrue(invoke(m, due))
+        self.assertTrue(invoke(m, submit, 0, 0, 0))
+
+    def test_interval_resets_after_mode_change_or_timeout(self):
+        m = self.m
+        m.mcu.model = 0
+        self.assertTrue(invoke(m, "d3_3ds_set_swap_interval", 2))
+        self.assertTrue(invoke(m, "d3_present"))
+        self.assertTrue(invoke(m, "d3_3ds_set_top_mode", 1))
+        before = m.ticks
+        self.assertTrue(invoke(m, "d3_present"))
+        self.assertLess(m.ticks - before, 18000)
+        m.display.stalled = True
+        before = m.ticks
+        self.assertFalse(invoke(m, "d3_present"))
+        self.assertLess(m.ticks - before, 38000)
+        m.display.stalled = False
+        before = m.ticks
+        self.assertTrue(invoke(m, "d3_present"))
+        self.assertLess(m.ticks - before, 18000)
 
     def test_alternate_vram_and_cpu_scanout(self):
         self.m.mcu.model = 0

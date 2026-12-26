@@ -147,6 +147,12 @@ static int exercise(int argc, char **argv) {
     CHECK(d3_audio_playing(13) && !d3_audio_playing(32));
     d3_audio_stop(13);
     CHECK(!d3_audio_playing(13));
+    CHECK(d3_3ds_clean_data_cache(sample, sizeof(sample)));
+    CHECK(d3_3ds_audio_play_static(13, sample, 8, 22050, 42, 93, false));
+    CHECK(!d3_3ds_audio_play_static(13, sample + 1, 6, 22050, 42, 93, false));
+    CHECK(!d3_3ds_audio_play_static(13, sample, 7, 22050, 42, 93, false));
+    CHECK(!d3_3ds_audio_play_static(13, sample, 8, 48001, 42, 93, false));
+    CHECK(!d3_3ds_audio_play_static(32, sample, 8, 22050, 42, 93, false));
     d3_audio_stop_all();
     d3_audio_master(255);
     CHECK(d3_audio_play(31, sample, 8, 22050, 42, 93, true));

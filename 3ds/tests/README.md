@@ -28,16 +28,18 @@ To check the FIRM monitor with a client that never polls, build `make build/irq_
 Boot the current `3dos.firm` and enter USB Debug. Run each test to completion before reloading.
 
 ```sh
-make -j2 build/mp.3dox build/scratch.3dox
+make -j2 build/mp.3dox build/scratch.3dox build/cadence.3dox
 python3 3ds/tools/d3ox.py reload build/mp.3dox
 python3 3ds/tools/d3ox.py logs
 python3 3ds/tools/d3ox.py reload build/scratch.3dox
+python3 3ds/tools/d3ox.py logs
+python3 3ds/tools/d3ox.py reload build/cadence.3dox
 python3 3ds/tools/d3ox.py logs
 ```
 
 [mp.c](mp.c) checks both cache directions, a full 512 KiB DSP RAM round trip when available, repeated and overlapping AXI range queries across all 508 KiB, queries during a job, worker exceptions and a stuck job at exit. [scratch.c](scratch.c) alternates bank order for 21 pairs per workload at 268 MHz with L2 off. It prints medians and 10th to 90th percentiles in microseconds. A completed run ends with `PASS` and the application exit message. [Simulator tests](test_mp.py) run both ARM11 paths serially and inject interrupts to check the startup section mapping, wake timeout, read-only queries, cancellation and reuse. Cache coherence and timing require hardware.
 
-[mp.c](mp.c) also checks polling before join, a faulted job and a one-millisecond cycle budget.
+[mp.c](mp.c) also checks polling before join, a faulted job and a one-millisecond cycle budget. [cadence.c](cadence.c) compares 128 silent triggers of a 60,800-sample buffer with and without a per-note cache clean. It then times 24 frames each at intervals 1 and 2, followed by two asynchronous runs at interval 2. The last run spends 24 ms per frame before asking to swap. Run at minimum brightness and leave screenshots off until the test exits.
 
 ## Scripted tests
 

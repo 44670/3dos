@@ -158,6 +158,9 @@ enum { D3_TOP_WIDTH = 400, D3_WIDE_WIDTH = 800, D3_BOTTOM_WIDTH = 320, D3_HEIGHT
  * A false result reports a timed fallback if the scan counters did not wrap. */
 void d3_3ds_begin_frame(d3_color top, d3_color bottom);
 bool d3_present(void);
+/* Set the minimum refresh interval for CPU and GPU presents. 1 (default)
+ * or 2. Blocking presents wait. Async presents reject early requests. */
+bool d3_3ds_set_swap_interval(uint32_t interval);
 
 /* Direct cached RGB565 FCRAM access until present or a mode change. No clear is
  * required. Offset = x * 240 + (239 - y). Unavailable screens return NULL. */
@@ -196,6 +199,9 @@ bool d3_3ds_gpu_present(const d3_color *top, const d3_color *right,
 bool d3_3ds_present_async(const d3_color *top, const d3_color *right,
                           const d3_color *bottom);
 bool d3_3ds_present_ready(void);
+/* True when the previous swap has latched and the interval permits
+ * queueing the next one. Drawing can resume as soon as ready is true. */
+bool d3_3ds_present_due(void);
 
 /* Optional C-stick and ZL/ZR as pad[0].rx/ry and lt/rt. Idempotent.
  * Returns false on Old models or when the device cannot be read. */
@@ -212,12 +218,17 @@ bool d3_3ds_save_stick_calibration(uint32_t index, const d3_stick_calibration *v
 /* Raw values at pixel x=0, x=319, y=0, y=239. Reversed axes are supported. */
 bool d3_3ds_touch_calibrate(uint16_t left, uint16_t right, uint16_t top, uint16_t bottom);
 
-/* CSND has 32 mono voices, each with independent left/right gains (0..255).
+/* CSND accepts PCM on all 32 mono voices with independent left/right gains (0..255).
  * PCM16 data must remain unchanged in FCRAM until finished or stopped.
  * Align data to 4 bytes and pass an even, nonzero count of signed samples. */
 bool d3_audio_play(uint32_t voice, const int16_t *pcm, uint32_t samples,
                    uint32_t hz, uint8_t left, uint8_t right, bool loop);
-/* Continuous square wave on voices 8..13. */
+/* Same checks and playback, skipping the cache clean. First publish the
+ * complete immutable bank with d3_3ds_clean_data_cache (size in bytes).
+ * Publish again after any writes, once all readers have stopped. */
+bool d3_3ds_audio_play_static(uint32_t voice, const int16_t *pcm, uint32_t samples,
+                              uint32_t hz, uint8_t left, uint8_t right, bool loop);
+/* Continuous square wave on voices 8..13. Replaces PCM on the chosen voice. */
 bool d3_audio_tone(uint32_t voice, uint32_t hz, uint8_t left, uint8_t right);
 bool d3_audio_playing(uint32_t voice);
 void d3_audio_volume(uint32_t voice, uint8_t left, uint8_t right);

@@ -509,7 +509,24 @@ extern "C" fn d3_audio_play(
     right: u8,
     repeat: bool,
 ) -> bool {
-    access(|s| s.codec.audio && audio::play(voice, pcm.addr(), samples, hz, (left, right), repeat))
+    access(|s| {
+        s.codec.audio && audio::play::<true>(voice, pcm.addr(), samples, hz, (left, right), repeat)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn d3_3ds_audio_play_static(
+    voice: u32,
+    pcm: *const i16,
+    samples: u32,
+    hz: u32,
+    left: u8,
+    right: u8,
+    repeat: bool,
+) -> bool {
+    access(|s| {
+        s.codec.audio && audio::play::<false>(voice, pcm.addr(), samples, hz, (left, right), repeat)
+    })
 }
 
 #[unsafe(no_mangle)]

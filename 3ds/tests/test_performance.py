@@ -40,6 +40,32 @@ class PowerTests(unittest.TestCase):
         self.assertEqual(clean(SCRATCH, 2 << 20), 1)
         self.assertEqual(p.writes, [(CLEAN, 0xFFFF), (SYNC, 0)])
 
+    def test_static_pcm_reuses_published_samples_and_checks_arguments(self):
+        m = App("api")
+        p = Power(m, "api")
+        m.pico.stop_on_idle = False
+        entry = symbols("api")["main"]
+        m.a11.emu_start(m.pc(), entry, count=5_000_000)
+        self.assertEqual(m.pc(), entry)
+        p.writes.clear()
+        self.assertTrue(call(m, "d3_3ds_clean_data_cache", SCRATCH, 32, owner="api"))
+        self.assertEqual(p.writes, [(CLEAN_LINE, SCRATCH), (SYNC, 0)])
+        p.writes.clear()
+        play = "d3_3ds_audio_play_static"
+        args = (8, SCRATCH, 16, 16000, 64, 80, 1)
+        self.assertTrue(call(m, play, *args, owner="api"))
+        ch = CSND + 0x500
+        state = m.a11.mem_read(ch, 32)
+        self.assertEqual(half(m.a11, ch), 0xD440)
+        self.assertEqual(word(m.a11, ch + 12), SCRATCH)
+        for addr, n, rate in ((0, 16, 16000), (SCRATCH, 3, 16000), (SCRATCH, 16, 0)):
+            self.assertFalse(call(m, play, 8, addr, n, rate, 0, 0, 0, owner="api"))
+            self.assertEqual(m.a11.mem_read(ch, 32), state)
+        self.assertFalse(p.writes)
+        self.assertTrue(call(m, "d3_audio_play", *args, owner="api"))
+        self.assertEqual(m.a11.mem_read(ch, 32), state)
+        self.assertEqual(p.writes, [(CLEAN_LINE, SCRATCH), (SYNC, 0)])
+
     def test_fast_clock_timers_audio_and_usb_reset(self):
         m = App(debug=True)
         p = Power(m)

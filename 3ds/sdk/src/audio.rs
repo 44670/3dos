@@ -105,14 +105,23 @@ fn start(index: u32, addr: usize, bytes: usize, hz: u32, mix: (u8, u8), mode: u1
 }
 
 #[cfg(target_arch = "arm")]
-pub fn play(index: u32, addr: usize, samples: u32, hz: u32, mix: (u8, u8), repeat: bool) -> bool {
+pub fn play<const CLEAN: bool>(
+    index: u32,
+    addr: usize,
+    samples: u32,
+    hz: u32,
+    mix: (u8, u8),
+    repeat: bool,
+) -> bool {
     let Some(bytes) = sample_bytes(addr, samples) else {
         return false;
     };
     if channel(index).is_none() || !(1024..=48_000).contains(&hz) {
         return false;
     }
-    clean(addr, bytes);
+    if CLEAN {
+        clean(addr, bytes);
+    }
     // Signed PCM16, linear interpolation, either loop or one-shot.
     let mode = 0x1040 | if repeat { 0x400 } else { 0x800 };
     start(index, addr, bytes, hz, mix, mode);

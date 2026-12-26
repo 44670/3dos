@@ -57,6 +57,7 @@ The SDK starts each C or Rust image in VFP11 RunFast mode. Small values can flus
 
 At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the upper screen's pixel count.
 
+- **Target 30 fps** with `d3_3ds_set_swap_interval(2)`. CPU and GPU presents count rendering time toward the two refreshes. Interval 1 is the default. For async swaps, poll `d3_3ds_present_due()` before queuing and `d3_3ds_present_ready()` before drawing on the freed page.
 - **Budget a worker job** in cycles. On core 0 compute the budget from `d3_3ds_cpu_hz()`. Inside the callback use the local instructions `d3_3ds_begin_worker_cycles()` and `d3_3ds_worker_cycles()`. The [worker example](../sdk/README.md#compute-jobs) shows the ownership rules.
 - **Keep frequently accessed state compact.** The 16 KiB L1 data cache also holds stack and other working data. On a New 3DS XL at 804 MHz, dependent reads took about 5 ns in L1 and 34 ns in L2. Old 3DS has no L2.
 - **Time drawing separately from presentation** with Rust `time_us().wrapping_sub(start)` or unsigned C `d3_time_us() - start`. Include cache writeback when budgeting for hardware reads. Log outside the timed loop.
@@ -75,6 +76,10 @@ At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the up
 Use the [raw GPU calls](../sdk/README.md#pica-submission) for hardware rendering. The application controls the shaders, PICA registers and VRAM layout. Keep render targets and linear LCD pages in VRAM. Bake reusable geometry in FCRAM, clean it once and share it between the eyes. See the [GPU notes](../../docs/3DS_GPU_NOTES.md) for timings and hardware pitfalls.
 
 Build [Exozone Racing](../examples/race/README.md) with `make race` for a complete stereo example with a shared reflection pass, track visibility lists and CSND music.
+
+## Reuse PCM samples
+
+For an immutable sample bank, call `d3_3ds_clean_data_cache(bank, bytes)` once after writing it. Check the result, then use `d3_3ds_audio_play_static` with an even **sample count** for each note. All 32 voices accept PCM. Voices 8 through 13 can also produce square waves. Use `d3_audio_play` for buffers that change between plays.
 
 ## Scratchpad memory
 

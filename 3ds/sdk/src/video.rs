@@ -20,6 +20,9 @@ const BLANK: [usize; 2] = [0x1020_2204, 0x1020_2a04];
 const RGB565: u32 = 2;
 const DOUBLE_COLUMNS: u32 = 1 << 6;
 const INTERLEAVE_AB: u32 = 1 << 5;
+// Both LCDs normally wrap in about 16.7 ms. Allow for the panel timings
+// and timer granularity before assuming a whole refresh has passed.
+const SCAN_LIMIT_US: u32 = 18_000;
 
 unsafe extern "C" {
     static mut __d3_framebuffers: [u8; 2 * PAGE];
@@ -29,6 +32,13 @@ unsafe extern "C" {
 // follows the visible pixels, so one contiguous clean covers both screens.
 fn page_base(page: usize) -> usize {
     (&raw mut __d3_framebuffers).addr() + page * PAGE
+}
+
+// +0x78 reads the request immediately. Bit 4 at +0x7c reports
+// the latched slot. The controllers latch at different times.
+fn latched(slot: usize) -> bool {
+    PDC.iter()
+        .all(|p| (read32(p + 0x7c) >> 4) & 1 == slot as u32)
 }
 
 #[repr(u32)]
@@ -102,6 +112,8 @@ pub(crate) struct Video {
     borrowed: bool,
     vram_pages: u8,
     pending: bool,
+    half_rate: bool,
+    last_scan: Option<u32>,
 }
 
 impl Video {
@@ -114,6 +126,8 @@ impl Video {
             borrowed: false,
             vram_pages: 0,
             pending: false,
+            half_rate: false,
+            last_scan: None,
         };
         v.bind();
         v
@@ -122,6 +136,7 @@ impl Video {
     fn bind(&mut self) {
         self.vram_pages = 0;
         self.pending = false;
+        self.last_scan = None;
         for port in BLANK {
             write32(port, 1 << 24);
         }
@@ -185,6 +200,7 @@ impl Video {
         if mode != TopMode::Mono && !self.supports_wide() {
             return false;
         }
+        self.last_scan = None;
         write32(BLANK[0], 1 << 24);
         let old = self.mode;
         if old == TopMode::Stereo {
@@ -259,16 +275,21 @@ impl Video {
 
     fn ready(&mut self) -> bool {
         if self.pending {
-            // +0x78 reads the request immediately. Bit 4 at +0x7c reports
-            // the latched slot. The controllers latch at different times.
-            let front = (self.back ^ 1) as u32;
-            if PDC.iter().any(|p| (read32(p + 0x7c) >> 4) & 1 != front) {
+            if !latched(self.back ^ 1) {
                 return false;
             }
             dsb();
             self.pending = false;
+            self.last_scan = self.half_rate.then(now);
         }
         true
+    }
+
+    // Measure from the last observed latch. At interval two the next
+    // queue request belongs after the intervening refresh.
+    fn due(&self) -> bool {
+        self.last_scan
+            .is_none_or(|last| elapsed(last, SCAN_LIMIT_US))
     }
 
     pub(crate) fn present_vram(
@@ -290,7 +311,7 @@ impl Video {
     }
 
     fn swap(&mut self, pages: Option<[usize; 3]>, wait: bool) -> bool {
-        if self.borrowed || !self.ready() {
+        if self.borrowed || !self.ready() || (!wait && !self.due()) {
             return false;
         }
         if self.mode == TopMode::Stereo && self.panel == Some(panel::Panel::New) && panel::failed()
@@ -339,14 +360,44 @@ impl Video {
             self.vram_pages &= !(1 << self.back);
             self.vram_pages |= u8::from(pages.is_some()) << self.back;
         }
+        // Publish after the intervening refresh. Rendering and cache work
+        // count toward it, so a late frame can queue immediately.
+        if wait {
+            while !self.due() {}
+        }
         for port in PDC {
             write32(port + 0x78, 0x70000 | self.back as u32);
         }
         dsb();
         self.back ^= 1;
         self.pending = !wait;
-        !wait || wait_scanout()
+        let ok = !wait || wait_scanout();
+        self.last_scan = (wait && ok && self.half_rate).then(now);
+        ok
     }
+}
+
+/// Select one or two refreshes between swaps. The first swap after a
+/// change targets the next refresh. Async swaps never wait.
+#[unsafe(export_name = "d3_3ds_set_swap_interval")]
+pub extern "C" fn set_swap_interval(interval: u32) -> bool {
+    ffi::video(|v| {
+        if !matches!(interval, 1 | 2) || v.borrowed || !v.ready() {
+            return false;
+        }
+        if v.half_rate != (interval == 2) {
+            v.half_rate = interval == 2;
+            v.last_scan = None;
+        }
+        true
+    })
+}
+
+/// Can the next swap queue now? Check the previous latch and the interval
+/// separately so the application can draw and mix audio between them.
+#[unsafe(export_name = "d3_3ds_present_due")]
+pub extern "C" fn present_due() -> bool {
+    ffi::video(|v| !v.borrowed && v.ready() && v.due())
 }
 
 /// Check both LCDs before recycling pages from a queued presentation.
@@ -552,7 +603,7 @@ fn wait_for_wrap(start: u32) -> bool {
         if crossed == 3 {
             return true;
         }
-        if elapsed(start, 18_000) {
+        if elapsed(start, SCAN_LIMIT_US) {
             return false;
         }
     }

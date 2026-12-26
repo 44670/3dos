@@ -357,6 +357,8 @@ The back page is cached FCRAM. Read and blend pixels in place. Presentation hand
 
 When other hardware reads a CPU-written FCRAM buffer directly, Rust `clean_data_cache(&slice)` or C `d3_3ds_clean_data_cache(ptr, bytes)` writes back L1 and any enabled L2 and waits for completion. The calls leave cache lines valid. They do not implement invalidation after a DMA write.
 
+For a minimum of two refreshes between CPU or GPU presentations, call `d3_3ds_set_swap_interval(2)` or Rust `video::set_swap_interval(2)`. Interval 1 is the default. Other values, a borrowed framebuffer or a pending swap return false. The first presentation after an interval change, mode switch or blocking timeout targets the next refresh. Subsequent calls count rendering time toward the interval. Blocking presents wait on the foreground clock before the existing LCD wrap check.
+
 ### PICA submission
 
 The [C header](include/3dos.h) and Rust [`gpu` module](src/gpu.rs) expose the same operations on core 0. The caller owns the register stream and VRAM layout. Check every result. See the [GPU notes](../../docs/3DS_GPU_NOTES.md) for tested buffer layouts and timings.
@@ -378,6 +380,13 @@ reports both LCDs have latched the request. The incoming pages then remain
 on display. While pending, framebuffer access returns NULL, drawing is
 unavailable, and new presents and mode changes fail. Poll before borrowing
 Rust framebuffers as well. Use a timeout when waiting on hardware.
+
+At interval 2, an early async request returns false without touching the
+pages. Check `d3_3ds_present_due()` or Rust `video::present_due()` before
+submitting. `ready` tells you when the old front page is free to draw on.
+`due` also checks the time since the last observed latch. Poll promptly
+after submission, since observing the latch late can delay the next swap.
+These checks let the main loop service audio during either wait.
 
 ### Optional UTF-8 text
 
@@ -440,7 +449,8 @@ While `touch[0].down` is true, read `touch[0].fingers[0]`. The SDK maps the 12-b
 Start at low slider volume. CSND mixes up to 32 mono voices with independent left/right gains, each from 0 to 255. Master gain defaults to 128. Headphone detection is debounced during input scans. No DSP firmware file is needed.
 
 - `d3_audio_play` accepts an aligned FCRAM buffer of signed 16-bit little-endian samples. Pass **sample count**, an even number, and a rate from 1024 to 48000 Hz. Keep the complete buffer allocated and unchanged until playback ends or the voice is stopped. A loop restarts at the beginning. The SDK cleans affected cache lines and orders memory writes before enabling the channel.
-- `d3_audio_tone` generates a continuous 50% duty square wave on voices 8–13, from 32 to 16384 Hz. Use `d3_audio_stop` to release it.
+- For an immutable bank, check `d3_3ds_clean_data_cache(bank, bytes)` once after filling it. Then use `d3_3ds_audio_play_static` with the same arguments and checks as `d3_audio_play`. It skips the cache clean on every trigger. Keep the samples unchanged and alive for all readers. Stop all users before editing a bank and clean it again before replay.
+- All 32 voices accept PCM. `d3_audio_tone` can also generate a continuous 50% duty square wave on voices 8–13, from 32 to 16384 Hz. Either mode replaces the other on the same voice. Use `d3_audio_stop` to release it.
 - `d3_audio_playing`, `d3_audio_volume`, `d3_audio_master` and `d3_audio_stop_all` manage active playback. Invalid play requests leave the current voice alone.
 
 ## DSpico debugging
