@@ -49,6 +49,18 @@ class WirelessAppTests(unittest.TestCase):
             self.assertTrue(sim.machine.sd.writes)
             self.assertNotIn(b"12345678", sim.log)
             card = sim.machine.sd.disk
+        # A rejected edit must leave the original network usable after restart.
+        with Simulator(image) as sim:
+            sim.machine.sd.disk = card
+            step(sim, frames=13)
+            tap(sim, 236, 221)
+            tap(sim, 132, 102)
+            type_digits(sim)
+            tap(sim, 268, 44)
+            step(sim, 8, frames=4)
+            self.assertIn(b"WiFi test failed", sim.log)
+            self.assertNotIn(b"123456789", sim.log)
+            card = sim.machine.sd.disk
         with Simulator(image) as sim:
             sim.machine.sd.disk = card
             step(sim, frames=13)
@@ -81,6 +93,22 @@ class WirelessAppTests(unittest.TestCase):
             step(sim, 8, frames=4)
             self.assertIn(b"WiFi test failed", sim.log)
             self.assertFalse(sim.machine.sd.writes)
+        for files in (
+            {},
+            {"wifi.seed": bytes(64)},
+            {"wifi.seed": bytes(range(63))},
+            {"wifi.seed": bytes(range(65))},
+            {"wifi.seed": bytes(range(64)), "wifi.dat": b"D3W1" + bytes(99)},
+            {"wifi.seed": bytes(range(64)), "wifi.dat": b"D3W1" + bytes([255]) * 100},
+        ):
+            with self.subTest(files=tuple(files)), Simulator(image) as sim:
+                sim.machine.sd.disk = fat_card(files={"__sys": files})
+                step(sim, frames=13)
+                tap(sim, 142, 83)
+                type_digits(sim)
+                step(sim, 8, frames=4)
+                self.assertIn(b"WiFi test failed", sim.log)
+                self.assertFalse(sim.machine.sd.writes)
 
     def test_switch_modes_in_the_same_app_directory(self):
         with tempfile.TemporaryDirectory(dir="tmp") as folder:

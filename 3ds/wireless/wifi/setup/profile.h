@@ -40,7 +40,7 @@ static int read_profile(WifiProfile *out)
     return result;
 }
 
-static bool write_profile(const WifiProfile *network)
+static inline bool write_profile(const WifiProfile *network)
 {
     SavedWifi file={.version={'D','3','W','1'}};
     if (network) {
