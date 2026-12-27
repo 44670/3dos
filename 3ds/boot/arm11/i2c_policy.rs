@@ -12,6 +12,7 @@ impl Key {
     pub const LCD_OFF: Self = Self(0xa46b_d391);
     pub const POWER_OFF: Self = Self(0x6c95_38e2);
     pub const BARRIER: Self = Self(0x3e41_8b57);
+    pub const CLOCK: Self = Self(0xc35a_7926);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub fn check_mcu(key: Key, reg: u8, read: usize, write: &[u8]) -> Option<Action>
     match (key, reg, read, write) {
         (Key::PANEL, 0x08, 1, []) | (Key::PANEL, 0x7f, 19, []) => Some(Action::ReadMcu),
         (Key::POWER_EVENT, 0x10, 1, []) => Some(Action::ReadMcu),
+        (Key::CLOCK, 0x30, 7, []) => Some(Action::ReadMcu),
         (Key::POWER_MASK, 0x18, 0, []) => Some(Action::UnmaskPower),
         (Key::LCD_OFF, 0x22, 0, [1]) | (Key::POWER_OFF, 0x20, 0, [1]) => Some(Action::Shutdown),
         _ => None,
@@ -56,6 +58,7 @@ mod tests {
             Key::LCD_OFF,
             Key::POWER_OFF,
             Key::BARRIER,
+            Key::CLOCK,
             Key(0),
             Key(u32::MAX),
         ];
@@ -65,6 +68,7 @@ mod tests {
                     let expected = match (key, reg, n) {
                         (Key::PANEL, 8, 1)
                         | (Key::PANEL, 0x7f, 19)
+                        | (Key::CLOCK, 0x30, 7)
                         | (Key::POWER_EVENT, 0x10, 1) => Some(Action::ReadMcu),
                         (Key::POWER_MASK, 0x18, 0) => Some(Action::UnmaskPower),
                         _ => None,

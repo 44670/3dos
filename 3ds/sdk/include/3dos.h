@@ -34,6 +34,11 @@ bool d3_3ds_set_cpu_mode(uint32_t mode);
 /* Nominal ARM11 cycles per second. Query on core 0 after selecting a profile. */
 uint32_t d3_3ds_cpu_hz(void);
 
+/* Read the console RTC on core 0. Seconds since 2000-01-01 00:00:00,
+ * or UINT32_MAX on failure. The clock has no time zone. The SDK does
+ * not apply a system date correction or change any RTC registers. */
+uint32_t d3_3ds_rtc_seconds(void);
+
 /* Extra CPU data memory for applications on supported New 3DS systems.
  * Query the number of bytes on core 0. Zero means unavailable. Both cores
  * see the same write-back, non-executable bank across CPU profile changes.

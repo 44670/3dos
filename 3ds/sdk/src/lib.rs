@@ -14,6 +14,7 @@ mod sticks;
 pub use three_dos_core::{Finger, Gamepad, Input, Touch, abxy, button, button_edges, capability};
 
 mod rotate;
+pub mod rtc;
 
 #[cfg(target_arch = "arm")]
 #[path = "../../boot/arm11/barrier.rs"]
