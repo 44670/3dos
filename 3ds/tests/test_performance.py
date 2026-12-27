@@ -113,6 +113,15 @@ class PowerTests(unittest.TestCase):
         def change(mode):
             return call(m, "d3_3ds_set_cpu_mode", mode, owner="api")
 
+        def check_bank():
+            self.assertEqual(call(m, "d3_3ds_extended_fcram_size", owner="api"), 128 << 20)
+            l1 = symbols("api")["__d3_l1"]
+            for section in (0x280, 0x2FF):
+                entry = word(m.a11, l1 + 4 * section)
+                self.assertEqual(entry & 0xFFF00013, section << 20 | 0x12)
+            self.assertFalse(word(m.a11, l1 + 4 * 0x300))
+
+        check_bank()
         p.writes.clear()
         self.assertFalse(change(2))
         self.assertTrue(change(1))
@@ -123,6 +132,7 @@ class PowerTests(unittest.TestCase):
         p.ack = 0x8001
         self.assertTrue(change(0))
         self.assertEqual(call(m, "d3_3ds_cpu_hz", owner="api"), 268111856)
+        check_bank()
         self.assertEqual(p.writes, [(FLUSH, 0xFFFF), (SYNC, 0), (CTRL, 0)])
         self.assertEqual(call(m, "d3_3ds_status", owner="api"), 7)
         self.assertEqual(p.reg(0x608), (66 << 8) | 3)

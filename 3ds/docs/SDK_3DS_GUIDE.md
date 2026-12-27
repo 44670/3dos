@@ -51,7 +51,7 @@ Return from `main` to leave a game. The SDK performs cleanup and reloads the bro
 
 ## Frame budget
 
-The SDK runs on ARM11 core 0. Use [core 1](../sdk/README.md#compute-jobs) for independent batches. On supported New 3DS hardware the SDK requests 804 MHz and enables L2. Use `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` to profile at 268 MHz with L2 off. Verify the [actual clock and cache settings](../sdk/README.md#application-contract). The extra RAM stays powered on New 3DS. Both profiles map only the first 128 MiB of FCRAM.
+The SDK runs on ARM11 core 0. Use [core 1](../sdk/README.md#compute-jobs) for independent batches. On supported New 3DS hardware the SDK requests 804 MHz and enables L2. Use `d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)` to profile at 268 MHz with L2 off. Verify the [actual clock and cache settings](../sdk/README.md#application-contract). The extra RAM stays powered and mapped across profile changes. Restrict allocations to common FCRAM when measuring Old 3DS memory use.
 
 The SDK starts each C or Rust image in VFP11 RunFast mode. Small values can flush to zero and NaNs use the default payload. See the [floating-point startup settings](../sdk/README.md#application-contract) before porting numerical code.
 
@@ -113,7 +113,7 @@ DSP RAM can provide another 512 KiB at `D3_3DS_DSP_RAM_BASE` (`0x1FF00000`). Que
 | DSP RAM | 512 KiB | 512 KiB | 59 ns | 289 MiB/s |
 | FCRAM | 128 MiB | 256 MiB | 167 ns | 174 MiB/s |
 
-Measured on one New 3DS XL at 804 MHz with a 32 KiB working set, MMU and data caches off. Old 3DS timings are unmeasured. The SDK maps the first 128 MiB of FCRAM on both models.
+Measured on one New 3DS XL at 804 MHz with a 32 KiB working set, MMU and data caches off. Old 3DS timings are unmeasured. The SDK keeps the same image, stack and display bounds in common FCRAM on both models. Query `d3_3ds_extended_fcram_size()` for the optional CPU data bank at `0x28000000` before accessing it.
 
 ### When AXI helps
 

@@ -51,6 +51,9 @@ All end addresses are exclusive. The first 1 MiB of the common 128 MiB FCRAM reg
 | `0x200E8000` | `0x200F0000` | 32 KiB | IRQ stack |
 | `0x200F0000` | `0x20100000` | 64 KiB | FIRM stack, reused for foreground debug calls |
 | `0x20100000` | `0x28000000` | 127 MiB | Application slot, including tables, data, descending stack and SDK display pages |
+| `0x28000000` | `0x30000000` | 128 MiB | Optional New 3DS data bank, outside both loader slots |
+
+After a successful LGR2 mode 5 startup, SDK applications map the extra bank as shared, write-back, privileged read/write and execute-never on both cores. Query `d3_3ds_extended_fcram_size()` on core 0 before use. The loader leaves its contents unspecified.
 
 The active SDK uses `[0x27EF9800, 0x28000000)` for two 525 KiB RGB565 pages. Each holds the bottom screen, then the top screen and space for the other eye or wide columns. The LCD reads FCRAM directly. The SDK application stack starts at `0x27EF9800`. The menu borrows the same pages while running. A custom 3DOX can still use the full slot. If its payload or BSS reaches these pages, the menu switches to the boot displays before loading and reinitializes its pages on failure.
 

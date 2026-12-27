@@ -16,6 +16,28 @@ pub const PAGE_SIZE: usize = 4096;
 const MASK: usize = PAGE_SIZE - 1;
 const SECTION_SIZE: usize = 1 << 20;
 const DATA: u32 = PAGE_RW | 1; // Shared WB, privileged RW, XN.
+/// Start of the optional CPU data bank above the common application slot.
+pub const EXTENDED_FCRAM_BASE: usize = image::END;
+const EXTENDED_SIZE: usize = 128 << 20;
+const EXTENDED_ATTR: u32 = SECTION_RW | (1 << 4); // Shared WB, privileged RW, XN.
+
+/// Number of additional bytes available to the application on both cores.
+/// Query on core 0. A later change to the CPU clock preserves the mapping.
+#[unsafe(export_name = "d3_3ds_extended_fcram_size")]
+pub extern "C" fn extended_fcram_size() -> usize {
+    hw::core0();
+    let first = unsafe {
+        (&raw const __d3_l1)
+            .cast::<u32>()
+            .add(EXTENDED_FCRAM_BASE >> 20)
+            .read_volatile()
+    };
+    if first == EXTENDED_FCRAM_BASE as u32 | EXTENDED_ATTR {
+        EXTENDED_SIZE
+    } else {
+        0
+    }
+}
 
 pub(crate) fn readonly_end() -> usize {
     (&raw const __d3_ro_end).addr()
@@ -59,6 +81,15 @@ pub(crate) fn map_fcram(l1: &mut [u32; 4096], debug: bool) {
     }
     l1[image::MENU >> 20] = reserved_mapping(debug);
 
+    // The LGR2 mode 5 handshake enables the second bank. Never probe RAM
+    // on older hardware or extend the loader's image, stack or LCD slots.
+    if hw::image_base() == image::APP && hw::fast_clock() {
+        for base in (EXTENDED_FCRAM_BASE..EXTENDED_FCRAM_BASE + EXTENDED_SIZE).step_by(SECTION_SIZE)
+        {
+            l1[base >> 20] = base as u32 | EXTENDED_ATTR;
+        }
+    }
+
     // The section includes the boot ROM release word. CPU1 must have
     // restored it and entered the FIRM dispatcher before we enable the MMU.
     if axi_limit() > AXI_WRAM_BASE && crate::mp::online() {
@@ -70,7 +101,7 @@ pub(crate) fn map_fcram(l1: &mut [u32; 4096], debug: bool) {
 /// writes the reply after switching the MMU off.
 pub(crate) fn map_worker_fcram(l1: &mut [u32; 4096]) {
     let start = image::APP >> 20;
-    let end = image::END >> 20;
+    let end = (image::END + extended_fcram_size()) >> 20;
     unsafe {
         let src = (&raw const __d3_l1).cast::<u32>().add(start);
         core::ptr::copy_nonoverlapping(src, l1.as_mut_ptr().add(start), end - start);

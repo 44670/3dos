@@ -34,6 +34,13 @@ bool d3_3ds_set_cpu_mode(uint32_t mode);
 /* Nominal ARM11 cycles per second. Query on core 0 after selecting a profile. */
 uint32_t d3_3ds_cpu_hz(void);
 
+/* Extra CPU data memory for applications on supported New 3DS systems.
+ * Query the number of bytes on core 0. Zero means unavailable. Both cores
+ * see the same write-back, non-executable bank across CPU profile changes.
+ * Initialize before reading. Keep DMA and static audio in common FCRAM. */
+#define D3_3DS_EXTENDED_FCRAM_BASE 0x28000000u
+size_t d3_3ds_extended_fcram_size(void);
+
 #if defined(__arm__)
 /* Local ARM11 instructions for a compute callback or its core 0 fallback.
  * Begin resets this core's PMU cycle counter and selects one tick per cycle.
@@ -56,8 +63,8 @@ static inline uint32_t d3_3ds_worker_cycles(void) {
 #define D3_3DS_AXI_WRAM_BASE 0x1ff80000u
 bool d3_3ds_request_fast_mem(void *ptr, size_t size);
 
-/* Write an FCRAM range back through L1 and any active L2 for hardware reads.
- * A zero size does nothing. Nonempty ranges outside FCRAM return false. */
+/* Write a common FCRAM range back through L1 and any active L2 for hardware reads.
+ * A zero size does nothing. Nonempty ranges outside common FCRAM return false. */
 bool d3_3ds_clean_data_cache(const void *data, uint32_t size);
 
 /* All SD paths are UTF-8, up to 255 bytes and 32 UTF-16 units per component.
