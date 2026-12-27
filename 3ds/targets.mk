@@ -50,9 +50,13 @@ include 3ds/sdk/3dos.mk
 
 SDK_LIB := $(D3_SDK)/lib/lib3dos.a
 SDK_DEBUG_LIB := $(D3_SDK)/lib/lib3dos-debug.a
+SDK_INDEXED_LIB := $(D3_SDK)/lib/lib3dos-indexed.a
+SDK_INDEXED_DEBUG_LIB := $(D3_SDK)/lib/lib3dos-indexed-debug.a
 SDK_CRT := $(D3_SDK)/lib/crt0.o $(D3_SDK)/lib/crt0-debug.o
 CORE_INPUTS := Cargo.toml Cargo.lock sdk/Cargo.toml sdk/README.md $(wildcard sdk/src/*.rs)
 sdk: $(D3_FILES) $(D3_PACK) $(D3_SDK)/tools/transfer.py $(D3_SDK)/tools/transfer.3dox $(SDK_LIB) $(SDK_DEBUG_LIB) $(SDK_CRT) source
+.PHONY: sdk-indexed
+sdk-indexed: $(SDK_INDEXED_LIB) $(SDK_INDEXED_DEBUG_LIB) $(D3_FILES) $(D3_PACK) $(SDK_CRT)
 
 # Optional PICA example with its own authoring tools and portlibs.
 race: $(D3_FILES) $(D3_PACK) $(SDK_LIB) $(SDK_DEBUG_LIB) $(SDK_CRT)
@@ -65,11 +69,15 @@ portable: | $(OUT)
 source: | $(OUT)
 	$(PYTHON) 3ds/tools/kit.py $(OUT) --source
 
+# Cargo publishes all four variants under the same libthree_dos.a path.
 $(SDK_DEBUG_LIB): | $(SDK_LIB)
-$(SDK_LIB) $(SDK_DEBUG_LIB): 3ds/sdk/Cargo.toml 3ds/sdk/build.rs $(wildcard 3ds/sdk/src/*.rs 3ds/sdk/src/*.S) vendor/fusion-pixel/mono12.bin $(CORE_INPUTS) $(SDK_SHARED) $(SDK_FAT_OBJS) $(OUT)/newlib.o $(RULES) | $(OUT)
+$(SDK_INDEXED_LIB): | $(SDK_DEBUG_LIB)
+$(SDK_INDEXED_DEBUG_LIB): | $(SDK_INDEXED_LIB)
+$(SDK_LIB) $(SDK_DEBUG_LIB) $(SDK_INDEXED_LIB) $(SDK_INDEXED_DEBUG_LIB): 3ds/sdk/Cargo.toml 3ds/sdk/build.rs $(wildcard 3ds/sdk/src/*.rs 3ds/sdk/src/*.S) vendor/fusion-pixel/mono12.bin $(CORE_INPUTS) $(SDK_SHARED) $(SDK_FAT_OBJS) $(OUT)/newlib.o $(RULES) | $(OUT)
 	mkdir -p $(@D)
 	RUSTFLAGS="$(SDK_RUSTFLAGS)" \
-	$(CARGO) $(CARGO_OPTS) --manifest-path 3ds/sdk/Cargo.toml --target $(ARM11) $(if $(filter $(SDK_DEBUG_LIB),$@),--features usb-debug)
+	$(CARGO) $(CARGO_OPTS) --manifest-path 3ds/sdk/Cargo.toml --target $(ARM11) \
+	    $(if $(findstring -indexed,$(@F)),--features indexed-font) $(if $(findstring -debug,$(@F)),--features usb-debug)
 	$(CROSS)objcopy --strip-debug -D $(CARGO_TARGET_DIR)/$(ARM11)/release/libthree_dos.a $@
 	$(CROSS)ar rcsD $@ $(SDK_FAT_OBJS) $(OUT)/newlib.o
 

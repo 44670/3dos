@@ -7,6 +7,9 @@ use three_dos_core::RotatedCanvas;
 const DATA: &[u8] = include_bytes!("../../../vendor/fusion-pixel/mono12.bin");
 pub const HEIGHT: usize = 12;
 
+#[cfg(feature = "indexed-font")]
+#[path = "font_index.rs"]
+mod indexed;
 #[path = "font_sd.rs"]
 mod sd;
 
@@ -40,9 +43,13 @@ fn find(records: &[Record], code: u32) -> Option<&Record> {
 }
 
 fn advance(record: &Record) -> u8 {
-    match triple(record) >> 1 {
+    width(triple(record) >> 1, record[2] & 1 != 0)
+}
+
+fn width(code: u32, wide: bool) -> u8 {
+    match code {
         0x302a..=0x302d | 0x3099..=0x309a => 0,
-        _ if record[2] & 1 == 0 => 6,
+        _ if !wide => 6,
         _ => 12,
     }
 }
@@ -64,7 +71,20 @@ fn unpack(record: &Record) -> Glyph {
 pub fn glyph(ch: char) -> Option<Glyph> {
     #[cfg(target_arch = "arm")]
     crate::hw::core0();
-    find(RECORDS, ch as u32).map(unpack)
+    resident_glyph(ch as u32)
+}
+
+#[cfg(feature = "indexed-font")]
+use indexed::{advance as resident_advance, glyph as resident_glyph};
+
+#[cfg(not(feature = "indexed-font"))]
+fn resident_glyph(code: u32) -> Option<Glyph> {
+    find(RECORDS, code).map(unpack)
+}
+
+#[cfg(not(feature = "indexed-font"))]
+fn resident_advance(code: u32) -> Option<u8> {
+    find(RECORDS, code).map(advance)
 }
 
 /// Return the widest line and total line height in pixels. Empty text is 0 x 0.
@@ -81,7 +101,7 @@ pub fn measure(text: &str, scale: u32) -> Option<(u32, u32)> {
             line = 0;
             lines += u32::from(ch == '\n');
         } else {
-            let step = find(RECORDS, ch as u32).map_or(MISSING.advance, advance);
+            let step = resident_advance(ch as u32).unwrap_or(MISSING.advance);
             line = line.checked_add(u32::from(step) * scale)?;
             width = width.max(line);
         }
@@ -130,7 +150,7 @@ fn render(
             }
             continue;
         }
-        let glyph = find(RECORDS, ch as u32).map_or(MISSING, unpack);
+        let glyph = resident_glyph(ch as u32).unwrap_or(MISSING);
         if glyph.advance != 0 {
             base = x;
             x = x.saturating_add(i32::from(glyph.advance) * scale);

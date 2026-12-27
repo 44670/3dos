@@ -26,4 +26,64 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("common12.bin"), common).unwrap();
+    #[cfg(feature = "indexed-font")]
+    write_index(&out, &data);
+}
+
+// One directory entry per Unicode page. Each populated page has 16 groups
+// of 16 scalars. Store a presence mask and the first bitmap's index together.
+#[cfg(feature = "indexed-font")]
+fn write_index(out: &std::path::Path, data: &[u8]) {
+    let mut pages = Vec::<u16>::new();
+    let mut groups = vec![0u32; 16]; // Absent pages share the empty group.
+    let mut bitmaps = Vec::new();
+    let mut full = Vec::new();
+    let mut last = 0;
+    assert!(data.len().is_multiple_of(21));
+    for (index, record) in data.chunks_exact(21).enumerate() {
+        let triple = |b: &[u8]| u32::from_be_bytes([0, b[0], b[1], b[2]]);
+        let code = (triple(record) >> 1) as usize;
+        assert!(code > last && index <= u16::MAX as usize);
+        last = code;
+        let page = code >> 8;
+        if page >= pages.len() {
+            pages.resize(page + 1, 0);
+            pages[page] = u16::try_from(groups.len()).unwrap();
+            groups.resize(groups.len() + 16, 0);
+        }
+        let group = &mut groups[usize::from(pages[page]) + (code >> 4 & 15)];
+        if *group == 0 {
+            *group = index as u32;
+        }
+        *group |= 1 << (16 + (code & 15));
+
+        // Most glyphs leave the top row and right column blank. Three
+        // words each hold two 11-bit rows and ten bits of a third. The last
+        // word holds the other two rows, three spill bits and the width.
+        let mut rows = [0u32; 12];
+        for (pair, bytes) in rows.chunks_exact_mut(2).zip(record[3..].chunks_exact(3)) {
+            pair[0] = triple(bytes) >> 12;
+            pair[1] = triple(bytes) & 0xfff;
+        }
+        let mut words = [0u32; 4];
+        if rows[0] != 0 || rows.iter().any(|row| row & 1 != 0) {
+            words[0] = u32::try_from(full.len() / 21).unwrap();
+            words[3] = 1 << 31;
+            full.extend_from_slice(record);
+        } else {
+            for (i, chunk) in rows[1..10].chunks_exact(3).enumerate() {
+                words[i] = chunk[0] >> 1 | chunk[1] << 10 | (chunk[2] >> 2) << 22;
+                words[3] |= (chunk[2] & 2) << (21 + i);
+            }
+            words[3] |= rows[10] >> 1 | rows[11] << 10;
+        }
+        words[3] |= u32::from(record[2] & 1) << 25;
+        bitmaps.extend(words.into_iter().flat_map(u32::to_le_bytes));
+    }
+    let pages: Vec<_> = pages.into_iter().flat_map(u16::to_le_bytes).collect();
+    let groups: Vec<_> = groups.into_iter().flat_map(u32::to_le_bytes).collect();
+    fs::write(out.join("pages12.bin"), pages).unwrap();
+    fs::write(out.join("groups12.bin"), groups).unwrap();
+    fs::write(out.join("indexed12.bin"), bitmaps).unwrap();
+    fs::write(out.join("full12.bin"), full).unwrap();
 }

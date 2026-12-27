@@ -5,6 +5,7 @@ D3_SDK := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 endif
 D3_APP ?= app
 D3_DEBUG ?= 0
+D3_INDEXED_FONT ?= 0
 D3_MENU ?= 0
 D3_WIRELESS ?= none
 D3_SOURCES ?= $(filter-out $(D3_WIFI_SOURCES),$(wildcard *.c))
@@ -21,7 +22,7 @@ D3_FLAGS := -mcpu=mpcore -marm -mfpu=vfp -mfloat-abi=hard -mtp=soft \
 D3_SUFFIX := $(if $(filter 1,$(D3_DEBUG)),-debug)
 D3_FLAGS += $(if $(D3_SUFFIX),-g)
 D3_START := $(D3_SDK)/lib/crt0$(D3_SUFFIX).o
-D3_LIB := $(D3_SDK)/lib/lib3dos$(D3_SUFFIX).a
+D3_LIB := $(D3_SDK)/lib/lib3dos$(if $(filter 1,$(D3_INDEXED_FONT)),-indexed)$(D3_SUFFIX).a
 D3_SCRIPT := $(D3_SDK)/lib/3dos.ld
 D3_INCLUDES := $(D3_SDK)/include/3dos.h $(D3_SDK)/include/3dos_core.h $(D3_SDK)/include/3dos_input.h
 D3_FILES := $(D3_START) $(D3_LIB) $(D3_SCRIPT) $(D3_INCLUDES) $(D3_SDK)/3dos.mk
@@ -44,7 +45,7 @@ usb console:
 # the last ELF. Retain the timestamp when the selected mode is unchanged.
 $(D3_TARGET).mode: d3-check-options
 	mkdir -p $(@D)
-	@printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS)' | cmp -s - $@ || printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS)' >$@
+	@printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS) $(D3_INDEXED_FONT)' | cmp -s - $@ || printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS) $(D3_INDEXED_FONT)' >$@
 
 $(D3_TARGET).elf: $(D3_SOURCES) $(D3_HEADERS) $(D3_FILES) $(D3_TARGET).mode Makefile
 	mkdir -p $(@D)

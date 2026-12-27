@@ -11,6 +11,7 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 usb-debug = []
+indexed-font = []
 
 [dependencies]
 three-dos-core = { path = "../../sdk" }
