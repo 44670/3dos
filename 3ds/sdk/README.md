@@ -98,6 +98,51 @@ Every [3DOX v4 file](../BOOT.md#3dox-file) has a 64 KiB header. Keep the descrip
 - Rust `rtc::seconds()` or C `d3_3ds_rtc_seconds()` reads seconds since 2000-01-01 from the console clock. An invalid reading returns `None` or `UINT32_MAX`. This raw clock has no time zone or system date correction. Calibrate any offset in the application. Use the monotonic timer for elapsed time.
 - Returning from main runs exit callbacks, flushes C output streams, closes files, stops sound and writes back the caches. A standalone image waits for POWER. The USB monitor restores the loader screen, displays `APP EXITED` and reports stop code 5. The log, memory and final RGB565 frame remain available until reset or replacement. A red screen indicates a CPU exception and magenta indicates a runtime panic.
 
+### Cooperative threads on core 0
+
+The foreground scheduler runs main and up to 15 children in round-robin
+order. Only explicit calls to `d3_thread_yield()`, `d3_thread_sleep(ms)`
+and a waiting `d3_thread_join(id)` transfer control. A zero sleep yields.
+Keep input and display ownership in one thread and put yield points between
+bounded units of work. No interrupt runs application code.
+
+```c
+static _Alignas(8) unsigned char ui_stack[16384];
+static bool done;
+
+static void ui(void *argument) {
+    (void)argument;
+    while (!done) {
+        d3_input input = d3_process_events_and_scan_input();
+        done = (input.pad[0].buttons & D3_BUTTON_START) != 0;
+        d3_thread_sleep(8);
+    }
+}
+
+int main(void) {
+    d3_thread_id id = d3_thread_create(ui, NULL, ui_stack, sizeof ui_stack);
+    if (!id)
+        return 1;
+    while (!done)
+        d3_thread_yield();
+    return d3_thread_join(id) ? 0 : 1;
+}
+```
+
+Use `d3_thread_current()` for the calling ID. `d3_thread_ready(id)` polls
+for completion without releasing the stack. Join once before reusing any
+child storage. Main cannot be joined. Invalid IDs, multiple joiners and
+cyclic joins fail. A child stack must be a separate writable range with
+8-byte aligned base and size, at least `D3_THREAD_MIN_STACK` bytes. Budget
+for the deepest call chain. There is no stack guard.
+
+Each thread retains its own stack, callee-saved registers and FPSCR.
+Threads share newlib state, including `errno`, and application TLS.
+Finish SDK transactions and callbacks before switching. No thread may
+wait for another while holding a resource the other thread needs. Sleep
+uses the foreground clock, so a busy thread can delay a sleeping peer.
+The Rust bindings are in [thread.rs](src/thread.rs).
+
 ### Compute jobs
 
 Both models support one job on core 1. Call from core 0. A null callback, another outstanding job, an unsupported core ID or an older FIRM returns `false` without starting work.

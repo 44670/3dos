@@ -10,6 +10,7 @@ mod font;
 mod input;
 pub mod pixel_font;
 mod sticks;
+pub mod thread;
 #[cfg(target_arch = "arm")]
 pub use three_dos_core::{Finger, Gamepad, Input, Touch, abxy, button, button_edges, capability};
 

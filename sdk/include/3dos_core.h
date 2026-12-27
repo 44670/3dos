@@ -15,6 +15,20 @@ uint32_t d3_time_us(void); /* Wrapping clock. Subtract unsigned timestamps. */
 /* Run callbacks in reverse order on normal exit. Return 0 on success. */
 int d3_atexit(void (*callback)(void));
 
+/* Cooperative threads share core 0 with main. Supply a private 8-byte-aligned
+ * stack through join. Entry starts on the next scheduling turn. Zero means
+ * creation failed. Only yield, sleep and join switch these threads. */
+typedef uint32_t d3_thread_id;
+typedef void (*d3_thread_entry)(void *argument);
+enum { D3_THREAD_MIN_STACK = 4096 };
+d3_thread_id d3_thread_create(d3_thread_entry entry, void *argument, void *stack,
+                              uint32_t stack_bytes);
+d3_thread_id d3_thread_current(void);
+void d3_thread_yield(void);
+void d3_thread_sleep(uint32_t milliseconds);
+bool d3_thread_ready(d3_thread_id thread);
+bool d3_thread_join(d3_thread_id thread);
+
 /* Core 0 dispatches one compute job and joins it before consuming its output.
  * The callback must return and must not call the SDK. Keep any referenced
  * data alive and exclusively owned until join. Unsupported IDs return false. */
