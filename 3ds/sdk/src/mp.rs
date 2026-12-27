@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! One asynchronous compute job on CPU1. The boot monitor owns its idle loop.
+//! One asynchronous job or preemptible batch on CPU1. FIRM owns the idle loop.
+pub use crate::preempt::{Callback, MAX_TASKS, MIN_QUANTUM_US, MIN_STACK, Task, start_preemptive};
 use crate::{events, exec, hw, worker::*};
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,20 +15,24 @@ unsafe extern "C" {
 #[unsafe(link_section = ".bss.d3_private")]
 static PENDING: AtomicBool = AtomicBool::new(false);
 
-pub type Callback = unsafe extern "C" fn(usize, usize);
-
 // Map FCRAM, optional AXI scratch, the private CPU interface and worker vectors.
 // Slot zero and peripheral ranges stay inaccessible to a compute job.
-fn tables() {
+fn tables(vectors: *const u8) {
     let l1 = &raw mut __d3_mp_l1;
     let l2 = &raw mut __d3_mp_l2;
+    let page = vectors.addr() as u32 | hw::PAGE_RO;
     unsafe {
         if (*l1)[0xfff] != 0 {
+            // CPU1 has already discarded its TLB at this point.
+            if (*l2)[0xf0] != page {
+                (*l2)[0xf0] = page;
+                hw::clean(l2.addr() + 0xf0 * 4, 4);
+            }
             return;
         }
         (*l1)[0x17e] = 0x17e1_0416;
         crate::mmu::map_worker_fcram(&mut *l1);
-        (*l2)[0xf0] = (&raw const __d3_mp_vectors).addr() as u32 | hw::PAGE_RO;
+        (*l2)[0xf0] = page;
         (*l1)[0xfff] = l2.addr() as u32 | 1;
     }
     hw::clean(l1.addr(), 16384);
@@ -70,6 +75,17 @@ pub unsafe extern "C" fn start_excore(
 ) -> bool {
     hw::core0();
     let Some(job) = callback else { return false };
+    dispatch(core_id, job, arg0, arg1, &raw const __d3_mp_vectors, || {})
+}
+
+pub(crate) fn dispatch(
+    core_id: u32,
+    job: Callback,
+    arg0: usize,
+    arg1: usize,
+    vectors: *const u8,
+    prepare: impl FnOnce(),
+) -> bool {
     if core_id != 1 || PENDING.load(Ordering::Acquire) || events::exiting() || exec::busy() {
         return false;
     }
@@ -77,7 +93,8 @@ pub unsafe extern "C" fn start_excore(
         if !online() || busy() {
             return false;
         }
-        tables();
+        prepare();
+        tables(vectors);
         hw::write32(REQUEST + 4, 0);
         hw::write32(REQUEST + 8, job as usize as u32);
         hw::write32(REQUEST + 12, arg0 as u32);

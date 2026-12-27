@@ -64,6 +64,8 @@ __d3_mp_entry:
     cmp r1,#1020
     strlo r1,[r0,#16]
     b .Lfailed
+.global __d3_mp_abort
+__d3_mp_abort:
 .Labort:
     mov r0,#1
     mcr p15,0,r0,c3,c0,0

@@ -34,6 +34,18 @@ bool d3_thread_join(d3_thread_id thread);
  * data alive and exclusively owned until join. Unsupported IDs return false. */
 typedef void (*d3_mp_callback)(uintptr_t arg0, uintptr_t arg1);
 bool d3_mp_start_excore(uint32_t core_id, d3_mp_callback callback, uintptr_t arg0, uintptr_t arg1);
+/* One optional round-robin batch in the same job slot. Descriptors are copied
+ * at submission. Reserve a separate 8-byte-aligned stack for each task until
+ * join. Leave at least 256 bytes free for interrupts. A fault fails the batch. */
+enum { D3_MP_MAX_TASKS = 8, D3_MP_MIN_STACK = 4096, D3_MP_MIN_QUANTUM_US = 100 };
+typedef struct {
+    d3_mp_callback callback;
+    uintptr_t arg0, arg1;
+    void *stack;
+    uint32_t stack_bytes;
+} d3_mp_task;
+bool d3_mp_start_preemptive(uint32_t core_id, const d3_mp_task *tasks,
+                            uint32_t count, uint32_t quantum_us);
 /* Poll once without consuming the job. True for a completed job, including
  * a fault. Only a successful join grants access to the output. */
 bool d3_mp_ready(uint32_t core_id);

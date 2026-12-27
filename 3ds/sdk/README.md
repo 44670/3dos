@@ -168,6 +168,44 @@ static void prepare(uint32_t *table, size_t count) {
 - Use at most 16 KiB of stack. Return promptly. Keep interrupts enabled and avoid SDK calls, allocation, I/O and locks. An SDK call from a worker fails the job. Handoff can interrupt a job without cleanup.
 - Exit, power-off, image switches and USB reset stop outstanding work before the image can be reused. USB pause freezes core 0. The monitor rejects memory writes until core 1 finishes.
 
+#### Optional time slicing on core 1
+
+Use `d3_mp_start_preemptive(1, tasks, count, quantum_us)` or Rust
+[`mp::start_preemptive`](src/preempt.rs) for 2–8 independent compute tasks.
+This uses the same job slot, readiness poll and single join as an ordinary
+job. Each runnable task receives one turn per round. The first task starts
+first and finished tasks drop out of rotation. The minimum slice is 100 µs.
+Use a millisecond or more for long tasks to reduce switch overhead.
+
+```c
+static _Alignas(8) unsigned char stacks[2][8192];
+static uint32_t tables[2][1024];
+
+static bool prepare_both(void) {
+    d3_mp_task tasks[] = {
+        {build_table, (uintptr_t)tables[0], 1024, stacks[0], sizeof stacks[0]},
+        {build_table, (uintptr_t)tables[1], 1024, stacks[1], sizeof stacks[1]},
+    };
+    return d3_mp_start_preemptive(1, tasks, 2, 1000) && d3_mp_join_excore(1);
+}
+```
+
+The SDK reads the descriptors during submission. Each task needs a separate
+writable FCRAM stack of at least 4096 bytes. Align its start and size to
+8 bytes and leave 256 bytes for the interrupt frame. Keep stacks and data
+reserved through join. Use bounded compute loops with no SDK calls, locking,
+allocation, or interrupt masking. A fault or handoff cancels the whole batch
+without cleanup. Discard all results if join fails.
+
+The batch uses the private CPU1 timer and banked interrupt 29 on the
+[ARM11 MPCore](https://support.arm.com/documentation/ddi0360/f/mpcore-distributed-interrupt-controller/interrupt-distributor).
+It saves ARM or Thumb state and all 16 VFP registers. The switching code
+links only when referenced. A single job still uses the original 16 KiB
+worker stack. Clock profiles can change between jobs. The PMU counts the
+whole core, so elapsed cycles include time spent in other tasks.
+
+#### Cycle budgets
+
 For a cycle budget, compute `(uint64_t)d3_3ds_cpu_hz() * budget_us / 1000000` on core 0 after selecting the clock. Pass the result to the job. The following ARM instructions are inline helpers, so a callback can time its own work without touching the runtime.
 
 ```c

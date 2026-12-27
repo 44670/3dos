@@ -9,6 +9,7 @@ mod extra;
 mod font;
 mod input;
 pub mod pixel_font;
+mod preempt;
 mod sticks;
 pub mod thread;
 #[cfg(target_arch = "arm")]
