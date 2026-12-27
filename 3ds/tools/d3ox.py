@@ -40,6 +40,8 @@ R, RX, RW = 4, 5, 6  # ELF PF_R, PF_R | PF_X, PF_R | PF_W
 NOINIT = RW | 0x00100000  # 3DOX reservation in the ELF OS-specific flag range
 REPORT = struct.Struct("<4s6I")
 VID, PID = 0xCAFE, 0x3D05
+LIBUSB_ERROR_IO, LIBUSB_ERROR_NO_DEVICE = -1, -4
+LIBUSB_ERROR_TIMEOUT, LIBUSB_ERROR_INTERRUPTED = -7, -10
 LIBUSB_ERROR_PIPE = -9
 STATUS, BEGIN, EXECUTE = 0x50, 0x51, 0x52
 DEBUG_EXECUTE, PAUSE, RESUME, RESET = 0x53, 0x54, 0x55, 0x56
@@ -322,6 +324,10 @@ def read_file(path):
     return path.read_bytes()
 
 
+class USBLinkError(OSError):
+    """The USB link may recover after re-enumeration."""
+
+
 def usb_access_error(sysfs=Path("/sys/bus/usb/devices"), nodes=Path("/dev/bus/usb")):
     """Distinguish a Linux access failure from missing USB passthrough."""
     for device in sysfs.glob("*/idVendor"):
@@ -344,7 +350,7 @@ def usb_access_error(sysfs=Path("/sys/bus/usb/devices"), nodes=Path("/dev/bus/us
         except (OSError, ValueError):
             # The device may have disappeared during enumeration.
             continue
-    return OSError(
+    return USBLinkError(
         "3DOS device cafe:3d05 unavailable. Check USB passthrough, permissions and the top screen."
     )
 
@@ -395,11 +401,22 @@ class Transport:
         self.claimed = False
 
     def _check(self, rc):
+        if rc in (
+            LIBUSB_ERROR_IO,
+            LIBUSB_ERROR_NO_DEVICE,
+            LIBUSB_ERROR_TIMEOUT,
+            LIBUSB_ERROR_INTERRUPTED,
+        ):
+            raise USBLinkError(self.lib.libusb_error_name(rc).decode())
         if rc < 0:
             raise OSError(self.lib.libusb_error_name(rc).decode())
         return rc
 
     def __enter__(self):
+        self._open()
+        return self
+
+    def _open(self):
         self._check(self.lib.libusb_init(ct.byref(self.ctx)))
         try:
             self.handle = self.lib.libusb_open_device_with_vid_pid(self.ctx, VID, PID)
@@ -414,17 +431,28 @@ class Transport:
             self._check(self.lib.libusb_claim_interface(self.handle, 0))
             self.claimed = True
             self.status()  # Require a matching device signature before sending any data.
-            return self
         except BaseException:
-            self.__exit__(None, None, None)
+            self.close()
             raise
 
     def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        if not self.ctx:
+            return
         if self.claimed:
             self.lib.libusb_release_interface(self.handle, 0)
+            self.claimed = False
         if self.handle:
             self.lib.libusb_close(self.handle)
+            self.handle = None
         self.lib.libusb_exit(self.ctx)
+        self.ctx = ct.c_void_p()
+
+    def reopen(self):
+        self.close()
+        self._open()
 
     def control(self, op, address=COOKIE, length=0, payload=None):
         n = length if payload is None else len(payload)
@@ -452,7 +480,8 @@ class Transport:
                 pass
         self._check(got)
         if got != n:
-            raise OSError(f"Short control transfer ({got}/{n})")
+            error = USBLinkError if inbound and op in (STATUS, LOG) else OSError
+            raise error(f"Short control transfer ({got}/{n})")
         return data.raw
 
     def request(self, op):
@@ -652,6 +681,46 @@ def read_log(dev, end, cursor=None):
         cursor = max(0, end - LOG_SIZE)
     count = min((end - cursor) & 0xFFFFFFFF, LOG_SIZE)
     return end, fetch(dev, LOG, (end - count) & 0xFFFFFFFF, count)
+
+
+def read_session_log(dev, expected, cursor, reconnect=0):
+    """Read from a known image. Only retry status and log reads."""
+    if not math.isfinite(reconnect) or reconnect < 0:
+        raise ValueError("The reconnect interval must be finite and nonnegative")
+    deadline = None
+    while True:
+        try:
+            if deadline is not None:
+                dev.reopen()
+            state = dev.status()
+            if state[0] < RUNNING or state[3:] != expected:
+                raise OSError("The USB debug image changed")
+            if cursor is not None and (state[2] - cursor) & 0xFFFFFFFF > LOG_SIZE:
+                raise OSError("USB debug log overflow or cursor reset")
+            # A failed multi-packet read leaves the caller's cursor untouched.
+            _, data = read_log(dev, state[2], cursor)
+        except USBLinkError as error:
+            if not reconnect:
+                raise
+            if deadline is None:
+                deadline = time.monotonic() + reconnect
+                print(
+                    f"USB read interrupted ({error}). Waiting for cafe:3d05.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"USB log reconnect timed out ({error})") from error
+            time.sleep(min(0.25, remaining))
+            continue
+        if deadline is not None:
+            print(
+                "USB debug image verified. Continuing the log.",
+                file=sys.stderr,
+                flush=True,
+            )
+        return state, data
 
 
 class ConsoleInfo(NamedTuple):
@@ -1013,6 +1082,13 @@ def debug_actions(actions, interactive=False):
     if not interactive:
         p = actions.add_parser("logs", help="Show the last 4096 bytes of debug output")
         p.add_argument("-f", "--follow", action="store_true")
+        p.add_argument(
+            "--reconnect",
+            type=float,
+            metavar="SECONDS",
+            default=0,
+            help="Retry interrupted log reads for this long, requiring the same image and a continuous log",
+        )
         p = actions.add_parser(
             "console",
             help="Attach to the live USB console, optionally loading an image",
@@ -1094,8 +1170,13 @@ def debug_command(dev, args):
         )
     elif args.action == "logs":
         cursor = None
+        expected = session(dev)[3:] if args.reconnect else None
         while True:
-            cursor, data = logs(dev, cursor)
+            if expected is None:
+                cursor, data = logs(dev, cursor)
+            else:
+                state, data = read_session_log(dev, expected, cursor, args.reconnect)
+                cursor = state[2]
             if data:
                 sys.stdout.buffer.write(data)
                 sys.stdout.buffer.flush()
@@ -1145,6 +1226,10 @@ def main():
     p.add_argument("--no-run", action="store_true")
     debug_actions(actions)
     args = parser.parse_args()
+    if args.action == "logs" and (
+        not math.isfinite(args.reconnect) or args.reconnect < 0
+    ):
+        parser.error("--reconnect requires a finite nonnegative interval")
     if args.action == "pack":
         if args.binary.resolve() == args.output.resolve():
             raise ValueError("Input and output must differ")

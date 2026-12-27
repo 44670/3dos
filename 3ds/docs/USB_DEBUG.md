@@ -53,6 +53,15 @@ python3 3ds/tools/d3ox.py reload build/menu.3dox
 python3 3ds/tools/d3ox.py reset
 ```
 
+Use `python3 3ds/tools/d3ox.py logs -f --reconnect 15` to follow one debug
+image across a temporary USB interruption. The host waits up to 15 seconds
+after a failed read for the device to reappear. It checks the size, CRC
+and log cursor before reading more data. Replacing the image or losing
+unread bytes from the 4096-byte log ring ends the stream. The loader has
+no unique launch identifier, so a fresh run of an identical image can be
+indistinguishable if the cursor also matches. This option only retries
+status and log reads. It never repeats a command or resets the application.
+
 ### Check the New 3DS barrier
 
 Run `python3 3ds/tools/d3ox.py barrier` or `:barrier` in a live debug session. The command keeps the application running. For each of four consecutive PPI 30 interrupts, compare the requested mask with the [expander](https://www.ti.com/lit/ds/symlink/tca6416a.pdf) output latch and input pins. With a fixed viewing position the low 13 bits alternate between `0x0E0F` and `0x11F0` about 10 ms apart. The readback covers the digital pins only.
@@ -150,6 +159,12 @@ The upper screen shows hexadecimal results. The loader falls back to DSpico if i
 | `USB WAIT` | Waiting for enumeration. Check the cable, host passthrough, card firmware and microSD. |
 
 ### DSpico connection issues
+
+The monitor handles USB bus resets on the core 0 service timer. The host
+needs a working USB link to send `reset`. If `cafe:3d05` is missing in a
+guest, check the host's USB list and reconnect passthrough first. If the
+device is present but libusb reports `BUSY`, let the current client finish.
+Reopening a handle cannot restore power or restart the cartridge firmware.
 
 Before USB configuration, an idle interval of 500 ms displays the last nonzero event and setup request. `LAST SETUP` combines bmRequestType, bRequest and wValue. For example, `80060100` requests the device descriptor. `00000000` means no complete request has been observed. During error `57`, a valid `BUS ID` shows the card still answers an independent ID query. `FFFFFFFF` on both reads indicates loss of the cartridge response. The loader waits for the link to recover without issuing another USB INIT.
 
