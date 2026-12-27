@@ -592,11 +592,12 @@ The embedded UTF-8 renderer, measurement and glyph lookup link a 796,719-byte ta
 For fast resident lookup, run `make sdk-indexed` from a source checkout
 and set `D3_INDEXED_FONT := 1` before including `3dos.mk`. Rust applications
 can use the `indexed-font` feature. The optional libraries index Mono 12 by
-Unicode page and 16-character group, with one 16-byte slot per character.
-A small table preserves every pixel of glyphs that use the full cell.
-This reduces resident data from 796,719 to 639,798 bytes. Neither layout
-requires startup conversion or SD reads. The C ABI and the SD file stay
-the same. Use the ordinary SDK if the indexed libraries are unavailable.
+Unicode page and 16-character group. Each six-byte entry identifies three
+shared horizontal or vertical strips. Width lookup reads the entry alone.
+Drawing joins the three strips into the original twelve rows. The tables
+occupy 436,946 bytes and require no startup conversion, heap or SD reads.
+The C ABI and the SD file stay the same. Use the ordinary SDK if the
+indexed libraries are unavailable.
 
 For a small image, use `d3_3ds_load_glyphs(codes, glyphs, count)` with sorted Unicode scalars and a separate output array. It links an 835-glyph subset and reads missing blocks from the matching `/3dos/fonts/mono12.bin` in up to 16 KiB at a time. Draw the results with `d3_draw_glyph(screen, x, y, scale, color, &glyph)`. The [browser](../examples/menu/labels.c) retains up to 512 decoded glyphs across pages, reads new ones in the same mount as the icons and redraws without SD access. If the font file is missing or has the wrong length, the resident subset still works. Replace the file and press X to refresh.
 

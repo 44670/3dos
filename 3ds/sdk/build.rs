@@ -30,19 +30,58 @@ fn main() {
     write_index(&out, &data);
 }
 
+// Each glyph can use three 12x4 strips or three 4x12 strips. Store either
+// shape in three words so the renderer needs just three direct lookups.
+#[cfg(feature = "indexed-font")]
+type Strips = [[u16; 3]; 3];
+
+#[cfg(feature = "indexed-font")]
+fn split_glyph(record: &[u8]) -> [Strips; 2] {
+    let mut rows = [0u16; 12];
+    for (pair, bytes) in rows.chunks_exact_mut(2).zip(record[3..].chunks_exact(3)) {
+        pair[0] = u16::from_be_bytes([bytes[0], bytes[1]]) >> 4;
+        pair[1] = u16::from_be_bytes([bytes[1], bytes[2]]) & 0xfff;
+    }
+    let mut horizontal = [[0; 3]; 3];
+    let mut vertical = [[0; 3]; 3];
+    for (band, rows) in rows.chunks_exact(4).enumerate() {
+        for col in 0..3 {
+            // Place the fourth row in the high nibbles of the first three.
+            let shift = col * 4;
+            horizontal[band][col] = rows[col] | (((rows[3] >> shift) & 15) << 12);
+            for (i, row) in rows.iter().enumerate() {
+                vertical[col][band] |= ((row >> shift) & 15) << (4 * i);
+            }
+        }
+    }
+    [horizontal, vertical]
+}
+
 // One directory entry per Unicode page. Each populated page has 16 groups
 // of 16 scalars. Store a presence mask and the first bitmap's index together.
 #[cfg(feature = "indexed-font")]
 fn write_index(out: &std::path::Path, data: &[u8]) {
+    use std::collections::HashMap;
+
+    // Charge each strip equally to the glyphs that use it. Fixed-point costs
+    // and first-use numbering give identical tables on every build host.
+    let layouts: Vec<_> = data.chunks_exact(21).map(split_glyph).collect();
+    let mut counts = HashMap::<_, u32>::new();
+    for strip in layouts.iter().flatten().flatten() {
+        *counts.entry(*strip).or_default() += 1;
+    }
+    let cost = |layout: &Strips| layout.iter().map(|s| (1 << 24) / counts[s]).sum::<u32>();
+
     let mut pages = Vec::<u16>::new();
     let mut groups = vec![0u32; 16]; // Absent pages share the empty group.
     let mut bitmaps = Vec::new();
-    let mut full = Vec::new();
+    let mut strips = Vec::new();
+    let mut ids = HashMap::new();
     let mut last = 0;
     assert!(data.len().is_multiple_of(21));
-    for (index, record) in data.chunks_exact(21).enumerate() {
-        let triple = |b: &[u8]| u32::from_be_bytes([0, b[0], b[1], b[2]]);
-        let code = (triple(record) >> 1) as usize;
+    for (index, (record, [horizontal, vertical])) in data.chunks_exact(21).zip(layouts).enumerate()
+    {
+        let code = (u32::from_be_bytes([0, record[0], record[1], record[2]]) >> 1) as usize;
         assert!(code > last && index <= u16::MAX as usize);
         last = code;
         let page = code >> 8;
@@ -57,33 +96,24 @@ fn write_index(out: &std::path::Path, data: &[u8]) {
         }
         *group |= 1 << (16 + (code & 15));
 
-        // Most glyphs leave the top row and right column blank. Three
-        // words each hold two 11-bit rows and ten bits of a third. The last
-        // word holds the other two rows, three spill bits and the width.
-        let mut rows = [0u32; 12];
-        for (pair, bytes) in rows.chunks_exact_mut(2).zip(record[3..].chunks_exact(3)) {
-            pair[0] = triple(bytes) >> 12;
-            pair[1] = triple(bytes) & 0xfff;
-        }
-        let mut words = [0u32; 4];
-        if rows[0] != 0 || rows.iter().any(|row| row & 1 != 0) {
-            words[0] = u32::try_from(full.len() / 21).unwrap();
-            words[3] = 1 << 31;
-            full.extend_from_slice(record);
-        } else {
-            for (i, chunk) in rows[1..10].chunks_exact(3).enumerate() {
-                words[i] = chunk[0] >> 1 | chunk[1] << 10 | (chunk[2] >> 2) << 22;
-                words[3] |= (chunk[2] & 2) << (21 + i);
-            }
-            words[3] |= rows[10] >> 1 | rows[11] << 10;
-        }
-        words[3] |= u32::from(record[2] & 1) << 25;
-        bitmaps.extend(words.into_iter().flat_map(u32::to_le_bytes));
+        let use_columns = cost(&vertical) < cost(&horizontal);
+        let layout = if use_columns { vertical } else { horizontal };
+        let mut refs = layout.map(|strip| {
+            *ids.entry(strip).or_insert_with(|| {
+                let id = u16::try_from(strips.len() / 6).unwrap();
+                assert!(id < 0x8000, "too many unique Mono 12 strips");
+                strips.extend(strip.into_iter().flat_map(u16::to_le_bytes));
+                id
+            })
+        });
+        refs[0] |= u16::from(record[2] & 1) << 15;
+        refs[1] |= u16::from(use_columns) << 15;
+        bitmaps.extend(refs.into_iter().flat_map(u16::to_le_bytes));
     }
     let pages: Vec<_> = pages.into_iter().flat_map(u16::to_le_bytes).collect();
     let groups: Vec<_> = groups.into_iter().flat_map(u32::to_le_bytes).collect();
     fs::write(out.join("pages12.bin"), pages).unwrap();
     fs::write(out.join("groups12.bin"), groups).unwrap();
     fs::write(out.join("indexed12.bin"), bitmaps).unwrap();
-    fs::write(out.join("full12.bin"), full).unwrap();
+    fs::write(out.join("strips12.bin"), strips).unwrap();
 }
