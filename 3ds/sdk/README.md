@@ -335,6 +335,13 @@ lower page and restores the previous display on return. A failed initial
 display latch cancels the write. The call is synchronous, so allow time for
 allocation and SD I/O. No application callbacks run during a save.
 
+Applications that save in 400 × 240 mono can call `d3_3ds_save_prepare_2d`
+and `d3_3ds_save_write_2d` or Rust `prepare_2d()` and `write_2d()`. These
+display the same notice in the inactive right-eye area of the back page,
+leaving both visible screen pairs intact. Using only these two writers
+saves 150 KiB of BSS. Other top modes return `D3_EXEC_BUSY` when a notice
+is needed. Read the same files with the regular read function.
+
 | C result | Meaning |
 | --- | --- |
 | `D3_EXEC_NOT_FOUND` | No prepared file at this path. Only prepare can create it. |

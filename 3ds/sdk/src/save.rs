@@ -253,12 +253,21 @@ impl Save<'_> {
 
     /// Allocate once or verify an existing save without changing it.
     pub fn prepare(self) -> Result<()> {
+        self.prepare_with(Notice::show)
+    }
+
+    /// Create the same save using the unused right eye in mono mode.
+    pub fn prepare_2d(self) -> Result<()> {
+        self.prepare_with(Notice::show_2d)
+    }
+
+    fn prepare_with(self, show: fn(bool) -> Result<Notice>) -> Result<()> {
         self.access(|layout| {
             let mut notice = None;
             let result = with_mount(|| match layout.latest(None) {
                 Ok(_) => Ok(()),
                 Err(Error::NotFound) => {
-                    notice = Some(Notice::show(true)?);
+                    notice = Some(show(true)?);
                     layout.create()
                 }
                 Err(error) => Err(error),
@@ -281,11 +290,20 @@ impl Save<'_> {
 
     /// Write the inactive slot and publish its header after all payload sectors.
     pub fn write(self, data: &[u8]) -> Result<()> {
+        self.write_with(data, Notice::show)
+    }
+
+    /// Commit the same data using the unused right eye in mono mode.
+    pub fn write_2d(self, data: &[u8]) -> Result<()> {
+        self.write_with(data, Notice::show_2d)
+    }
+
+    fn write_with(self, data: &[u8], show: fn(bool) -> Result<Notice>) -> Result<()> {
         self.access(|layout| {
             if data.is_empty() || data.len() > self.max_bytes as usize {
                 return Err(Error::Overflow);
             }
-            let _notice = Notice::show(false)?;
+            let _notice = show(false)?;
             with_mount(|| {
                 let latest = layout.latest(None)?;
                 layout.commit(latest.generation.wrapping_add(1), data)
@@ -334,13 +352,35 @@ unsafe extern "C" fn d3_save_prepare(desc: Descriptor) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn d3_3ds_save_prepare_2d(desc: Descriptor) -> i32 {
+    unsafe { desc.save() }
+        .and_then(Save::prepare_2d)
+        .map(|()| 0)
+        .unwrap_or_else(status)
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn d3_save_write(desc: Descriptor, src: *const u8, len: usize) -> i32 {
+    unsafe { write_save(desc, src, len, Notice::show) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn d3_3ds_save_write_2d(desc: Descriptor, src: *const u8, len: usize) -> i32 {
+    unsafe { write_save(desc, src, len, Notice::show_2d) }
+}
+
+unsafe fn write_save(
+    desc: Descriptor,
+    src: *const u8,
+    len: usize,
+    show: fn(bool) -> Result<Notice>,
+) -> i32 {
     hw::core0();
     if src.is_null() || len > isize::MAX as usize || len > desc.max_bytes as usize {
         return -2;
     }
     unsafe { desc.save() }
-        .and_then(|save| save.write(unsafe { core::slice::from_raw_parts(src, len) }))
+        .and_then(|save| save.write_with(unsafe { core::slice::from_raw_parts(src, len) }, show))
         .map(|()| 0)
         .unwrap_or_else(status)
 }

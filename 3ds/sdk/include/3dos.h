@@ -146,6 +146,13 @@ typedef struct { const char *path; uint32_t max_bytes; } d3_save;
 int32_t d3_save_prepare(d3_save save);
 int32_t d3_save_write(d3_save save, const void *data, uint32_t size);
 int32_t d3_save_read(d3_save save, void *out, uint32_t capacity);
+/* Use these two functions together on the 400 x 240 top mode to avoid a
+ * dedicated lower-screen save page. The notice uses inactive right-eye
+ * storage. Other display modes return D3_EXEC_BUSY when a notice is needed.
+ * Use d3_save_read for both variants. */
+#define D3_3DS_SAVE_2D 1
+int32_t d3_3ds_save_prepare_2d(d3_save save);
+int32_t d3_3ds_save_write_2d(d3_save save, const void *data, uint32_t size);
 /* Reuse one SD mount across a synchronous group of operations. Return the
  * callback's result or a negative D3_EXEC_* error. Close streams in the callback. */
 int32_t d3_with_mount(int32_t (*callback)(void *), void *context);
