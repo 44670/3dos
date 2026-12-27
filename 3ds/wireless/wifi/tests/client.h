@@ -188,6 +188,31 @@ static void lookup(void)
     }
     assert(d3_net_poll(NULL,0,0)==0);
     ips[0]=42;
+    // A pending resolver must release the network between service passes.
+    int id=d3_dns_start_ipv4("drop.test",2000);
+    assert(id>0 && d3_dns_start_ipv4("dual.test",20)==D3_NET_BUSY);
+    assert(d3_dns_poll_ipv4(id,NULL,1)==D3_NET_INVALID);
+    assert(d3_dns_poll_ipv4(id,ips,1)==D3_NET_AGAIN && ips[0]==42);
+    assert(!d3_net_poll(NULL,0,0));
+    assert(!d3_dns_cancel(id) && d3_dns_cancel(id)==D3_NET_INVALID);
+    assert(d3_dns_poll_ipv4(id,ips,1)==D3_NET_INVALID);
+    id=d3_dns_start_ipv4("drop.test",10);
+    assert(id>0);
+    int status;
+    do {
+        status=d3_dns_poll_ipv4(id,ips,1);
+    } while (status==D3_NET_AGAIN);
+    assert(status==D3_NET_TIMEOUT && ips[0]==42);
+    char hostname[]="dual.test";
+    id=d3_dns_start_ipv4(hostname,2000);
+    hostname[0]='x';
+    assert(id>0);
+    do {
+        status=d3_dns_poll_ipv4(id,ips,8);
+    } while (status==D3_NET_AGAIN);
+    assert(status==2 && !memcmp(ips,(uint8_t[]){10,0,2,2,10,0,2,3},8));
+    assert(d3_dns_poll_ipv4(id,ips,8)==D3_NET_INVALID);
+    ips[0]=42;
     for (int i=0;i<6;++i)
         assert(d3_dns_resolve_ipv4("drop.test",ips,1,10)==D3_TCP_TIMEOUT);
     assert(d3_dns_resolve_ipv4("gone.test",ips,1,2000)==D3_TCP_RESOLVE);

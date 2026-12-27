@@ -33,7 +33,8 @@ PORTLIBS := $(DEVKITPRO)/portlibs/3ds/lib
 DEPS := $(STACK)/libstation.a $(STACK)/net/armv6-none-eabihf/release/libd3_tcp.a \
     $(STACK)/wolf-arm/src/.libs/libwolfssl.a $(if $(MBEDTLS),$(STACK)/libmbedcrypto.a,$(PORTLIBS)/libmbedcrypto.a)
 API := d3_3ds_wifi_open_saved d3_3ds_wifi_close d3_3ds_wifi_status d3_3ds_wifi_set_tx_rate d3_3ds_wifi_random \
-    d3_dns_resolve_ipv4 d3_net_poll d3_tcp_connect d3_tcp_connect_async d3_tcp_send \
+    d3_dns_resolve_ipv4 d3_dns_start_ipv4 d3_dns_poll_ipv4 d3_dns_cancel \
+    d3_net_poll d3_tcp_connect d3_tcp_connect_async d3_tcp_send \
     d3_tcp_recv d3_tcp_getsockname d3_tcp_close d3_udp_open d3_udp_sendto \
     d3_udp_recvfrom d3_udp_getsockname d3_udp_close
 .PHONY: prebuilt

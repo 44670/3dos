@@ -109,6 +109,18 @@ uses its own query slot. All eight application slots remain available. For
 nonblocking connections, pass the hostname to `d3_tcp_connect_async`
 directly and poll for completion.
 
+Use `d3_dns_start_ipv4(host, timeout_ms)` for a standalone lookup in an
+interactive application. It copies the name and returns a positive ID.
+Call `d3_dns_poll_ipv4(id, addresses, capacity)` until the result differs
+from `D3_NET_AGAIN`. Each call does at most one service pass and releases
+the network before returning. The caller can run its input loop or yield
+between passes. A successful result uses the same count and byte order
+as the blocking API. Invalid output arguments leave the request pending.
+
+There is one standalone slot. Use `d3_dns_cancel(id)` when abandoning a
+request. A cancelled or completed ID becomes invalid. The TCP and UDP
+poll array does not accept lookup IDs.
+
 ## Foreground event loop
 
 `d3_net_poll` accepts TCP and UDP handles in the same `d3_pollfd` array.

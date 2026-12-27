@@ -86,7 +86,7 @@ $(OUT)/test-rsn: $(WIFI)/tests/rsn.c $(WIFI)/tests/ap.h $(OUT)/pc/tests/ap.o $(P
 check-tcp: $(OUT)/test-tcp
 	$< 2
 	$< 3
-NET_HEADERS := $(addprefix $(WIFI)/,d3_net.h d3_tcp.h d3_udp.h netif.h tests/datagram.h)
+NET_HEADERS := $(addprefix $(WIFI)/,d3_net.h d3_tcp.h d3_udp.h netif.h tests/client.h tests/datagram.h)
 $(OUT)/test-tcp: $(WIFI)/tests/tcp.c $(OUT)/pc/tests/ap.o $(PC_STA) $(WPA_PC_OBJS) $(NATIVE_NET) $(NET_HEADERS)
 	$(CC) $(BASE) $(WARN) $(SLIRP_CFLAGS) -Wl,--gc-sections $(filter %.c %.o %.a,$^) -lcrypto $(SLIRP_LIBS) -lpthread -ldl -lm -o $@
 

@@ -34,6 +34,16 @@ enum { D3_DNS_MAX_ADDRESSES = 8 };
 int32_t d3_dns_resolve_ipv4(const char *host, uint32_t *addresses, size_t capacity,
                             uint32_t timeout_ms);
 
+/* One standalone lookup can run alongside all TCP connections. Start copies
+ * the name and returns a positive request ID. Poll advances the network once
+ * and returns D3_NET_AGAIN while pending. Only success writes addresses.
+ * Poll through completion or cancel before starting the next lookup.
+ * Request IDs are separate from the descriptors accepted by d3_net_poll. */
+#define D3_DNS_ASYNC_IPV4 1
+int32_t d3_dns_start_ipv4(const char *host, uint32_t timeout_ms);
+int32_t d3_dns_poll_ipv4(int32_t request, uint32_t *addresses, size_t capacity);
+int32_t d3_dns_cancel(int32_t request);
+
 /* Advance DHCP, DNS, TCP and UDP together. Return the number of ready
  * entries, zero on timeout or a negative error for the entire call.
  * Negative fds are ignored. Mix TCP and UDP handles in the same array.

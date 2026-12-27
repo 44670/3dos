@@ -39,14 +39,22 @@ impl Client {
     };
 }
 
+// One standalone lookup shares the existing DNS socket with connecting TCP
+// clients. No pointer into the caller's address buffer survives a poll.
+pub(super) struct Lookup {
+    pub id: i32,
+    host: [u8; 253],
+    len: u8,
+    literal: Option<u32>,
+    query: Option<dns::QueryHandle>,
+    expires: Instant,
+}
+
 impl Net {
-    pub(super) fn resolve(&mut self, host: &str, out: &mut [u32], ms: u32) -> Result<usize, i32> {
-        if let Ok(ip) = host.parse::<Ipv4Address>() {
-            out[0] = u32::from_ne_bytes(ip.octets());
-            return Ok(1);
-        }
+    pub(super) fn start_lookup(&mut self, host: &str, ms: u32) -> Result<i32, i32> {
         let name = host.strip_suffix('.').unwrap_or(host);
-        if name.len() > 253
+        if ms == 0
+            || name.len() > 253
             || name.split('.').any(|label| {
                 label.is_empty()
                     || label.len() > 63
@@ -57,49 +65,102 @@ impl Net {
         {
             return Err(INVALID);
         }
-        let end = self.deadline(ms);
-        while self.iface.ipv4_addr().is_none() {
-            self.tick()?;
-            if self.clock.now() >= end {
-                return Err(TIMEOUT);
-            }
+        if self.lookup.is_some() {
+            return Err(BUSY);
         }
-        if !self.have_dns {
-            return Err(RESOLVE);
+
+        let id = self.next_id();
+        let mut lookup = Lookup {
+            id,
+            host: [0; 253],
+            len: name.len() as u8,
+            literal: host
+                .parse::<Ipv4Address>()
+                .ok()
+                .map(|ip| u32::from_ne_bytes(ip.octets())),
+            query: None,
+            expires: self.deadline(ms),
+        };
+        lookup.host[..name.len()].copy_from_slice(name.as_bytes());
+        self.lookup = Some(lookup);
+        Ok(id)
+    }
+
+    pub(super) fn cancel_lookup(&mut self, id: i32) -> Result<i32, i32> {
+        let lookup = self.lookup.take_if(|l| l.id == id).ok_or(INVALID)?;
+        if let Some(query) = lookup.query {
+            self.sockets
+                .get_mut::<dns::Socket>(self.dns)
+                .cancel_query(query);
         }
-        let query = self
-            .sockets
-            .get_mut::<dns::Socket>(self.dns)
-            .start_query(self.iface.context(), name, DnsQueryType::A)
-            .map_err(|e| match e {
-                dns::StartQueryError::NoFreeSlot => BUSY,
-                _ => INVALID,
-            })?;
-        loop {
-            let result = self.tick();
-            let dns = self.sockets.get_mut::<dns::Socket>(self.dns);
-            if result.is_err() || self.clock.now() >= end {
-                dns.cancel_query(query);
-                return Err(result.err().unwrap_or(TIMEOUT));
+        Ok(0)
+    }
+
+    pub(super) fn poll_lookup(&mut self, id: i32, out: &mut [u32]) -> Result<usize, i32> {
+        let lookup = self.lookup.as_ref().filter(|l| l.id == id).ok_or(INVALID)?;
+        if let Some(ip) = lookup.literal {
+            self.lookup = None;
+            out[0] = ip;
+            return Ok(1);
+        }
+        let expires = lookup.expires;
+        let result = self.tick();
+        if result.is_err() || self.clock.now() >= expires {
+            self.cancel_lookup(id)?;
+            return Err(result.err().unwrap_or(TIMEOUT));
+        }
+        let lookup = self.lookup.as_mut().ok_or(INVALID)?;
+        let dns = self.sockets.get_mut::<dns::Socket>(self.dns);
+        let Some(query) = lookup.query else {
+            if self.iface.ipv4_addr().is_none() {
+                return Err(super::AGAIN);
             }
-            // get_query_result consumes the handle on either terminal result.
-            match dns.get_query_result(query) {
-                Err(dns::GetQueryResultError::Pending) => continue,
-                Err(dns::GetQueryResultError::Failed) => return Err(RESOLVE),
-                Ok(ips) => {
-                    let mut count = 0;
-                    for IpAddress::Ipv4(ip) in ips {
-                        let word = u32::from_ne_bytes(ip.octets());
-                        if !out[..count].contains(&word) {
-                            out[count] = word;
-                            count += 1;
-                            if count == out.len() {
-                                break;
-                            }
-                        }
-                    }
-                    return if count == 0 { Err(RESOLVE) } else { Ok(count) };
+            if !self.have_dns {
+                self.lookup = None;
+                return Err(RESOLVE);
+            }
+            let name = core::str::from_utf8(&lookup.host[..lookup.len as usize]).unwrap();
+            return match dns.start_query(self.iface.context(), name, DnsQueryType::A) {
+                Ok(query) => {
+                    lookup.query = Some(query);
+                    Err(super::AGAIN)
                 }
+                Err(error) => {
+                    self.lookup = None;
+                    Err(match error {
+                        dns::StartQueryError::NoFreeSlot => BUSY,
+                        _ => INVALID,
+                    })
+                }
+            };
+        };
+        // Both terminal results consume the socket's query handle.
+        let result = dns.get_query_result(query);
+        if matches!(result, Err(dns::GetQueryResultError::Pending)) {
+            return Err(super::AGAIN);
+        }
+        self.lookup = None;
+        let ips = result.map_err(|_| RESOLVE)?;
+        let mut count = 0;
+        for IpAddress::Ipv4(ip) in ips {
+            let word = u32::from_ne_bytes(ip.octets());
+            if !out[..count].contains(&word) {
+                out[count] = word;
+                count += 1;
+                if count == out.len() {
+                    break;
+                }
+            }
+        }
+        if count == 0 { Err(RESOLVE) } else { Ok(count) }
+    }
+
+    pub(super) fn resolve(&mut self, host: &str, out: &mut [u32], ms: u32) -> Result<usize, i32> {
+        let id = self.start_lookup(host, ms)?;
+        loop {
+            match self.poll_lookup(id, out) {
+                Err(super::AGAIN) => continue,
+                result => return result,
             }
         }
     }

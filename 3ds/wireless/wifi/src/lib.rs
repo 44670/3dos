@@ -62,6 +62,7 @@ struct Net {
     sockets: SocketSet<'static>,
     dhcp: SocketHandle,
     dns: SocketHandle,
+    lookup: Option<connect::Lookup>,
     handles: [SocketHandle; TCP_COUNT],
     clients: [Client; TCP_COUNT],
     udp: [datagram::Slot; datagram::COUNT],
@@ -138,7 +139,10 @@ impl Net {
                     Some(n.checked_add(1).unwrap_or(1))
                 })
                 .unwrap();
-            if self.tcp_index(id).is_err() && self.udp_index(id).is_err() {
+            if self.tcp_index(id).is_err()
+                && self.udp_index(id).is_err()
+                && self.lookup.as_ref().is_none_or(|lookup| lookup.id != id)
+            {
                 return id;
             }
         }
@@ -181,6 +185,7 @@ impl Net {
             sockets,
             dhcp,
             dns,
+            lookup: None,
             handles,
             clients: [const { Client::EMPTY }; TCP_COUNT],
             udp,
@@ -403,6 +408,39 @@ pub unsafe extern "C" fn d3_dns_resolve_ipv4(
             Ok(count as i32)
         })
     }
+}
+
+/// # Safety
+/// The name must be readable through the terminating NUL during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn d3_dns_start_ipv4(host: *const c_char, ms: u32) -> i32 {
+    unsafe { with_host(host, |net, name| net.start_lookup(name, ms)) }
+}
+
+/// # Safety
+/// The caller supplies exclusive access to capacity writable u32 entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn d3_dns_poll_ipv4(id: i32, addresses: *mut u32, capacity: usize) -> i32 {
+    if addresses.is_null() || !addresses.is_aligned() || capacity == 0 {
+        return INVALID;
+    }
+    online(|net| {
+        let mut result = [0u32; 8];
+        let len = capacity.min(result.len());
+        let count = net.poll_lookup(id, &mut result[..len])?;
+        unsafe { core::ptr::copy_nonoverlapping(result.as_ptr(), addresses, count) };
+        Ok(count as i32)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn d3_dns_cancel(id: i32) -> i32 {
+    access(|slot| {
+        slot.as_mut()
+            .ok_or(OFFLINE)
+            .and_then(|net| net.cancel_lookup(id))
+            .unwrap_or_else(|err| err)
+    })
 }
 
 /// # Safety
