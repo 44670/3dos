@@ -29,7 +29,7 @@ pub enum Sample {
     Waiting,
 }
 
-fn buttons(pad: u16) -> u64 {
+pub(crate) fn buttons(pad: u16) -> u64 {
     use button::*;
     const KEYS: [u64; 12] = [
         A, B, BACK, START, DPAD_RIGHT, DPAD_LEFT, DPAD_UP, DPAD_DOWN, RB, LB, X, Y,

@@ -526,6 +526,8 @@ USB debugging dims both screens to at most 13 ticks per 575 on configuration, re
 
 Share the [input snapshot](../../docs/SDK_GENERAL_GUIDE.md#read-current-input) across the tick. `pad[0].buttons` reports the 12 physical keys. A/B/X/Y match the labels, SELECT maps to `D3_BUTTON_BACK` and L/R map to `D3_BUTTON_LB` and `D3_BUTTON_RB`. The Circle Pad supplies `lx` and `ly`. Both sticks use the XInput range of -32768 to 32767 with right and up positive. Games own their dead zones.
 
+Use `d3_3ds_peek_buttons()` in C or `three_dos::peek_buttons()` in Rust to check for cancellation during a long operation on core 0. It reads the same twelve keys without dispatching callbacks, querying analog devices or advancing input. Keep the normal foreground scan at the start of each tick for POWER and other system events.
+
 Call `d3_3ds_enable_new3ds_inputs()` or Rust `three_dos::enable_new3ds_inputs()` once at startup to enable the C-stick (`rx`, `ry`) and ZL/ZR (`lt`, `rt`, either 0 or 65535). Old systems return false without probing the device. Check `D3_CAP_RIGHT_STICK` and `D3_CAP_TRIGGERS` in the current snapshot. A failed read clears both capabilities and their values until recovery.
 
 [Calibrate each stick](../docs/SDK_3DS_GUIDE.md#calibrate-the-sticks) in the browser. The SDK reads `/3dos/sticks.bin` once on the first input scan of an SD application. A direct USB upload skips automatic SD access. Call `d3_3ds_load_stick_calibration()` or Rust `load_stick_calibration()` to load it explicitly, for example under an existing mount.

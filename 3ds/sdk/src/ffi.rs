@@ -120,6 +120,18 @@ pub(crate) extern "C" fn d3_3ds_clean_data_cache(data: *const u8, size: usize) -
     true
 }
 
+fn hid_keys() -> u16 {
+    hw::read16(0x1014_6000)
+}
+
+/// Sample just the twelve physical keys for cancellation in a long operation.
+/// Does not dispatch callbacks or advance the normal input snapshot.
+#[unsafe(no_mangle)]
+pub extern "C" fn d3_3ds_peek_buttons() -> u64 {
+    hw::core0();
+    crate::input::buttons(hid_keys())
+}
+
 /// Process foreground events, then sample keys, touch and the Circle Pad once.
 /// Share this snapshot for the entire tick. A POWER request runs exit callbacks
 /// and shuts down instead of returning to the caller.
@@ -134,7 +146,7 @@ pub extern "C" fn d3_process_events_and_scan_input() -> Input {
             load_sticks(s);
         }
         let now = hw::now();
-        let keys = hw::read16(0x1014_6000);
+        let keys = hid_keys();
         // Latch every controller before the final touchscreen FIFO read.
         if let Some(extra) = &mut s.extra {
             extra.refresh(now);

@@ -87,6 +87,8 @@ pub use ffi::d3_3ds_enable_new3ds_inputs as enable_new3ds_inputs;
 #[cfg(target_arch = "arm")]
 pub use ffi::d3_3ds_load_stick_calibration as load_stick_calibration;
 #[cfg(target_arch = "arm")]
+pub use ffi::d3_3ds_peek_buttons as peek_buttons;
+#[cfg(target_arch = "arm")]
 pub use ffi::d3_process_events_and_scan_input as process_events_and_scan_input;
 #[cfg(target_arch = "arm")]
 pub use performance::{CpuMode, cpu_hz, set_cpu_mode};

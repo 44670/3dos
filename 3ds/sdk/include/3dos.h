@@ -34,6 +34,10 @@ bool d3_3ds_set_cpu_mode(uint32_t mode);
 /* Nominal ARM11 cycles per second. Query on core 0 after selecting a profile. */
 uint32_t d3_3ds_cpu_hz(void);
 
+/* Sample the twelve physical keys on core 0 as D3_BUTTON_* bits. This
+ * skips callbacks, touch, analog controls and input state updates. */
+uint64_t d3_3ds_peek_buttons(void);
+
 /* Read the console RTC on core 0. Seconds since 2000-01-01 00:00:00,
  * or UINT32_MAX on failure. The clock has no time zone. The SDK does
  * not apply a system date correction or change any RTC registers. */
