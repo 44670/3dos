@@ -68,6 +68,19 @@ void d3_3ds_wifi_close(void)
 #endif
 }
 
+int32_t d3_3ds_wifi_random(void *out, uint32_t size)
+{
+    __d3_core0();
+    if (!out || !size || size>256) return D3_NET_INVALID;
+#ifdef D3_WIFI_HAS_ADAPTER
+    if (wifi_saved_state==D3_WIFI_ONLINE && wifi_net_status()==1) {
+        if (!os_get_random(out,size)) return 0;
+        wipe(out,size);
+    }
+#endif
+    return D3_NET_OFFLINE;
+}
+
 int d3_3ds_wifi_set_tx_rate(int mbps)
 {
     __d3_core0();

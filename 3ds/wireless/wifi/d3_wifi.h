@@ -27,6 +27,11 @@ int32_t d3_3ds_wifi_status(void);
 int32_t d3_3ds_wifi_open_saved(bool (*cancel)(void));
 void d3_3ds_wifi_close(void);
 
+/* Fill 1..256 bytes from the active saved session's random generator.
+ * Call on core 0 after a successful join. The SDK retains its seed and
+ * generator state. Returns zero on success or a negative D3_NET_* error. */
+int32_t d3_3ds_wifi_random(void *out, uint32_t size);
+
 /* Set the data TX rate after opening a saved network. Return the nearest
  * supported Mb/s, preferring the lower rate on ties, or a D3_NET_* error.
  * Zero requests the 2 Mb/s default. A negative argument is invalid.

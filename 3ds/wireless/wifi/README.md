@@ -362,6 +362,13 @@ card in `/3dos/__sys/wifi.seed`. The app advances the seed before testing
 a connection. A missing, invalid or unwritable seed prevents the attempt.
 No settings or seed file belongs in the source kit.
 
+After a successful `d3_3ds_wifi_open_saved`, applications can obtain 1 to
+256 fresh bytes on core 0 with `d3_3ds_wifi_random(out, size)`. The call
+uses the adapter's running HMAC DRBG. It returns zero on success,
+`D3_NET_INVALID` for a null pointer or invalid size, and `D3_NET_OFFLINE`
+if the saved session or generator is unavailable. Discard output on error.
+Closing the session releases this source of randomness.
+
 The current scope is one visible infrastructure network, legacy rates,
 IPv4, outgoing TCP and UDP. There is no roaming, enterprise authentication,
 TKIP or TCP listener. The portable tests do not

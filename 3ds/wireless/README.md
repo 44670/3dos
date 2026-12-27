@@ -67,6 +67,11 @@ After opening a connection, call
 to request the nearest supported data rate. The return value is the selected
 rate in Mb/s, or a negative error. Closing the session resets the preference.
 
+With an active saved connection, `d3_3ds_wifi_random(out, size)` fills
+1 to 256 bytes using the existing session generator on core 0. The return
+value is zero on success. Discard the output on any error. This API
+does not start the radio or read files.
+
 ## Radio ownership
 
 The [platform driver interface](radio.h) reserves one physical radio on
