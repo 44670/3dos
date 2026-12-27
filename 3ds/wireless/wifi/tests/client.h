@@ -244,6 +244,12 @@ static void reuse_after_close(uint16_t port)
     assert(d3_tcp_send(old,"a",1,0)==1);
     assert(!d3_tcp_close(old));
     assert(d3_tcp_connect_async("10.0.2.2",port)==D3_NET_BUSY);
+    // An application byte is still queued. Even under pressure the slot
+    // cannot be reclaimed when only the final-ACK grace period has elapsed.
+    epoch-=4000;
+    ap_beacon();
+    assert(!d3_net_poll(NULL,0,0));
+    assert(d3_tcp_connect_async("10.0.2.2",port)==D3_NET_BUSY);
     tx_state=1;
     uint32_t start=wifi_net_millis();
     int next;
@@ -332,18 +338,30 @@ static void client_test(int mode,uint16_t port)
         assert(d3_tcp_recv(sockets[i],got,1,2000)==1 && got[0]==buf[i]);
         assert(d3_tcp_recv(sockets[i],got,1,1000)==0);
     }
-    // Leave every FIN unacknowledged. Closing sockets must release their
-    // buffers after the grace period even if the radio is still busy.
+    // The radio cannot send any FIN. Leave a byte queued on the final
+    // socket to distinguish it from the three drained connections.
     tx_state=0;
+    assert(d3_tcp_send(sockets[3],"q",1,0)==1);
     for (unsigned i=0;i<4;++i) assert(!d3_tcp_close(sockets[i]));
     assert(d3_tcp_connect_async("echo.test",port)==D3_TCP_BUSY);
-    epoch-=30001;
+    epoch-=2000;
     ap_beacon();
     assert(!d3_net_poll(NULL,0,0));
-    for (unsigned i=0;i<4;++i) {
+    assert(d3_tcp_connect_async("echo.test",port)==D3_TCP_BUSY);
+    epoch-=2000;
+    ap_beacon();
+    assert(!d3_net_poll(NULL,0,0));
+    for (unsigned i=0;i<3;++i) {
         sockets[i]=d3_tcp_connect_async("echo.test",port);
         assert(sockets[i]>0);
     }
+    assert(d3_tcp_connect_async("echo.test",port)==D3_NET_BUSY);
+    epoch-=26001;
+    ap_beacon();
+    assert(!d3_net_poll(NULL,0,0));
+    sockets[3]=d3_tcp_connect_async("echo.test",port);
+    assert(sockets[3]>0);
+    puts("Drained closes yield under pressure while queued bytes keep their deadline");
     for (unsigned i=0;i<4;++i) assert(!d3_tcp_close(sockets[i]));
     tx_state=1;
     expiry();

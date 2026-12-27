@@ -4,9 +4,12 @@
 use super::{BUSY, CLOSED, INVALID, Net, RESOLVE, TCP_COUNT, TIMEOUT};
 use smoltcp::{
     socket::{dns, tcp},
-    time::Instant,
+    time::{Duration, Instant},
     wire::{DnsQueryType, IpAddress, Ipv4Address},
 };
+
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
+const FINAL_ACK_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy)]
 pub(super) enum Phase {
@@ -193,6 +196,8 @@ impl Net {
 
     fn connection_slot(&mut self) -> Option<usize> {
         let mut closing = None;
+        let mut drained = None;
+        let now = self.clock.now();
         for (i, client) in self.clients.iter().enumerate() {
             if client.id != 0 {
                 continue;
@@ -201,13 +206,21 @@ impl Net {
             if !socket.is_open() {
                 return Some(i);
             }
-            // FIN-WAIT-2 means the peer acknowledged all bytes and our FIN.
-            // Only reclaim an abandoned receive half when no free slot exists.
-            if matches!(client.phase, Phase::Closing) && socket.state() == tcp::State::FinWait2 {
+            if !matches!(client.phase, Phase::Closing) {
+                continue;
+            }
+            // Prefer a fully acknowledged close. If the final FIN or its
+            // ACK is lost, allow retries before reusing a drained socket.
+            // Unacknowledged application bytes keep the full close timeout.
+            if socket.state() == tcp::State::FinWait2 {
                 closing = Some(i);
+            } else if socket.send_queue() == 0
+                && now >= client.expires - CLOSE_TIMEOUT + FINAL_ACK_GRACE
+            {
+                drained = Some(i);
             }
         }
-        let i = closing?;
+        let i = closing.or(drained)?;
         self.sockets.get_mut::<tcp::Socket>(self.handles[i]).abort();
         Some(i)
     }
@@ -322,7 +335,7 @@ impl Net {
             self.sockets.get_mut::<tcp::Socket>(self.handles[i]).close();
             self.clients[i] = Client {
                 phase: Phase::Closing,
-                expires: self.deadline(30_000),
+                expires: self.clock.now() + CLOSE_TIMEOUT,
                 ..Client::EMPTY
             };
         } else {

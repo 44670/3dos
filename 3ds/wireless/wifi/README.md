@@ -257,9 +257,11 @@ requested. A send counts bytes accepted into the local TCP buffer. Receive
 returns zero at EOF for a nonempty buffer. A zero I/O timeout polls once and
 returns `D3_TCP_AGAIN` if no progress is possible. Close invalidates the
 handle. Continue polling to complete the FIN exchange. A new connection
-uses a free slot first. If all four slots are occupied, it can reuse one
-whose application has closed it and whose peer has acknowledged all data
-and the FIN. Unacknowledged closes keep their 30-second grace period.
+uses a free slot first. If all four slots are occupied, it prefers a
+closed handle whose peer has acknowledged all data and the FIN. If the
+final FIN or its ACK is missing, the stack can reuse the slot three
+seconds after close, provided the send queue is empty. Outstanding
+application data keeps the full 30-second grace period.
 
 ## Select a transmit rate
 
@@ -313,7 +315,9 @@ second client completes an HTTP request. Tests also cover negative DNS
 answers, cancellation, four simultaneous TCP and four UDP sockets, TX
 backpressure, clock wrap, link loss and closing with an unresponsive peer.
 Another peer acknowledges the final byte and FIN but keeps its end open
-until the next connection arrives.
+until the next connection arrives. The tests also block transmission
+during close and verify that pending application bytes keep their slot
+after drained sockets become available.
 The local UDP peer verifies the datagram checksum and reflects empty,
 odd-length and maximum-size payloads. Two back-to-back batches verify
 that the client drains buffered datagrams first. A separate test binds an
