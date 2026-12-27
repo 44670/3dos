@@ -229,6 +229,38 @@ static void lookup(void)
     puts("IPv4 DNS, network byte order, capacity, duplicates, timeout and 4 concurrent lookups passed");
 }
 
+// The peer acknowledges our last byte and FIN but leaves its side open
+// until the next connection. Keep the other three slots occupied.
+static void reuse_after_close(uint16_t port)
+{
+    int old=d3_tcp_connect("10.0.2.2",port,2000);
+    assert(old>0);
+    int pending[3];
+    for (int i=0;i<3;++i) {
+        pending[i]=d3_tcp_connect_async("drop.test",port);
+        assert(pending[i]>0);
+    }
+    tx_state=0;
+    assert(d3_tcp_send(old,"a",1,0)==1);
+    assert(!d3_tcp_close(old));
+    assert(d3_tcp_connect_async("10.0.2.2",port)==D3_NET_BUSY);
+    tx_state=1;
+    uint32_t start=wifi_net_millis();
+    int next;
+    do {
+        assert(!d3_net_poll(NULL,0,2));
+        next=d3_tcp_connect_async("10.0.2.2",port);
+    } while (next==D3_NET_BUSY && wifi_net_millis()-start<2000);
+    assert(next>0 && next!=old);
+    printf("Reused an acknowledged TCP close after %u ms with three pending clients\n",
+           (unsigned)(wifi_net_millis()-start));
+    uint8_t byte;
+    assert(d3_tcp_recv(next,&byte,1,2000)==1 && byte=='b');
+    assert(!d3_tcp_recv(next,&byte,1,2000));
+    assert(!d3_tcp_close(next));
+    for (int i=0;i<3;++i) assert(!d3_tcp_close(pending[i]));
+}
+
 static void client_test(int mode,uint16_t port)
 {
     epoch = wifi_net_millis()+150;  // Cross the wrapping clock during TCP retry.
@@ -276,6 +308,7 @@ static void client_test(int mode,uint16_t port)
     assert(sent==PAYLOAD && !memcmp(buf,got,PAYLOAD));
     assert(d3_tcp_recv(fd,got,1,1000)==0);
     assert(!d3_tcp_close(fd) && d3_tcp_close(fd)==D3_TCP_INVALID);
+    reuse_after_close(port);
     assert(d3_tcp_connect("drop.test",port,125)==D3_TCP_TIMEOUT);
     // Four simultaneous sockets. Reusing a slot cannot revive a stale handle.
     int sockets[4];

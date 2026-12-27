@@ -178,12 +178,7 @@ impl Net {
         if host.is_empty() || host.len() > 253 || host.contains(':') || port == 0 || ms == 0 {
             return Err(INVALID);
         }
-        let i = (0..TCP_COUNT)
-            .find(|&i| {
-                self.clients[i].id == 0
-                    && !self.sockets.get::<tcp::Socket>(self.handles[i]).is_open()
-            })
-            .ok_or(BUSY)?;
+        let i = self.connection_slot().ok_or(BUSY)?;
         let id = self.next_id();
         let expires = self.deadline(ms);
         let c = &mut self.clients[i];
@@ -194,6 +189,27 @@ impl Net {
         c.id = id;
         c.phase = Phase::Address;
         Ok(i)
+    }
+
+    fn connection_slot(&mut self) -> Option<usize> {
+        let mut closing = None;
+        for (i, client) in self.clients.iter().enumerate() {
+            if client.id != 0 {
+                continue;
+            }
+            let socket = self.sockets.get::<tcp::Socket>(self.handles[i]);
+            if !socket.is_open() {
+                return Some(i);
+            }
+            // FIN-WAIT-2 means the peer acknowledged all bytes and our FIN.
+            // Only reclaim an abandoned receive half when no free slot exists.
+            if matches!(client.phase, Phase::Closing) && socket.state() == tcp::State::FinWait2 {
+                closing = Some(i);
+            }
+        }
+        let i = closing?;
+        self.sockets.get_mut::<tcp::Socket>(self.handles[i]).abort();
+        Some(i)
     }
 
     fn dial(&mut self, i: usize, addr: IpAddress) -> Phase {

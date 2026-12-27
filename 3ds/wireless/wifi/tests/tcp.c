@@ -204,6 +204,14 @@ static void *echo(void *arg)
     }
     assert(total == PAYLOAD && !shutdown(fd,SHUT_WR));
     close(fd);
+    int held=accept(listener,NULL,NULL);
+    uint8_t byte;
+    assert(held>=0 && recv(held,&byte,1,0)==1 && byte=='a');
+    assert(recv(held,&byte,1,0)==0);
+    fd=accept(listener,NULL,NULL);
+    assert(fd>=0 && send(fd,"b",1,0)==1);
+    close(fd);
+    close(held);
     for (unsigned i=0;i<4;++i) {
         uint8_t b;
         fd=accept(listener,NULL,NULL);
