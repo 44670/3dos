@@ -70,6 +70,7 @@ mod performance;
 #[path = "../../boot/arm11/power.rs"]
 #[allow(dead_code)]
 mod power;
+#[cfg(target_arch = "arm")]
 mod resfs;
 #[cfg(target_arch = "arm")]
 #[path = "../../boot/arm11/service.rs"]

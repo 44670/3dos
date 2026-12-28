@@ -35,6 +35,17 @@ def frame(m, key=0):
     assert len(m.display.frames) == target and not m.display.stop_at, hex(m.pc())
 
 
+def launch(m):
+    # A large image can show several menu progress frames before handoff.
+    # Wait for the first frame drawn with the application's own page table.
+    for step in range(64):
+        frame(m, 1 if step == 0 else 0)
+        l1 = m.a11.cpr_read(15, 0, 2, 0, 0, 0, False) & ~0x3FFF
+        if BASE <= l1 < BASE + d3ox.LIMIT:
+            return l1
+    raise AssertionError("The menu did not hand off to the application")
+
+
 class ReleaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -161,9 +172,20 @@ class ReleaseTests(unittest.TestCase):
 
         m.a11.hook_add(UC_HOOK_MEM_WRITE, complete, None, 0x1040001C, 0x104018F0)
         # Move past games, subsystems and hello to race.
-        for key in (0, 128, 0, 128, 0, 128, 1, 0):
+        for key in (0, 128, 0, 128, 0, 128):
             frame(m, key)
+        l1 = launch(m)
+        frame(m)
         self.assertEqual(m.a11.mem_read(BASE, 64), self.files[RACE][0x10000:0x10040])
+        # The game has a full read-only section before its mixed section.
+        code, data = d3ox.parse_header(self.files[RACE]).segments[:2]
+        self.assertEqual(word(m.a11, l1 + 4 * (BASE >> 20)), BASE | 0x1940E)
+        self.assertEqual(data.address, (code.address + code.file_size + 4095) & ~4095)
+        mixed = word(m.a11, l1 + 4 * (data.address >> 20))
+        self.assertEqual(mixed & 1023, 1)
+        entry = (mixed & ~1023) + 4 * ((data.address >> 12) & 255)
+        self.assertEqual(word(m.a11, entry - 4), (data.address - 4096) | 0x65E)
+        self.assertEqual(word(m.a11, entry), data.address | 0x45E)
         self.assertTrue(m.display.last_stereo)
         self.assertTrue(
             all(0x18000000 <= page < 0x18600000 for page in m.display.frames[-1])
@@ -188,7 +210,7 @@ class ReleaseTests(unittest.TestCase):
         frame(m, 128)
         frame(m)
         frame(m, 128)
-        frame(m, 1)
+        launch(m)
         self.assertEqual(m.a11.mem_read(BASE, 64), files[KEYS][0x10000:0x10040])
         frame(m)
         frame(m, 1)  # Piano is the first demo.
@@ -203,7 +225,7 @@ class ReleaseTests(unittest.TestCase):
         # A directly selected subsystem waits for a path. Returning to the
         # browser restores its selection without starting the wide display.
         for _ in range(2):
-            frame(m, 1)
+            launch(m)
             self.assertEqual(m.a11.mem_read(BASE, 64), files[PLAYER][0x10000:0x10040])
             self.assertEqual(m.display.reg(0x45C) & 0xFFFF, 400)
             self.assertEqual(m.mcu.raw_bytes, 0)

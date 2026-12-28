@@ -23,9 +23,9 @@ SECTIONS {
         . = ALIGN(4);
         __d3_data_load = .;
     } > FCRAM :code
-    /* Only the in-memory protection boundary needs section alignment.
-       Store the initial values directly after the constants in the file. */
-    __d3_ro_end = ALIGN(__d3_data_load, __menu ? 4096 : 1M);
+    /* The MMU maps just the mixed section with small pages on both cores.
+       Keep the initial values directly after the constants in the file. */
+    __d3_ro_end = ALIGN(__d3_data_load, 4096);
     .data __d3_ro_end : AT(__d3_data_load) {
         *(.data .data.*)
         . = ALIGN(4);

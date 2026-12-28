@@ -281,7 +281,10 @@ class WorkerTests(unittest.TestCase):
         for slot in (0, 0x101, 0x180, 0x1F0, 0x280, 0xF00, 0xF01):
             self.assertEqual(word(u, table + 4 * slot), 0)
         self.assertEqual(word(u, table + 4 * 0x200), 0x2001940E)
-        self.assertEqual(word(u, table + 4 * 0x201), 0x2011940E)
+        # The worker inherits the foreground table for the mixed section.
+        mixed = word(u, names["__d3_l1"] + 4 * 0x201)
+        self.assertEqual(mixed & 1023, 1)
+        self.assertEqual(word(u, table + 4 * 0x201), mixed)
         self.assertEqual(word(u, table + 4 * 0x202), 0x2021140E)
         u.mem_write(REQUEST, u32(0) + u32(1))
         self.assertFalse(ready(0))

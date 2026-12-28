@@ -115,16 +115,24 @@ class SdkTests(unittest.TestCase):
         u = m.a11
         self.assertEqual(u.cpr_read(15, 0, 1, 0, 0, 0, False) & 0xC03805, 0xC03805)
         ttbr = u.cpr_read(15, 0, 2, 0, 0, 0, False) & ~0x3FFF
-        self.assertEqual(ttbr, symbols("hello")["__d3_l1"])
+        layout = symbols("hello")
+        self.assertEqual(ttbr, layout["__d3_l1"])
         for section, attr in [
             (0x102, 0x10416),
             (0x17E, 0x10416),
             (0x180, 0x11412),
-            (0x201, 0x1940E),
             (0x202, 0x1140E),
             (0x27F, 0x1140E),
         ]:
             self.assertEqual(word(u, ttbr + 4 * section), (section << 20) | attr)
+        mixed = word(u, ttbr + 4 * 0x201)
+        self.assertEqual(mixed & 1023, 1)
+        table = mixed & ~1023
+        self.assertTrue(ttbr + 16384 <= table <= layout["__d3_private_end"] - 1024)
+        for i in range(256):
+            address = BASE + i * 4096
+            flags = 0x65E if address < layout["__d3_ro_end"] else 0x45E
+            self.assertEqual(word(u, table + 4 * i), address | flags, hex(address))
         self.assertEqual(word(u, ttbr), 0)
         self.assertEqual(word(u, ttbr + 4 * 0x1FF), 0)
         self.assertEqual(word(u, ttbr + 4 * 0x280), 0)
@@ -384,7 +392,7 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(m.status()[0], d3ox.PAUSED)
         self.assertEqual(d3ox.reset(m)[0], 0)
 
-    def test_one_shot_rom_patch_for_sections_and_pages(self):
+    def test_one_shot_rom_patch_restores_page_permissions(self):
         for name, base in [("hello", BASE), ("menu", MENU_BASE)]:
             with self.subTest(name=name):
                 m = App(name, debug=True)
@@ -392,8 +400,7 @@ class SdkTests(unittest.TestCase):
                 u = m.a11
                 layout = symbols(name)
                 entry = layout["__d3_l1"] + 4 * (base >> 20)
-                if name == "menu":
-                    entry = word(u, entry) & ~1023
+                entry = word(u, entry) & ~1023
                 expected = bytes(u.mem_read(entry, 8))
                 addr = base + 4093
                 blob = bytes(range(127))

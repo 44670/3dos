@@ -48,12 +48,13 @@ class ImageTests(unittest.TestCase):
                 m.a11.mem_read(seg.address, seg.file_size), seg.contents(KEYS)
             )
 
-    def test_data_arrives_at_the_mib_boundary_before_startup(self):
+    def test_data_arrives_at_the_page_boundary_before_startup(self):
         layout = symbols("hello")
         code, data, zero = d3ox.parse_header(KEYS).segments
         self.assertEqual((code.flags, data.flags, zero.flags), (5, 6, 6))
         self.assertEqual(data.address, layout["__d3_ro_end"])
-        self.assertEqual(data.address, BASE + 0x100000)
+        self.assertEqual(data.address, (layout["__d3_data_load"] + 4095) & ~4095)
+        self.assertLess(data.address - code.address - code.file_size, 4096)
         self.assertEqual(data.offset % 512, 0)
         self.assertLess(data.offset - code.offset - code.file_size, 512)
         self.assertGreater(data.file_size, 0)
