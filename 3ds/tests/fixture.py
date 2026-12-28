@@ -484,6 +484,9 @@ class Mcu:
         self.events = 0
         self.event_reads = 0
         self.raw_bytes = 0
+        # A fixed calendar keeps replays independent of the host time zone.
+        self.rtc = bytes.fromhex("00 00 12 01 28 12 26")
+        self.rtc_index = 0
         self.slider = None
         self.writes = []
         self.nacks = 0
@@ -527,6 +530,10 @@ class Mcu:
             elif reg == 0x08:
                 assert value == 0xA1 and self.slider is not None
                 self.data = self.slider
+            elif reg == 0x30:
+                assert value == (0xA1 if self.rtc_index == 6 else 0xB0)
+                self.data = self.rtc[self.rtc_index]
+                self.rtc_index += 1
             else:
                 assert value == 0xA1 and reg in (0x10, 0x18)
                 if reg == 0x10:
@@ -547,6 +554,8 @@ class Mcu:
             self.control = 0x10
         else:
             assert value == (0x80 if len(self.request) == 1 else 0x82)
+            if not self.request:
+                self.rtc_index = 0
             self.request.append(self.data)
             self.control = 0x10
         if value & 1:

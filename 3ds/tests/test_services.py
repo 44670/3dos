@@ -6,8 +6,9 @@ import struct
 import unittest
 
 import d3ox
-from fixture import BASE, word
+from fixture import BASE, fat_card, word
 from sdk_fixture import App, symbols
+from test_files import invoke, start
 from test_switch import SCRATCH, call
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR,
@@ -25,6 +26,18 @@ IRQ_TOP = 0x200F0000
 class ServiceTests(unittest.TestCase):
     def tearDown(self):
         gc.collect()
+
+    def test_mcu_calendar_read(self):
+        m = start(fat_card())
+        writes = m.mcu.writes.copy()
+        m.mcu.rtc = bytes.fromhex("56 34 12 02 29 02 00")
+        self.assertEqual(
+            invoke(m, "d3_3ds_rtc_seconds"), 59 * 86400 + 12 * 3600 + 34 * 60 + 56
+        )
+        m.mcu.rtc = bytes.fromhex("00 00 00 00 29 02 01")
+        self.assertEqual(invoke(m, "d3_3ds_rtc_seconds"), -1)
+        self.assertEqual(m.mcu.writes, writes)
+        self.assertFalse(m.mcu.request)
 
     def test_timer_debug_without_sdk_or_foreground_calls(self):
         m = App("irq_only", debug=True)
