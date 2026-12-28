@@ -271,12 +271,20 @@ pub(crate) const CLOSE_FAILED: u32 = 0x36;
 pub(crate) const UNMOUNT_FAILED: u32 = 0x37;
 pub(crate) const STILL_BUSY: u32 = 0x38;
 pub(crate) struct Volume(());
-pub(crate) struct File(());
+// Base is where a program stored inside another file begins.
+pub(crate) struct File {
+    pub base: u32,
+}
 
 impl File {
     // FatFs follows the cluster chain without reading skipped data sectors.
     pub fn seek_payload(&mut self) -> Result<(), u32> {
-        if unsafe { d3_volume_seek(crate::image::HEADER_SIZE) } == 0 {
+        self.seek(crate::image::HEADER_SIZE)
+    }
+
+    pub fn seek(&mut self, offset: u32) -> Result<(), u32> {
+        let position = self.base.checked_add(offset).ok_or(0x33u32)?;
+        if unsafe { d3_volume_seek(position) } == 0 {
             Ok(())
         } else {
             Err(0x33)
@@ -366,7 +374,7 @@ impl Volume {
             4 | 5 => return Err(4),
             other => return Err(0x200 + other),
         }
-        let result = read(&mut File(()), size);
+        let result = read(&mut File { base: 0 }, size);
         // Always close even when validation failed or a sector read was short.
         if unsafe { d3_volume_close() } != 0 {
             return Err(CLOSE_FAILED);

@@ -382,6 +382,20 @@ card. Use a new path when migrating from a raw file or changing the maximum.
 
 `d3_read_dir(path, entries, capacity)` returns the total entry count, including folders. Pass `NULL, 0` to count. Use at most `capacity` records and discard them on a negative result. `d3_metadata(path, &entry)` reads one entry and returns zero on success. Both calls use `d3_dir_entry` with a 32-bit byte size, FAT attribute bits and a NUL-terminated UTF-8 name of up to 96 bytes. Recompile callers with the matching headers and library. The directory entry grew from 40 to 104 bytes and `d3_app` grew from 39 to 103 bytes. Update `transfer.py` and `transfer.3dox` together. These functions return `D3_EXEC_*` errors.
 
+### ResourceFS
+
+A 3DOX can carry files behind the program. Only the program itself goes into RAM. List the files in the Makefile:
+
+```make
+D3_RESOURCES := world.z=build/world.z music.bin=assets/music.bin
+```
+
+`d3_resfs_load("world.z", buffer, sizeof(buffer))` reads a whole file and checks its CRC. `d3_resfs_read` reads a part of it, and `d3_resfs_size` returns its length. Keep a large buffer aligned to 4 bytes, and wrap several calls in `d3_with_mount` to mount the card only once. The SDK finds the file through `argv[0]`. A USB upload has no path, so call `d3_resfs_source("/3dos/app.3dox")` first to read from the copy on the card.
+
+`d3ox.py bundle app.3dox out.3dox town.3dox=other.3dox` adds files to a finished image, also other programs. Start one with `d3_exec("/3dos/out.3dox/town.3dox", 0, NULL)` through the menu. The [file layout](../BOOT.md#resourcefs) is in BOOT.md.
+
+`d3_3ds_on_launch_progress(show)` reports every 256 KiB while an application loads. The browser draws its progress bar with it.
+
 `d3_with_mount(callback, context)` keeps one mount across a synchronous batch of calls. The callback receives the context pointer and returns an `int32_t`. Close files before returning. A mount or teardown failure returns a negative error. The [browser](../examples/menu/main.c) groups a directory scan, same-name 3DOX checks and the current page of icons in one batch. It retains no open directory while waiting for input.
 
 ### C stdio

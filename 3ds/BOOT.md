@@ -88,7 +88,7 @@ The fixed **64 KiB header** contains a 512-byte boot descriptor, an optional ico
 | 0x680 | 63,872 bytes | Reserved, written as zero |
 | 0x10000 | Payload length | Segment data in file order |
 
-The **256-byte target header** spans `[0x100, 0x200)`. Both SD and USB check the architecture and platform before writing to the destination. The USB host sends only the first sector and the payload. The SD loader checks the file length and seeks directly to the payload.
+The **256-byte target header** spans `[0x100, 0x200)`. Both SD and USB check the architecture and platform before writing to the destination. The USB host sends only the first sector and the payload. The SD loader seeks directly to the payload and ignores any bytes after it. They belong to the [ResourceFS](#resourcefs).
 
 The browser reads the descriptor and any icon on the current page. Pixel order is left to right, top to bottom. Bit 15 is opacity, bits 14–10 red, bits 9–5 green and bits 4–0 blue. The browser checks the icon CRC independently and uses a type icon on failure. See [application icons](sdk/README.md#application-icons).
 
@@ -118,6 +118,22 @@ The loader copies `file_size` bytes to `address`. Only plain RW can have a zero-
 NOINIT uses bit 20 in the ELF OS-specific flag range together with RW. A reservation counts toward overlap and slot checks even though it adds no payload. [Exozone Racing](examples/race/breaker.h) reserves a 50.2 MiB wave table this way and generates it at startup. Initialize each element before reading it. Contents from previous launches are unspecified.
 
 The exclusive end of the last segment gives the highest static RAM requirement. Subtract the base to get the span including alignment gaps. The first sector suffices for this check. Budget the runtime heap, stack and LCD buffers separately. The [SDK linker](sdk/3dos.ld) includes `.noinit` and `.noinit.*` in `__d3_static_end`, rounded up to 512 bytes.
+
+### ResourceFS
+
+Named files can follow the payload. They stay on the SD card until the program asks for them. The payload ends at `0x10000` plus the u32 at `0x10`. The directory starts there, rounded up to the next 512-byte boundary. A file that ends with its payload has no ResourceFS, so v4 stays unchanged. Loaders before 28 December 2026 refuse files with one. Install the matching menu first.
+
+| Relative offset | Type | Value |
+| --- | --- | --- |
+| 0x00 | 4 bytes | ASCII `D3RS` |
+| 0x04 | u32 | Number of entries, at most 1,024 |
+| 0x08 | u32 | CRC-32 of all entries |
+| 0x0C | u32 | Reserved, zero |
+| 0x10 | 48 bytes each | Entries |
+
+Each entry has a zero-padded UTF-8 name of 1 through 31 bytes without `/`, followed by four u32 fields: the file offset, the size, the CRC-32 of the content and a reserved zero. Offsets count from the start of the 3DOX. The packer puts every file on a sector of its own, so that a read goes straight to its destination.
+
+A 3DOX can be one of these files. `d3_exec` treats the outer file as a folder: `/3dos/game.3dox/town.3dox`. The inner program receives this path as `argv[0]` and may have a ResourceFS of its own.
 
 ### ARM11 entry
 

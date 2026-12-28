@@ -68,6 +68,24 @@ static bool save_changes(void) {
     return true;
 }
 
+static const char *number(char buf[11], uint32_t value);
+
+/* Over the page that is already up. The card is busy, so only resident glyphs. */
+static void show_loading(uint32_t done, uint32_t total) {
+    /* In place of the hints below the card. */
+    enum { X = 18, Y = 190, WIDE = 364 };
+    if (total < 1024 * 1024 || !d3_3ds_copy_front_to_back()) return;
+    d3_fill_rect(D3_TOP, 0, Y, D3_TOP_WIDTH, D3_HEIGHT - Y, BG);
+    d3_text(D3_TOP, X + 4, Y + 6, 1, TEXT, "Loading");
+    char buf[11];
+    const char *percent = number(buf, done / 1024 * 100 / (total / 1024));
+    d3_text(D3_TOP, X + WIDE - 10 - 6 * strlen(percent), Y + 6, 1, MINT, percent);
+    d3_text(D3_TOP, X + WIDE - 10, Y + 6, 1, MINT, "%");
+    d3_fill_rect(D3_TOP, X, Y + 22, WIDE, 10, CARD);
+    d3_fill_rect(D3_TOP, X, Y + 22, (int)(done / 1024 * WIDE / (total / 1024)), 10, MINT);
+    d3_present();
+}
+
 static void launch(const char *path, int argc, const char *const argv[]) {
     if (!settings || save_changes()) report(d3_exec(path, argc, argv));
 }
@@ -691,6 +709,7 @@ int main(int argc, char **argv) {
     int result = forward_launch(argc, argv);
     d3_debug_log("3DOS menu ready\n");
     d3_atexit(save_on_power);
+    d3_3ds_on_launch_progress(show_loading);
     ControlHistory history = {0};
     const char *focus = argc > 1 ? argv[1] : "";
     if (d3_3ds_boot_source() == D3_BOOT_SD) {

@@ -8,6 +8,8 @@ D3_DEBUG ?= 0
 D3_INDEXED_FONT ?= 0
 D3_MENU ?= 0
 D3_WIRELESS ?= none
+# Files for the ResourceFS, as NAME=FILE. They stay on the SD card.
+D3_RESOURCES ?=
 D3_SOURCES ?= $(filter-out $(D3_WIFI_SOURCES),$(wildcard *.c))
 D3_HEADERS ?= $(wildcard *.h)
 D3_ICON ?= $(wildcard $(dir $(firstword $(D3_SOURCES)))$(D3_APP).icon)
@@ -54,8 +56,8 @@ $(D3_TARGET).elf: $(D3_SOURCES) $(D3_HEADERS) $(D3_FILES) $(D3_TARGET).mode Make
 $(D3_TARGET).bin: $(D3_TARGET).elf
 	$(CROSS)objcopy -O binary $< $@
 
-$(D3_TARGET).3dox: $(D3_TARGET).bin $(D3_TARGET).elf $(D3_PACK) $(D3_ICON)
-	$(PYTHON) $(D3_PACK) pack $< $@ --bss-from-elf $(D3_TARGET).elf $(if $(D3_ICON),--icon $(D3_ICON))
+$(D3_TARGET).3dox: $(D3_TARGET).bin $(D3_TARGET).elf $(D3_PACK) $(D3_ICON) $(foreach r,$(D3_RESOURCES),$(lastword $(subst =, ,$(r))))
+	$(PYTHON) $(D3_PACK) pack $< $@ --bss-from-elf $(D3_TARGET).elf $(if $(D3_ICON),--icon $(D3_ICON)) $(addprefix --resource ,$(D3_RESOURCES))
 
 # Only the selected app loads the wireless build rules. The default SDK
 # works without wireless sources, dependencies or a radio toolchain.

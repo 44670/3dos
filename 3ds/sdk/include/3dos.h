@@ -101,6 +101,10 @@ enum {
 };
 int32_t d3_exec(const char *path, int32_t argc, const char *const argv[]);
 int32_t d3_return_to_menu(int32_t argc, const char *const argv[]);
+/* Called about every 256 KiB while d3_exec loads an application. It may draw
+ * with resident glyphs and present, but the SD card is busy. There are no
+ * calls if the application needs the memory of the display pages. NULL ends it. */
+void d3_3ds_on_launch_progress(void (*show)(uint32_t done, uint32_t total));
 /* List visible 3DOX files in /3dos except the menu, in directory order.
  * Returns total matches, which may exceed capacity, or a D3_EXEC_* error.
  * Pass NULL and zero to count. Discard the output on error. */
@@ -125,6 +129,17 @@ int32_t d3_metadata(const char *path, d3_dir_entry *out);
 /* Read and close a complete file without stdio. Returns its byte count or
  * a negative D3_EXEC_* error. D3_EXEC_ARGS means the buffer is too small. */
 int32_t d3_read_file(const char *path, void *out, uint32_t capacity);
+/* ResourceFS. Files that are packed behind the program in its own 3DOX and
+ * stay on the SD card until asked for. D3_RESOURCES in 3dos.mk names them.
+ * Size returns the length. Read returns the byte count, less at the end.
+ * Load reads everything, checks its CRC and needs a large enough buffer.
+ * Errors are negative D3_EXEC_* codes. The SDK finds the file by argv[0].
+ * After a USB upload, name the copy on the card with d3_resfs_source first.
+ * A 3DOX among them can be started: d3_exec("/3dos/a.3dox/b.3dox", ..). */
+int32_t d3_resfs_size(const char *name);
+int32_t d3_resfs_read(const char *name, uint32_t offset, void *out, uint32_t count);
+int32_t d3_resfs_load(const char *name, void *out, uint32_t capacity);
+int32_t d3_resfs_source(const char *path);
 /* Write and sync a complete file before switching names. Reserve room for
  * .tmp and .bak suffixes. Returns zero or a negative D3_EXEC_* error. */
 int32_t d3_replace_file(const char *path, const void *data, uint32_t size);

@@ -4,7 +4,7 @@
 use crate::{
     audio, fs, hw,
     image::{APP, BLOCK, HEADER_SIZE, Header, ICON_SIZE, MENU, Segment, crc32},
-    tmio, video,
+    resfs, tmio, video,
 };
 use core::{
     arch::asm,
@@ -17,13 +17,13 @@ const MENU_PATH: &CStr = c"/3dos/menu.3dox";
 const MAX_ARGS: usize = 32;
 const MAX_TEXT: usize = 4096 - 32 - 4 * (MAX_ARGS + 1);
 const APP_PATH: usize = 6 + fs::NAME_BYTES + 1;
-const BAD_PATH: i32 = -1;
-const BAD_ARGS: i32 = -2;
+pub(crate) const BAD_PATH: i32 = -1;
+pub(crate) const BAD_ARGS: i32 = -2;
 const WRONG_TARGET: u32 = 0x80;
 const NEED_DEBUG: u32 = 0x83;
-const BUSY: i32 = -12;
-const READ_ERROR: u32 = 0x33;
-const BAD_IMAGE: u32 = 0x31;
+pub(crate) const BUSY: i32 = -12;
+pub(crate) const READ_ERROR: u32 = 0x33;
+pub(crate) const BAD_IMAGE: u32 = 0x31;
 
 unsafe extern "C" {
     fn __d3_handoff(params: *const Parameters, segments: *const Segment, count: usize) -> !;
@@ -89,7 +89,9 @@ pub(crate) fn menu_focus(argc: usize) -> [u8; fs::MAX_PATH + 1] {
             && arg.to_bytes().starts_with(b"/")
             && fs::valid_path(arg.to_bytes())
         {
+            // The browser shows only the outer file of a program inside another.
             let path = arg.to_bytes();
+            let path = &path[..resfs::outer(path).unwrap_or(path.len())];
             focus[..path.len()].copy_from_slice(path);
             break;
         }
@@ -97,7 +99,24 @@ pub(crate) fn menu_focus(argc: usize) -> [u8; fs::MAX_PATH + 1] {
     focus
 }
 
-fn valid_path(path: &CStr) -> bool {
+/// The path that this program was started from, or nothing after a USB upload.
+pub(crate) fn program(argc: usize) -> [u8; fs::MAX_PATH + 1] {
+    let mut out = [0; fs::MAX_PATH + 1];
+    let params = unsafe { &*(PARAMS as *const Parameters) };
+    let base = PARAMS + core::mem::offset_of!(Parameters, text);
+    if argc != 0
+        && let Some(bytes) = params
+            .text
+            .get((params.argv[0] as usize).wrapping_sub(base)..)
+        && let Ok(path) = CStr::from_bytes_until_nul(bytes)
+        && valid_path(path)
+    {
+        out[..path.count_bytes()].copy_from_slice(path.to_bytes());
+    }
+    out
+}
+
+pub(crate) fn valid_path(path: &CStr) -> bool {
     let bytes = path.to_bytes();
     bytes.starts_with(b"/")
         && bytes
@@ -158,16 +177,42 @@ unsafe extern "C" fn d3_list_apps(out: *mut [u8; APP_PATH], capacity: usize) -> 
         .unwrap_or_else(error_code)
 }
 
-fn read_header(file: &mut tmio::File, len: u32, sector: &mut [u8; BLOCK]) -> Result<Header, u32> {
+pub(crate) fn read_header(
+    file: &mut tmio::File,
+    len: u32,
+    sector: &mut [u8; BLOCK],
+) -> Result<Header, u32> {
     if len < HEADER_SIZE + 4 {
         return Err(BAD_IMAGE);
     }
     file.read_exact(sector, READ_ERROR)?;
     let header = Header::parse(sector)?;
-    if header.size + HEADER_SIZE != len {
+    // Bytes after the payload are its ResourceFS, see resfs.rs.
+    if header.size + HEADER_SIZE > len {
         return Err(BAD_IMAGE);
     }
     Ok(header)
+}
+
+/// Open a 3DOX, also one that is stored inside the ResourceFS of another one. Such a
+/// path treats the outer file as a folder: /3dos/game.3dox/town.3dox.
+pub(crate) fn open_image<T>(
+    volume: &mut tmio::Volume,
+    path: &CStr,
+    op: impl FnOnce(&mut tmio::File, u32) -> Result<T, u32>,
+) -> Result<T, u32> {
+    let Some(split) = resfs::outer(path.to_bytes()) else {
+        return volume.open(path, op);
+    };
+    let mut buf = [0; fs::MAX_PATH + 1];
+    buf[..split].copy_from_slice(&path.to_bytes()[..split]);
+    let outer = CStr::from_bytes_until_nul(&buf).map_err(|_| BAD_IMAGE)?;
+    volume.open(outer, |file, len| {
+        let entry = resfs::find(file, len, &path.to_bytes()[split + 1..])?;
+        file.base += entry.offset;
+        file.seek(0)?;
+        op(file, entry.size)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -188,7 +233,7 @@ unsafe extern "C" fn d3_read_icon(path: *const c_char, out: *mut u8) -> i32 {
     };
     guard
         .with_volume(false, |volume| {
-            volume.open(path, |file, len| {
+            open_image(volume, path, |file, len| {
                 let mut sector = [0; BLOCK];
                 let Some(expected) = read_header(file, len, &mut sector)?.icon_crc else {
                     return Ok(0);
@@ -205,6 +250,25 @@ unsafe extern "C" fn d3_read_icon(path: *const c_char, out: *mut u8) -> i32 {
         .unwrap_or_else(error_code)
 }
 
+const PIECE: usize = 256 * 1024;
+type Progress = extern "C" fn(u32, u32);
+
+#[unsafe(link_section = ".bss.d3_private")]
+static mut PROGRESS: Option<Progress> = None;
+
+/// Only core 0 sets it and only core 0 launches.
+fn progress(done: u32, total: u32) {
+    if let Some(show) = unsafe { (&raw const PROGRESS).read() } {
+        show(done, total);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn d3_3ds_on_launch_progress(show: Option<Progress>) {
+    hw::core0();
+    unsafe { (&raw mut PROGRESS).write(show) };
+}
+
 fn read_app(
     volume: &mut tmio::Volume,
     path: &CStr,
@@ -212,7 +276,7 @@ fn read_app(
     params: &mut Parameters,
     released: &mut Option<video::ReleasedPages>,
 ) -> Result<Header, u32> {
-    volume.open(path, |file, len| {
+    open_image(volume, path, |file, len| {
         let mut sector = [0; BLOCK];
         let header = read_header(file, len, &mut sector)?;
 
@@ -226,20 +290,33 @@ fn read_app(
         file.read_image(&header, |file, seg, crc| {
             let address = seg.address as usize;
             let size = seg.file_size as usize;
-            let mut read = || {
-                let dest = unsafe { core::slice::from_raw_parts_mut(address as *mut u8, size) };
-                file.read_exact(dest, READ_ERROR)
-            };
+            let mut crc = crc;
             if target == MENU {
-                crate::mmu::load_menu(address, size, read)?;
+                crate::mmu::load_menu(address, size, || {
+                    let dest = unsafe { core::slice::from_raw_parts_mut(address as *mut u8, size) };
+                    file.read_exact(dest, READ_ERROR)
+                })?;
+                crc = crc32(crc, unsafe {
+                    core::slice::from_raw_parts(address as *const u8, size)
+                });
             } else {
-                read()?;
+                // Check each piece while it is still in the cache, and show how
+                // far it is. The pages stay up unless the program needs them.
+                let dest = unsafe { core::slice::from_raw_parts_mut(address as *mut u8, size) };
+                let before = seg.offset - HEADER_SIZE;
+                for (i, piece) in dest.chunks_mut(PIECE).enumerate() {
+                    file.read_exact(piece, READ_ERROR)?;
+                    crc = crc32(crc, piece);
+                    if released.is_none() {
+                        progress(before + (i * PIECE + piece.len()) as u32, header.size);
+                    }
+                }
             }
             let bytes = unsafe { core::slice::from_raw_parts(address as *const u8, size) };
             if params.gate != 0 && address == target && !header.debug_capable(bytes) {
                 return Err(NEED_DEBUG);
             }
-            Ok(crc32(crc, bytes))
+            Ok(crc)
         })?;
         params.entry = target as u32;
         params.size = header.size;
@@ -248,7 +325,7 @@ fn read_app(
     })
 }
 
-fn error_code(error: u32) -> i32 {
+pub(crate) fn error_code(error: u32) -> i32 {
     match error {
         WRONG_TARGET => -4,
         4 => -6,

@@ -17,6 +17,7 @@ use crate::{
 struct Runtime {
     source: u32,
     menu_focus: [u8; crate::fs::MAX_PATH + 1],
+    program: [u8; crate::fs::MAX_PATH + 1],
     #[cfg(feature = "usb-debug")]
     image_size: u32,
     video: Video,
@@ -56,6 +57,7 @@ extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32, argc: us
     let state = Runtime {
         source,
         menu_focus: crate::exec::menu_focus(argc),
+        program: crate::exec::program(argc),
         #[cfg(feature = "usb-debug")]
         image_size: _size,
         video,
@@ -71,6 +73,14 @@ extern "C" fn __d3_init(entry: u32, source: u32, _size: u32, _crc: u32, argc: us
 
 pub(crate) fn menu_focus() -> [u8; crate::fs::MAX_PATH + 1] {
     access(|s| s.menu_focus)
+}
+
+pub(crate) fn program() -> [u8; crate::fs::MAX_PATH + 1] {
+    access(|s| s.program)
+}
+
+pub(crate) fn set_program(path: [u8; crate::fs::MAX_PATH + 1]) {
+    access(|s| s.program = path);
 }
 
 pub(crate) fn flush_output() -> bool {

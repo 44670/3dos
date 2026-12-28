@@ -26,6 +26,9 @@ SLOTS = {BASE: LIMIT, MENU: BOOT - MENU}
 BLOCK = 512
 VERSION = 4
 HEADER_SIZE = 64 * 1024
+RESOURCES = struct.Struct("<4sIII")
+RESOURCE = struct.Struct("<32sIIII")
+MAX_RESOURCES = 1024
 ICON_MAGIC = b"D3I1"
 ICON_SIDE = 24
 ICON_BYTES = 2 * ICON_SIDE**2
@@ -224,7 +227,7 @@ def parse_header(data):
             raise ValueError("Invalid 3DOX icon CRC")
     elif any(data[40:48]):
         raise ValueError("Invalid 3DOX icon descriptor")
-    if size + HEADER_SIZE != len(data):
+    if size + HEADER_SIZE > len(data):
         raise ValueError("Invalid 3DOX payload length")
     segments = tuple(
         Segment(*SEGMENT.unpack_from(data, TABLE + i * stride)) for i in range(count)
@@ -232,6 +235,55 @@ def parse_header(data):
     header = Header(base, size, crc, segments)
     validate_segments(header)
     return header
+
+
+def resources(data):
+    """List the ResourceFS behind the payload as {name: (offset, size)}."""
+    start = HEADER_SIZE + parse_header(data).size
+    start += -start % BLOCK
+    if start >= len(data):
+        return {}
+    magic, count, crc, reserved = RESOURCES.unpack_from(data, start)
+    entries = data[start + RESOURCES.size :][: count * RESOURCE.size]
+    if magic != b"D3RS" or reserved or zlib.crc32(entries) != crc:
+        raise ValueError("Invalid ResourceFS directory")
+    found = {}
+    for name, offset, size, crc, _ in RESOURCE.iter_unpack(entries):
+        if offset + size > len(data) or zlib.crc32(data[offset : offset + size]) != crc:
+            raise ValueError("Invalid ResourceFS entry")
+        found[name.rstrip(b"\0").decode()] = (offset, size)
+    return found
+
+
+def add_resources(data, files):
+    """Append (name, bytes) pairs. Every file starts at a sector of its own."""
+    if resources(data):
+        raise ValueError("The 3DOX already has a ResourceFS")
+    names = [name.encode() for name, _ in files]
+    if len(set(names)) != len(names) or len(names) > MAX_RESOURCES:
+        raise ValueError("Resource names must be unique")
+    out = bytearray(data[: HEADER_SIZE + parse_header(data).size])
+    out.extend(bytes(-len(out) % BLOCK))
+    offset = len(out) + RESOURCES.size + len(files) * RESOURCE.size
+    entries, body = bytearray(), bytearray()
+    for name, (_, blob) in zip(names, files):
+        if not name or len(name) > 31 or b"/" in name:
+            raise ValueError(f"Invalid resource name {name!r}")
+        body.extend(bytes(-(offset + len(body)) % BLOCK))
+        entries.extend(
+            RESOURCE.pack(name, offset + len(body), len(blob), zlib.crc32(blob), 0)
+        )
+        body.extend(blob)
+    out.extend(RESOURCES.pack(b"D3RS", len(files), zlib.crc32(entries), 0))
+    return bytes(out + entries + body)
+
+
+def read_resources(args):
+    files = []
+    for arg in args:
+        name, _, path = arg.partition("=")
+        files.append((name, read_file(Path(path or name))))
+    return files
 
 
 def image_base(data):
@@ -246,7 +298,7 @@ def check(data):
             if any(data[cursor : seg.offset]):
                 raise ValueError("Nonzero segment padding")
             cursor = seg.offset + seg.file_size
-    if zlib.crc32(memoryview(data)[HEADER_SIZE:]) != header.crc:
+    if zlib.crc32(memoryview(data)[HEADER_SIZE : HEADER_SIZE + header.size]) != header.crc:
         raise ValueError("3DOX payload CRC mismatch")
     return header.size, header.crc
 
@@ -549,6 +601,8 @@ def upload(dev, data, run=True, *, debug=False):
     # Only the boot descriptor crosses USB. The icon and padding stay on the host.
     dev.write(data[:BLOCK])
     wait_for(dev, 2)
+    # A ResourceFS stays on the card, too.
+    data = data[: HEADER_SIZE + size]
     for i in range(HEADER_SIZE, len(data), 16384):
         chunk = data[i : i + 16384]
         dev.write(chunk + bytes(-len(chunk) % BLOCK))
@@ -1188,7 +1242,19 @@ def debug_command(dev, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
+    p = actions.add_parser(
+        "bundle", help="Add a ResourceFS to a finished 3DOX, for example other 3DOX files"
+    )
+    p.add_argument("image", type=Path)
+    p.add_argument("output", type=Path)
+    p.add_argument("resource", nargs="+", metavar="NAME=FILE")
     p = actions.add_parser("pack", help="Wrap a flat fixed-address ARM binary")
+    p.add_argument(
+        "--resource",
+        action="append",
+        metavar="NAME=FILE",
+        help="Add a file to the ResourceFS behind the program",
+    )
     p.add_argument("binary", type=Path)
     p.add_argument(
         "--menu",
@@ -1230,6 +1296,11 @@ def main():
         not math.isfinite(args.reconnect) or args.reconnect < 0
     ):
         parser.error("--reconnect requires a finite nonnegative interval")
+    if args.action == "bundle":
+        data = add_resources(read_file(args.image), read_resources(args.resource))
+        args.output.write_bytes(data)
+        print(f"{args.output}  {len(data)} bytes")
+        return
     if args.action == "pack":
         if args.binary.resolve() == args.output.resolve():
             raise ValueError("Input and output must differ")
@@ -1254,6 +1325,8 @@ def main():
                 base=MENU if args.menu else BASE,
                 icon=bitmap,
             )
+        if args.resource:
+            data = add_resources(data, read_resources(args.resource))
         args.output.write_bytes(data)
         print(f"{args.output}  {len(data)} bytes")
         return
@@ -1278,6 +1351,8 @@ def main():
             )
         if data[40:44] == ICON_MAGIC:
             print("Icon 24x24, ARGB1555")
+        for name, (offset, size) in resources(data).items():
+            print(f"RESFS   file {offset:#010x} + {size:#x}  {name}")
         if args.action == "info":
             return
     with Transport() as dev:

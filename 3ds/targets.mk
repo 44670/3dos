@@ -200,7 +200,7 @@ $(OUT)/stdio.elf: 3ds/tests/stdio.c $(D3_FILES) $(RULES)
 
 $(OUT)/scratch.elf: D3_CFLAGS += -O3
 COMPUTE_TESTS := $(OUT)/mp $(OUT)/threads $(OUT)/preempt
-$(OUT)/fbbench.elf $(addsuffix .elf,$(COMPUTE_TESTS)) $(OUT)/scratch.elf $(OUT)/cadence.elf: $(OUT)/%.elf: 3ds/tests/%.c $(D3_FILES) $(RULES)
+$(OUT)/fbbench.elf $(addsuffix .elf,$(COMPUTE_TESTS)) $(OUT)/scratch.elf $(OUT)/cadence.elf $(OUT)/resfs.elf: $(OUT)/%.elf: 3ds/tests/%.c $(D3_FILES) $(RULES)
 	$(D3_LINK)
 
 # Link a Rust game directly with crt0 and the FatFs boundary. No libc.
@@ -216,7 +216,7 @@ $(addsuffix .elf,$(RUST_EXAMPLES)): $(OUT)/%.elf: $(D3_FILES) $(SDK_FAT_OBJS) $(
 	    $(D3_START) -Wl,--start-group $(CARGO_TARGET_DIR)/$(ARM11)/release/examples/lib$*.a \
 	    $(SDK_FAT_OBJS) -lgcc -Wl,--end-group -o $@
 
-C_TESTS := $(OUT)/stdio $(OUT)/fbbench $(COMPUTE_TESTS) $(OUT)/scratch $(OUT)/cadence
+C_TESTS := $(OUT)/stdio $(OUT)/fbbench $(COMPUTE_TESTS) $(OUT)/scratch $(OUT)/cadence $(OUT)/resfs
 $(addsuffix .bin,$(C_TESTS) $(RUST_EXAMPLES)): $(OUT)/%.bin: $(OUT)/%.elf
 	$(CROSS)objcopy -O binary $< $@
 
