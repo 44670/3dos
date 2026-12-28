@@ -693,6 +693,8 @@ if (d3_debug_readline(line, sizeof(line)) > 0) {
 python3 3ds/tools/d3ox.py status
 python3 3ds/tools/d3ox.py reload build/hello.3dox
 python3 3ds/tools/d3ox.py logs
+python3 3ds/tools/d3ox.py profile --elf build/hello.elf
+python3 3ds/tools/d3ox.py profile --stall -o build/stall.csv
 python3 3ds/tools/d3ox.py pause
 python3 3ds/tools/d3ox.py regs --elf build/hello.elf
 python3 3ds/tools/d3ox.py read 0x20100000 64
@@ -702,6 +704,10 @@ python3 3ds/tools/d3ox.py reset
 ```
 
 Build the matching ELF locally for address resolution. Without `--elf`, `regs` displays raw ARM register values. Use `logs -f` to follow the rolling 4 KiB debug buffer. `d3_debug_log` appends the supplied text, including any newline.
+
+[Core 0 profiling](../docs/USB_DEBUG.md#profile-core-0) requires the USB debug SDK, a matching FIRM monitor and a live debug session. The SDK tracks input checks and scheduling in 16 bytes of private state. The monitor keeps the sample buffers in reserved FCRAM. Ordinary SDK builds contain no sampling hooks or profiling state. A debugger pause resets the input deadline.
+
+For `D3_DEBUG=1` with `D3_WIRELESS=wifi`, `3dos.mk` also wraps `d3_net_poll` to track network polling. Custom debug links can pass `--wrap=d3_net_poll` to the linker and group the SDK and Wi-Fi archives together. Keep the same radio archive for both builds.
 
 `read ADDRESS LENGTH -o dump.bin` saves raw bytes. `write ADDRESS --hex "01 02"` and `write ADDRESS --file data.bin` write and verify blocks of at most 64 bytes. Use the correct address from your current link map. The monitor allows reads from either image slot and VRAM. It rejects ordinary writes to read-only memory. Use [`--unlock-ro`](../docs/USB_DEBUG.md#patch-read-only-memory) for one edit to the current image's code or constants. The inactive menu, page tables and private SDK state remain protected. The boot and service region is inaccessible. Larger writes are not atomic. Memory, register and screenshot commands temporarily pause a running app and preserve an existing pause. A pause mutes the mixer while hardware timers and sound channels keep advancing.
 

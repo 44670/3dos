@@ -93,8 +93,12 @@ pub(crate) fn process_events() {
         return;
     }
     #[cfg(feature = "usb-debug")]
-    crate::debug::foreground_poll();
+    let exit = crate::debug::foreground_poll();
     check_power();
+    #[cfg(feature = "usb-debug")]
+    if exit {
+        finish(false);
+    }
 }
 
 fn check_power() {

@@ -23,6 +23,8 @@ Run `make test` for the SDK, both boot paths and the browser. The [shutdown test
 
 To check the FIRM monitor with a client that never polls, build `make build/irq_only.3dox`. The [assembly program](irq_only.S) installs its vectors, calls INIT and spins. In a USB debug session use `:pause`, `:regs` and `:reset`. A standalone launch has no exit path.
 
+The [profile tests](test_profile.py) inject PPI 30 into the compiled SDK and read both sample streams over virtual USB. They cover the two timer rates, clock wrap, masked ticks, pause and resume, the exit chord, thread IDs, ELF lookup and CSV export. A [poll-only client](profile.c) links the same simulated network archive in debug and ordinary builds.
+
 ## Preallocated saves
 
 [The save tests](test_save.py) run the actual SDK on ARM11 with disposable

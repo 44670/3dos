@@ -292,6 +292,9 @@ Debug requests use EP0. Tagged requests use the loader cookie and index. For add
 | Patch code or constants | 0x40 | 0x5E | Address | 1–64 bytes within a single 4 KiB page |
 | Capture barrier | 0x40 | 0x5F | Tag | None |
 | Read barrier report | 0xC0 | 0x5F | Tag | 64 bytes |
+| Capture live profile | 0x40 | 0x60 | Tag | None |
+| Read live or stall report | 0xC0 | 0x60 or 0x61 | Tag | 40 bytes |
+| Read live or stall rows | 0xC0 | 0x60 or 0x61 | First row, zero-based | 32 or 64 bytes |
 
 A [barrier capture](docs/USB_DEBUG.md#check-the-new-3ds-barrier) samples the next four active timer ticks. The report begins with four little-endian u32 values for state (0 off, 1 arming, 2 failed, 3 suspended, 4 active), PWM register, raw GPIO3 bit 11 and sample count. Each sample contains a u32 microsecond timestamp, u32 requested mask, u16 output latch and u16 pin levels. A failed read returns `0xFFFF` for that field. No diagnostic I2C reads occur between captures.
 
@@ -306,6 +309,36 @@ Framebuffer reports start with the selected RGB565 top and bottom addresses. The
 On stop code 5 the monitor saves the final framebuffer report, restores the 400-column 2D loader on both BGR8 VRAM pages and displays `APP EXITED`. The USB link and debug session stay live. The host can still read the log and capture the application's RGB565 pages in FCRAM. The host tools validate a new image before issuing Reset and Begin. Exceptions and panics keep their fault indicators until an explicit reset or reload.
 
 Pause, Resume and Reset take effect on completion of their EP0 IN status packet. A new SETUP or a bus reset cancels any incomplete operation. A bus reset preserves the application and its pause state, then the monitor handles re-enumeration. The SDK can pass an in-image storage cleanup function as the third INIT argument. After a Reset acknowledgement, the monitor mutes CSND and calls this function for a running or paused client. It avoids re-entering a faulted program. A normally returned main already released its files. The monitor disables the debug timer, drains L1 and L2, disables L2, restores the 400-column 2D boot environment and reuses the existing DSpico link. It skips ARM9, SD and USB controller initialization. Reset does not power-cycle the console.
+
+### Profile snapshots
+
+After `INIT`, the debug SDK calls `PROFILE_BIND` (10) with a pointer to
+four private, aligned atomic u32 words in r1 and little-endian `D3P1` in
+r2. The words give the core 0 thread ID and the last input, scheduling
+and network poll timestamps. Zero indicates an unseen timestamp. The
+monitor returns 1 only if the USB timer and block are available. Older
+clients keep the existing `Init` layout and never start profiling.
+
+PPI 30 records the interrupted frame after servicing the barrier. The
+debug SDK reports a completed input gap of at least 500 ms through
+`PROFILE_INPUT_GAP` (11), passing the start and end timestamps. This
+catches gaps between ticks and avoids counting an ongoing stall twice.
+`FOREGROUND` returns 1 for a pending [exit request](docs/USB_DEBUG.md#profile-core-0).
+
+The live and stall streams each have two 128-row banks in the reserved
+FIRM region, 16 KiB in total. Live capture swaps banks after EP0 status
+acknowledgement. The stall stream swaps automatically on the first
+observation of each missed deadline. A snapshot stays readable while
+the other bank records. No rows from a previous launch are published.
+
+The report uses `<4s9I` with magic `D3P1`, session number, snapshot
+number, row count, period in microseconds, stall threshold in microseconds,
+peak tick interval, peak input gap, stall count and exit request flag.
+Read rows oldest first. Each `<8I` row contains time, PC, LR, SP, thread
+ID, input age, scheduler age and network poll age. Times and ages are
+wrapping microseconds. An unknown age is `0xFFFFFFFF`. Recheck the session
+number, snapshot number and count after reading the rows. A change
+invalidates the transfer.
 
 ### Console transactions
 

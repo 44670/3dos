@@ -32,8 +32,8 @@ D3_PACK := $(D3_SDK)/tools/d3ox.py
 D3_TARGET := $(D3_OUT)/$(D3_APP)
 D3_LINK = $(CROSS)gcc $(D3_FLAGS) $(CPPFLAGS) $(D3_CFLAGS) -nostdlib \
     -Wl,-z,noexecstack,--gc-sections,--defsym=D3_MENU=$(D3_MENU),-T$(D3_SCRIPT),-Map,$(@:.elf=.map) $(D3_START) \
-    $(filter %.c %.o,$(filter-out $(D3_START),$^)) $(D3_LDLIBS) \
-    -Wl,--start-group $(D3_LIB) -lc -lgcc -Wl,--end-group -o $@
+    $(filter %.c %.o,$(filter-out $(D3_START),$^)) \
+    -Wl,--start-group $(D3_LDLIBS) $(D3_LIB) -lc -lgcc -Wl,--end-group -o $@
 
 .PHONY: d3app d3-check-options usb console
 d3app: $(D3_TARGET).3dox
@@ -76,6 +76,10 @@ endif
 HOSTAP ?= $(D3_WIFI_DEPS)/wpa_supplicant-2.12.2
 WOLF ?= $(D3_WIFI_DEPS)/wolfssl
 include $(D3_WIRELESS_ROOT)/wireless.mk
+ifeq ($(D3_DEBUG),1)
+# The SDK wrapper references the radio archive again inside the link group.
+$(D3_TARGET).elf: override D3_LDLIBS += -Wl,--wrap=d3_net_poll
+endif
 else ifneq ($(D3_WIRELESS),none)
 $(error D3_WIRELESS must be none or wifi)
 endif

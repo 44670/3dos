@@ -3,6 +3,7 @@
 """Pack a fixed-address ARM11 image or send it to a 3DOS DSpico loader."""
 
 import argparse
+import csv
 import ctypes as ct
 import math
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import time
 import zlib
+from collections import Counter
 from contextlib import contextmanager
 from ctypes.util import find_library
 from pathlib import Path
@@ -50,7 +52,10 @@ STATUS, BEGIN, EXECUTE = 0x50, 0x51, 0x52
 DEBUG_EXECUTE, PAUSE, RESUME, RESET = 0x53, 0x54, 0x55, 0x56
 LOG, READ, WRITE, REGS, DISPLAYS = 0x57, 0x58, 0x59, 0x5A, 0x5B
 CONSOLE_INFO, CONSOLE_LINE, PATCH_RO, BARRIER = 0x5C, 0x5D, 0x5E, 0x5F
+PROFILE, STALL_PROFILE = 0x60, 0x61
 CONSOLE_REPORT = struct.Struct("<4sHHIIII")
+PROFILE_REPORT = struct.Struct("<4s9I")
+PROFILE_ROW = struct.Struct("<8I")
 DEBUG_HEADER = b"D3DB\x02\0\0\0"
 LOG_SIZE = 4096
 RUNNING, PAUSED, STOPPED = 5, 6, 7
@@ -298,7 +303,10 @@ def check(data):
             if any(data[cursor : seg.offset]):
                 raise ValueError("Nonzero segment padding")
             cursor = seg.offset + seg.file_size
-    if zlib.crc32(memoryview(data)[HEADER_SIZE : HEADER_SIZE + header.size]) != header.crc:
+    if (
+        zlib.crc32(memoryview(data)[HEADER_SIZE : HEADER_SIZE + header.size])
+        != header.crc
+    ):
         raise ValueError("3DOX payload CRC mismatch")
     return header.size, header.crc
 
@@ -911,6 +919,7 @@ class DebugConsole:
             print(
                 "Plain text goes to the application. Use :: for a leading colon.\n"
                 ":status  :pause  :resume  :regs [--elf FILE]  :barrier  :screen top|bottom|right FILE\n"
+                ":profile [--stall] [--elf FILE] [-o FILE.csv]\n"
                 ":read ADDRESS LENGTH  :write ADDRESS --hex BYTES [--unlock-ro]  :reset\n"
                 ":ls [REMOTE]  :push LOCAL REMOTE  :pull REMOTE LOCAL  (replace the active app)\n"
                 ":reload [FILE]  :restart  :quit",
@@ -962,6 +971,13 @@ class DebugConsole:
                 return
 
 
+def addr2line():
+    return (
+        Path(os.environ.get("DEVKITARM", "/opt/devkitpro/devkitARM"))
+        / "bin/arm-none-eabi-addr2line"
+    )
+
+
 def show_regs(dev, elf):
     with halted(dev):
         raw = fetch(dev, REGS, 0, 72)
@@ -976,11 +992,9 @@ def show_regs(dev, elf):
             )
         )
     if elf:
-        tool = (
-            Path(os.environ.get("DEVKITARM", "/opt/devkitpro/devkitARM"))
-            / "bin/arm-none-eabi-addr2line"
+        proc = subprocess.run(
+            [addr2line(), "-afe", elf, hex(pc), hex(lr & ~1)], check=False
         )
-        proc = subprocess.run([tool, "-afe", elf, hex(pc), hex(lr & ~1)], check=False)
         if proc.returncode:
             raise OSError("Could not resolve these addresses")
 
@@ -1099,6 +1113,137 @@ def show_barrier(dev):
         previous = time_us
 
 
+class ProfileInfo(NamedTuple):
+    generation: int
+    serial: int
+    count: int
+    period_us: int
+    stall_us: int
+    max_tick_us: int
+    max_input_us: int
+    stalls: int
+    exit_requested: int
+
+
+class ProfileSample(NamedTuple):
+    time_us: int
+    pc: int
+    lr: int
+    sp: int
+    thread: int
+    input_age_us: int | None
+    yield_age_us: int | None
+    net_poll_age_us: int | None
+
+
+def profile_info(dev, op):
+    data = dev.control(op, COOKIE, PROFILE_REPORT.size)
+    if len(data) != PROFILE_REPORT.size or data[:4] != b"D3P1":
+        raise OSError("Unknown USB profile format")
+    info = ProfileInfo(*PROFILE_REPORT.unpack(data)[1:])
+    if (
+        info.count > 128
+        or not info.period_us
+        or not info.stall_us
+        or info.exit_requested > 1
+    ):
+        raise OSError("Invalid USB profile report")
+    return info
+
+
+def read_profile(dev, *, stall=False):
+    """Read an immutable bank without stopping the application or its timer."""
+    session(dev)
+    op = STALL_PROFILE if stall else PROFILE
+    try:
+        if not stall:
+            dev.request(PROFILE)
+        info = profile_info(dev, op)
+    except USBLinkError:
+        raise
+    except OSError as error:
+        raise OSError(
+            f"{error}. Profiling requires an updated FIRM, D3_DEBUG=1 and an available debug timer"
+        ) from error
+    rows = []
+    for start in range(0, info.count, 2):
+        size = min(2, info.count - start) * PROFILE_ROW.size
+        data = dev.control(op, start, size)
+        if len(data) != size:
+            raise OSError("Short USB profile packet")
+        for *fields, a, b, c in PROFILE_ROW.iter_unpack(data):
+            ages = (None if n == 0xFFFFFFFF else n for n in (a, b, c))
+            rows.append(ProfileSample(*fields, *ages))
+    # A new stall or a handoff can replace the snapshot between packets.
+    # Session maxima may advance without invalidating the recorded rows.
+    if profile_info(dev, op)[:3] != info[:3]:
+        raise OSError("Profile changed while reading. Capture it again.")
+    return info, rows
+
+
+def profile_symbols(elf, rows):
+    if not elf or not rows:
+        return {}
+    addresses = sorted({r.pc & ~1 for r in rows})
+    proc = subprocess.run(
+        [addr2line(), "-Cfe", elf],
+        check=False,
+        input="".join(f"{pc:#x}\n" for pc in addresses),
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    lines = proc.stdout.splitlines()
+    if proc.returncode or len(lines) != 2 * len(addresses):
+        raise OSError("Could not resolve profile addresses")
+    return dict(zip(addresses, zip(lines[::2], lines[1::2])))
+
+
+def show_profile(dev, args):
+    if args.elf and args.output and args.elf.resolve() == args.output.resolve():
+        raise ValueError("Output would overwrite the linked ELF")
+    info, rows = read_profile(dev, stall=args.stall)
+    kind = "Stall" if args.stall else "Live"
+    print(f"{kind} #{info.serial}  {info.count} samples  period {info.period_us} us")
+    print(
+        f"Session peaks  input gap {info.max_input_us} us  tick gap {info.max_tick_us} us  "
+        f"stalls {info.stalls} (>= {info.stall_us} us)"
+    )
+    if info.exit_requested:
+        print("Foreground exit requested")
+    symbols = profile_symbols(args.elf, rows)
+    if args.output:
+        # Even an empty capture replaces a previous trace with a fresh header.
+        with args.output.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.writer(stream)
+            writer.writerow((*ProfileSample._fields, "function", "source"))
+            for row in rows:
+                location = symbols.get(row.pc & ~1, ("", ""))
+                registers = (hex(row.pc), hex(row.lr), hex(row.sp))
+                writer.writerow((row.time_us, *registers, *row[4:], *location))
+    if not rows:
+        if args.stall and not info.stalls:
+            print("No input stall recorded")
+        else:
+            print("No timer samples recorded")
+        return
+    last = rows[-1]
+    print(
+        f"Last  PC {last.pc:08x}  LR {last.lr:08x}  SP {last.sp:08x}  thread {last.thread}"
+    )
+    peaks = [
+        max((a for a in ages if a is not None), default="-")
+        for ages in zip(*(r[5:] for r in rows))
+    ]
+    print(f"Peak age (us)  input {peaks[0]}  yield {peaks[1]}  net poll {peaks[2]}")
+    hits = Counter()
+    for row in rows:
+        name, _ = symbols.get(row.pc & ~1, ("??", ""))
+        hits[name if name != "??" else f"{row.pc:#010x}"] += 1
+    for name, n in hits.most_common(10):
+        label = name if len(name) <= 110 else name[:107] + "..."
+        print(f"{n:4d}  {n / len(rows):6.1%}  {label}")
+
+
 def number(value):
     return int(value, 0)
 
@@ -1161,6 +1306,16 @@ def debug_actions(actions, interactive=False):
     actions.add_parser(
         "barrier", help="Sample four New 3DS barrier phases without pausing"
     )
+    p = actions.add_parser(
+        "profile", help="Inspect core 0 samples from a USB debug build"
+    )
+    p.add_argument("--stall", action="store_true", help="Read the last input stall")
+    p.add_argument(
+        "--elf", type=Path, help="Resolve PCs with the matching application ELF"
+    )
+    p.add_argument(
+        "-o", "--output", type=Path, help="Save chronological samples as CSV"
+    )
     p = actions.add_parser("regs", help="Show ARM11 registers at a pause or exception")
     p.add_argument("--elf", type=Path)
     p = actions.add_parser("read", help="Read application memory or VRAM")
@@ -1216,6 +1371,8 @@ def debug_command(dev, args):
         print(f"Verified {len(data)} bytes at {args.address:#x}")
     elif args.action == "barrier":
         show_barrier(dev)
+    elif args.action == "profile":
+        show_profile(dev, args)
     elif args.action == "regs":
         show_regs(dev, args.elf)
     elif args.action == "screen":
@@ -1243,7 +1400,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     p = actions.add_parser(
-        "bundle", help="Add a ResourceFS to a finished 3DOX, for example other 3DOX files"
+        "bundle",
+        help="Add a ResourceFS to a finished 3DOX, for example other 3DOX files",
     )
     p.add_argument("image", type=Path)
     p.add_argument("output", type=Path)

@@ -54,3 +54,18 @@ pub const BARRIER_STOP: usize = 0;
 pub const BARRIER_START: usize = 1;
 pub const BARRIER_STATUS: usize = 2;
 pub const BARRIER_SET_POSITION: usize = 3;
+
+// Separate from INIT so either side can predate profiling. Only the USB
+// debug SDK registers this block. The monitor reads it on core 0.
+pub const PROFILE_BIND: u32 = 10;
+pub const PROFILE_INPUT_GAP: u32 = 11;
+pub const PROFILE_VERSION: u32 = u32::from_le_bytes(*b"D3P1");
+pub const PROFILE_STALL_US: u32 = 500_000;
+
+#[repr(C)]
+pub struct Progress {
+    pub thread: core::sync::atomic::AtomicU32,
+    pub input: core::sync::atomic::AtomicU32,
+    pub yielded: core::sync::atomic::AtomicU32,
+    pub network: core::sync::atomic::AtomicU32,
+}

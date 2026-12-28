@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! USB monitor in the first FCRAM megabyte. Active only for debug launches.
 mod link;
+mod profile;
 mod usb;
 
 use crate::{audio, debug_abi::*, hw::*, image, power, service};
@@ -209,8 +210,15 @@ unsafe extern "C" fn __d3_dispatch(op: u32, data: usize, len: usize) -> i32 {
             let out = unsafe { core::slice::from_raw_parts_mut(data as *mut u8, len) };
             with_session(|session| session.readline(out))
         }
-        FOREGROUND => {
-            with_session(|session| session.handling_line = false);
+        FOREGROUND => with_session(|session| {
+            session.handling_line = false;
+            i32::from(session.profile.exit_requested)
+        }),
+        PROFILE_BIND if service::requested(service::USB) => {
+            with_session(|session| i32::from(session.bind_profile(data, len)))
+        }
+        PROFILE_INPUT_GAP => {
+            with_session(|session| session.profile.end_gap(data as u32, len as u32));
             0
         }
         CAN_SWITCH => with_session(|session| i32::from(session.can_switch(data != 0))),
@@ -298,7 +306,10 @@ extern "C" fn __d3_service(frame: &Frame) {
 #[unsafe(no_mangle)]
 extern "C" fn __d3_irq(frame: &Frame) {
     if service::interrupt() && active() {
-        with_session(Session::sample_barrier);
+        with_session(|session| {
+            session.sample_barrier();
+            session.profile.sample(frame);
+        });
         __d3_service(frame);
     }
 }

@@ -139,6 +139,8 @@ fn hid_keys() -> u16 {
 #[unsafe(no_mangle)]
 pub extern "C" fn d3_3ds_peek_buttons() -> u64 {
     hw::core0();
+    #[cfg(feature = "usb-debug")]
+    crate::debug::input(None);
     crate::input::buttons(hid_keys())
 }
 
@@ -156,6 +158,8 @@ pub extern "C" fn d3_process_events_and_scan_input() -> Input {
             load_sticks(s);
         }
         let now = hw::now();
+        #[cfg(feature = "usb-debug")]
+        crate::debug::input(Some(now));
         let keys = hid_keys();
         // Latch every controller before the final touchscreen FIFO read.
         if let Some(extra) = &mut s.extra {

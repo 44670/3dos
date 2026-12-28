@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! EP0 debug protocol. No endpoint is reopened during a normal handoff.
 use super::link::{Transfer, command, event, receive, send};
-use super::{Frame, reset};
+use super::{Frame, profile, reset};
 use crate::{
     audio,
     debug_abi::{DetachSd, Init},
@@ -42,6 +42,7 @@ enum Pending {
     ConsoleData(usize),
     ConsoleAck,
     CaptureBarrier,
+    CaptureProfile,
 }
 
 pub struct Session {
@@ -66,6 +67,7 @@ pub struct Session {
     capture: bool,
     samples: usize,
     trace: [[u32; 3]; 4],
+    pub profile: profile::Profile,
 }
 
 impl Session {
@@ -96,7 +98,12 @@ impl Session {
             capture: false,
             samples: 0,
             trace: [[0; 3]; 4],
+            profile: profile::Profile::default(),
         }
+    }
+
+    pub fn bind_profile(&mut self, address: usize, version: usize) -> bool {
+        self.profile.bind(&self.config, address, version)
     }
 
     pub fn append(&mut self, bytes: &[u8]) {
@@ -316,6 +323,19 @@ impl Session {
                 return self.reply(&buf, n);
             }
             (0x40, 0x5f) if tagged && n == 0 => self.pending = Pending::CaptureBarrier,
+            (0x40, 0x60) if tagged && n == 0 && self.profile.enabled() => {
+                self.pending = Pending::CaptureProfile
+            }
+            (0xc0, 0x60 | 0x61) if self.profile.enabled() => {
+                let stall = req == 0x61;
+                if tagged && n == profile::REPORT_BYTES {
+                    return self.reply(&self.profile.report(stall, self.generation), n);
+                }
+                if n <= buf.len() && self.profile.read(stall, address, &mut buf[..n]) {
+                    return self.reply(&buf, n);
+                }
+                return self.stall();
+            }
             (0xc0, 0x5f) if tagged && n == 64 => {
                 let fields = crate::barrier::report()
                     .into_iter()
@@ -451,8 +471,10 @@ impl Session {
                     self.capture = !self.paused && crate::barrier::status() == 1;
                 }
                 Pending::Pause if n == 0 && !self.paused => self.pause(*frame),
+                Pending::CaptureProfile if n == 0 => self.profile.publish(),
                 Pending::Resume if n == 0 && self.paused && self.frame.cause == 0 => {
                     write16(MASTER, self.saved_audio);
+                    self.profile.resume();
                     self.paused = false;
                 }
                 Pending::Reset if n == 0 => {

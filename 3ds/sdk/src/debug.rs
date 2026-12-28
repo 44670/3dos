@@ -1,10 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Thin client for the FIRM monitor. No USB state or IRQ code lives here.
 use crate::{debug_abi::*, exec, hw};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[unsafe(link_section = ".bss.d3_private")]
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[unsafe(link_section = ".bss.d3_private")]
+static PROGRESS: Progress = Progress {
+    thread: AtomicU32::new(0),
+    input: AtomicU32::new(0),
+    yielded: AtomicU32::new(0),
+    network: AtomicU32::new(0),
+};
+
+fn profiling() -> bool {
+    PROGRESS.thread.load(Ordering::Relaxed) != 0
+}
+
+pub fn input(now: Option<u32>) {
+    if !profiling() {
+        return;
+    }
+    // Zero means unseen. Keep the common path local to the SDK.
+    let stamp = now.unwrap_or_else(hw::now) | 1;
+    let previous = PROGRESS.input.load(Ordering::Relaxed);
+    if previous != 0 && stamp.wrapping_sub(previous) >= PROFILE_STALL_US {
+        // A gap can end between two ticks, or entirely under an IRQ mask.
+        // Publish the new stamp and close the interval as one operation.
+        hw::without_irq(|| {
+            PROGRESS.input.store(stamp, Ordering::Relaxed);
+            dispatch(PROFILE_INPUT_GAP, previous as usize, stamp as usize);
+        });
+    } else {
+        PROGRESS.input.store(stamp, Ordering::Relaxed);
+    }
+}
+
+pub fn scheduled(thread: u32, now: u32) {
+    if profiling() {
+        PROGRESS.thread.store(thread, Ordering::Relaxed);
+        PROGRESS.yielded.store(now | 1, Ordering::Relaxed);
+    }
+}
+
+// Link this wrapper only for debug Wi-Fi clients. It also works with the
+// prebuilt radio archive, which is identical in both SDK configurations.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __wrap_d3_net_poll(fds: *mut core::ffi::c_void, count: i32, ms: i32) -> i32 {
+    unsafe extern "C" {
+        fn __real_d3_net_poll(fds: *mut core::ffi::c_void, count: i32, ms: i32) -> i32;
+    }
+    hw::core0();
+    if profiling() {
+        PROGRESS.network.store(hw::now() | 1, Ordering::Relaxed);
+    }
+    unsafe { __real_d3_net_poll(fds, count, ms) }
+}
 
 unsafe extern "C" {
     static __d3_l1: u8;
@@ -51,7 +103,17 @@ pub fn init(gate: u32, size: u32, crc: u32) {
     let ready = dispatch(INIT, (&raw const config).addr(), detach as usize) == 1;
     ACTIVE.store(ready, Ordering::Release);
     if ready {
-        hw::without_irq(hw::dim_usb);
+        hw::without_irq(|| {
+            hw::dim_usb();
+            if dispatch(
+                PROFILE_BIND,
+                (&raw const PROGRESS).addr(),
+                PROFILE_VERSION as usize,
+            ) == 1
+            {
+                PROGRESS.thread.store(1, Ordering::Relaxed);
+            }
+        });
     }
 }
 
@@ -74,11 +136,13 @@ pub fn poll() {
     }
 }
 
-pub fn foreground_poll() {
+pub fn foreground_poll() -> bool {
     if active() {
-        call(FOREGROUND, 0, 0);
+        let exit = call(FOREGROUND, 0, 0) == 1;
         poll();
+        return exit;
     }
+    false
 }
 
 pub fn handoff_entry(local_io: bool) -> Option<u32> {

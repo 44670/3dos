@@ -62,6 +62,52 @@ no unique launch identifier, so a fresh run of an identical image can be
 indistinguishable if the cursor also matches. This option only retries
 status and log reads. It never repeats a command or resets the application.
 
+### Profile core 0
+
+Use an [updated FIRM](#update-the-usb-monitor) and an SDK application
+rebuilt with `D3_DEBUG=1`. Start it with `reload` or `console`. Sampling
+requires the debug timer. A standalone launch or a polling-only session
+has no profiler.
+
+```sh
+python3 3ds/tools/d3ox.py profile --elf build/hello.elf
+python3 3ds/tools/d3ox.py profile --stall --elf build/hello.elf -o build/stall.csv
+```
+
+In the console use `:profile` and `:profile --stall` with the same options.
+The live command takes up to 128 samples since the previous capture, about
+1.28 seconds at 10 ms per tick. A request with no new samples returns the
+previous snapshot. USB reads leave the application and timer running.
+
+`--stall` reads a separate snapshot taken when input goes unchecked for
+500 ms. It survives recovery and live captures until the next stall or
+application launch. A gap that ends between ticks is recorded when input
+resumes. If interrupts were masked, there may be no samples during the gap.
+Use the peak tick interval to spot late interrupts. An intentional debugger
+pause discards the unfinished interval. Monitoring starts at the first
+input check and restarts at the first check after resume.
+
+Use the exact application ELF to group samples by function. Without symbols,
+the tool counts individual PCs. Percentages are shares of observed samples.
+The CSV gives the wrapping microsecond clock, PC, LR, SP, cooperative thread
+ID and time since each of the following events on core 0.
+
+- A full input scan or a physical button peek.
+- A scheduling decision after yield, sleep, join or thread exit.
+- Entry to a wrapped `d3_net_poll()` call. This includes time spent inside it.
+
+An empty age means the event has not been seen. Session peaks include
+sampled input ages and completed gaps of at least 500 ms. A large input
+age with regular ticks means the timer kept running while the application
+went without checking buttons. Compare the other ages and PCs to investigate.
+
+During a stall, hold **L + R + START + SELECT** together for two more
+seconds to request a normal exit. Only the next foreground input scan or
+console poll can start cleanup. The interrupt never runs an application
+callback. If the foreground cannot recover, collect the profile and use
+`reset` while the monitor can still service USB. A lockup that blocks
+interrupts and foreground polls can also block USB.
+
 ### Check the New 3DS barrier
 
 Run `python3 3ds/tools/d3ox.py barrier` or `:barrier` in a live debug session. The command keeps the application running. For each of four consecutive PPI 30 interrupts, compare the requested mask with the [expander](https://www.ti.com/lit/ds/symlink/tca6416a.pdf) output latch and input pins. With a fixed viewing position the low 13 bits alternate between `0x0E0F` and `0x11F0` about 10 ms apart. The readback covers the digital pins only.

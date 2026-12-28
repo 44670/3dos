@@ -204,7 +204,10 @@ mod arm {
         let (previous, next) = queue(|q| {
             let previous = q.current;
             loop {
-                if let Some(index) = q.next(hw::now()) {
+                let now = hw::now();
+                if let Some(index) = q.next(now) {
+                    #[cfg(feature = "usb-debug")]
+                    crate::debug::scheduled(q.threads[index].id, now);
                     return (previous, index);
                 }
                 core::hint::spin_loop();
