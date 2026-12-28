@@ -409,6 +409,28 @@ pub extern "C" fn present_ready() -> bool {
     ffi::video(Video::ready)
 }
 
+/// Seed both back buffers from the last CPU frame before drawing an overlay.
+/// Skip the unused right eye in mono mode. Never read GPU-owned VRAM.
+#[unsafe(export_name = "d3_3ds_copy_front_to_back")]
+pub extern "C" fn copy_front_to_back() -> bool {
+    ffi::video(|v| {
+        let front = v.back ^ 1;
+        if v.borrowed || !v.ready() || v.vram_pages & (1 << front) != 0 {
+            return false;
+        }
+        // The two slots are disjoint. Both LCDs have latched the front
+        // slot and only core 0 can change the back slot or the top mode.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                page_base(front) as *const u8,
+                page_base(v.back) as *mut u8,
+                BOTTOM_BYTES + v.mode.top_bytes(),
+            );
+        }
+        true
+    })
+}
+
 /// Submit the CPU pages (all null) or the same VRAM pages as gpu::present.
 /// # Safety
 /// Keep both sets of pages intact until present_ready returns true.

@@ -240,6 +240,10 @@ bool d3_3ds_gpu_present(const d3_color *top, const d3_color *right,
 bool d3_3ds_present_async(const d3_color *top, const d3_color *right,
                           const d3_color *bottom);
 bool d3_3ds_present_ready(void);
+/* Copy both visible CPU screens into the back buffers without presenting.
+ * Includes the right eye in stereo. Returns false while a swap or framebuffer
+ * borrow is active, or when the displayed frame uses GPU pages. */
+bool d3_3ds_copy_front_to_back(void);
 /* True when the previous swap has latched and the interval permits
  * queueing the next one. Drawing can resume as soon as ready is true. */
 bool d3_3ds_present_due(void);

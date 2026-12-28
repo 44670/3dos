@@ -67,6 +67,7 @@ At 60 Hz, budget **16.7 ms** per frame. Wide and stereo modes each double the up
 
 - **Draw and blend directly on the back page.** Use Rust `video::with_framebuffers` or C `d3_framebuffer`. For RGB565, index `x * 240 + 239 - y`. Visiting columns from bottom to top gives consecutive stores.
 - **Skip the clear** when replacing both screens. Reacquire pointers after every present or mode change. Partial updates must account for both alternating pages.
+- **Reuse a CPU frame** with Rust `video::copy_front_to_back()` or C `d3_3ds_copy_front_to_back()` before drawing an overlay. It copies both visible screens including the second eye in stereo. It returns false during a pending swap, a framebuffer borrow or VRAM scanout. Once both pages match, redraw only the overlay on subsequent frames.
 - **Present once.** The SDK writes back the visible ranges through L1 and active L2 before switching the LCD pages. It skips the unused eye in mono. No manual flush or VRAM copy is needed.
 - **For row-major games**, rotate once with `video::copy_rgb565` or an opaque full-screen `d3_blit` at (0, 0). Use a separate, 4-byte-aligned source. Same-core reads need no source clean.
 - **Avoid per-pixel blending in uncached VRAM.** An uncached load waits for the [ARM11 store buffer](https://documentation-service.arm.com/static/5e8e1e0388295d1e18d368b2#page=285) to drain. Interleaving a load with every store repeats the wait.

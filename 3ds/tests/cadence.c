@@ -21,6 +21,30 @@ static bool notes(bool published) {
     return true;
 }
 
+static bool copy_frame(void) {
+    const d3_color top = D3_RGB(12, 30, 48);
+    const d3_color bottom = D3_RGB(20, 44, 56);
+    d3_3ds_begin_frame(top, bottom);
+    if (!d3_present())
+        return false;
+    d3_3ds_begin_frame(0, 0);
+    uint32_t start = d3_time_us();
+    if (!d3_3ds_copy_front_to_back())
+        return false;
+    uint32_t elapsed = d3_time_us() - start;
+    for (unsigned screen = D3_TOP; screen <= D3_BOTTOM; ++screen) {
+        d3_color *pixels = d3_framebuffer(screen);
+        unsigned count = d3_screen_width(screen) * D3_HEIGHT;
+        if (!pixels || !count)
+            return false;
+        for (unsigned i = 0; i < count; ++i)
+            if (pixels[i] != (screen == D3_TOP ? top : bottom))
+                return false;
+    }
+    printf("Copied %lu-column CPU frame in %lu us\n", d3_screen_width(D3_TOP), elapsed);
+    return true;
+}
+
 static bool frames(unsigned interval, bool async, unsigned work) {
     if (!d3_3ds_set_swap_interval(interval) || !d3_present())
         return false;
@@ -56,9 +80,12 @@ static bool frames(unsigned interval, bool async, unsigned work) {
 int main(void) {
     uint32_t initial = d3_3ds_status();
     bool wide = d3_3ds_is_800_240_supported();
-    if (d3_brightness() || !d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD) ||
-        (wide && !d3_3ds_set_top_mode(D3_TOP_WIDE))) {
+    if (d3_brightness() || !d3_3ds_set_cpu_mode(D3_CPU_MODE_OLD)) {
         puts("FAIL: run under USB at minimum brightness");
+        return 1;
+    }
+    if (!copy_frame() || (wide && (!d3_3ds_set_top_mode(D3_TOP_WIDE) || !copy_frame()))) {
+        puts("FAIL: CPU frame copy");
         return 1;
     }
     printf("boot flags %lx, %lu Hz, L2 %u, width %lu, brightness %lu\n",
