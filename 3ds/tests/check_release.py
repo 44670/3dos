@@ -2,6 +2,7 @@
 """Boot the actual SD download on an empty console, with no sibling project."""
 
 import hashlib
+import os
 import struct
 import tempfile
 import unittest
@@ -177,15 +178,24 @@ class ReleaseTests(unittest.TestCase):
         l1 = launch(m)
         frame(m)
         self.assertEqual(m.a11.mem_read(BASE, 64), self.files[RACE][0x10000:0x10040])
-        # The game has a full read-only section before its mixed section.
+        # The default maps all 127 sections directly. A compact build can
+        # split only the section straddling the protection boundary.
         code, data = d3ox.parse_header(self.files[RACE]).segments[:2]
-        self.assertEqual(word(m.a11, l1 + 4 * (BASE >> 20)), BASE | 0x1940E)
-        self.assertEqual(data.address, (code.address + code.file_size + 4095) & ~4095)
-        mixed = word(m.a11, l1 + 4 * (data.address >> 20))
-        self.assertEqual(mixed & 1023, 1)
-        entry = (mixed & ~1023) + 4 * ((data.address >> 12) & 255)
-        self.assertEqual(word(m.a11, entry - 4), (data.address - 4096) | 0x65E)
-        self.assertEqual(word(m.a11, entry), data.address | 0x45E)
+        section = 1 << 20
+        align = 4096 if os.environ.get("D3_SMALL_PAGES") == "1" else section
+        self.assertEqual(
+            data.address, (code.address + code.file_size + align - 1) & -align
+        )
+        for addr in range(BASE, BASE + d3ox.LIMIT, section):
+            desc = word(m.a11, l1 + 4 * (addr >> 20))
+            if addr < data.address < addr + section:
+                self.assertEqual(desc & 1023, 1)
+                entry = (desc & ~1023) + 4 * ((data.address - addr) >> 12)
+                self.assertEqual(word(m.a11, entry - 4), (data.address - 4096) | 0x65E)
+                self.assertEqual(word(m.a11, entry), data.address | 0x45E)
+            else:
+                attrs = 0x1940E if addr < data.address else 0x1140E
+                self.assertEqual(desc, addr | attrs)
         self.assertTrue(m.display.last_stereo)
         self.assertTrue(
             all(0x18000000 <= page < 0x18600000 for page in m.display.frames[-1])

@@ -32,6 +32,16 @@ python3 3ds/tools/d3ox.py info 3ds/examples/keys/build/hello.3dox
 
 Running `make 3ds` in the project root also builds `build/hello.3dox` and the Luma payload.
 
+### Choose the writable data alignment
+
+Applications default to 1 MiB alignment so both CPUs can map the full application slot with section descriptors. To save RAM on a memory-constrained application, set `D3_SMALL_PAGES := 1` before including `3dos.mk` or pass it to Make.
+
+```sh
+make -C 3ds/examples/keys D3_SMALL_PAGES=1
+```
+
+This rounds the protection boundary up to 4 KiB. Only a section containing both read-only and writable data needs small pages. The menu always uses 4 KiB alignment. The setting works in both normal and debug builds. A custom link can pass `--defsym=D3_SMALL_PAGES=1` before `-T3dos.ld`. Omit it for the default.
+
 ## Start a new C application
 
 Create a directory next to `3ds/examples/keys` and use this Makefile. A project outside this tree can point `D3_SDK` to an absolute path. Set `D3_DEBUG := 0` to omit the USB debug client. The monitor and its IRQ handler live in the FIRM section.
@@ -88,7 +98,7 @@ Every [3DOX v4 file](../BOOT.md#3dox-file) has a 64 KiB header. Keep the descrip
 - The C ABI is little-endian ARMv6K, ARM state, hard-float VFP. An application starts at `0x20100000`. A menu built with `D3_MENU := 1` starts at `0x20000000`. Both use the same 1,050 KiB display area at the top of common FCRAM. The descending stack starts at `0x27EF9800` for applications and `0x200C0000` for the menu. The linker reserves at least 64 KiB for each stack. Use the link map symbols `__d3_static_end` and `__d3_stack` to plan free space. Padding and free memory have unspecified contents.
 - Place buffers you fully initialize yourself in [`.noinit`](../BOOT.md#bss-and-noinit). For example, `static unsigned char scratch[4096] __attribute__((section(".noinit")));`. The loader checks the reservation against the slot limit and skips both file I/O and zero-fill for it. The contents do not persist reliably across launches.
 - C and Rust startup clear pending VFP exceptions and select [VFP11 RunFast](https://documentation-service.arm.com/static/5e8e227c88295d1e18d377ac#page=127) before SDK initialization. `FPSCR = 0x03000000` selects round-to-nearest, default NaNs and flush-to-zero. Account for this when porting software that relies on subnormals or NaN payloads. There is no software VFP exception handler.
-- The SDK maps application code and constants read-only on both cores. Writable data starts at a [4 KiB boundary](../BOOT.md#sdk-startup-and-cache-ownership). Only the 1 MiB section containing both kinds of data needs small pages. The reserved first MiB and [protected I/O](../BOOT.md#protected-io) also use 4 KiB pages. Leave I2C2 (Domain 1) and I2C1 (Domain 2) to the runtime. Update `3dos.firm` and all images together.
+- The SDK maps application code and constants read-only on both cores. The [writable data boundary](../BOOT.md#sdk-startup-and-cache-ownership) defaults to 1 MiB alignment. Its padding only consumes RAM. The reserved first MiB and [protected I/O](../BOOT.md#protected-io) use 4 KiB pages. Leave I2C2 (Domain 1) and I2C1 (Domain 2) to the runtime. Update `3dos.firm` and all images together.
 - Check [DSP RAM and AXI WRAM](../docs/SDK_3DS_GUIDE.md#scratchpad-memory) with `d3_3ds_request_fast_mem(ptr, size)` or Rust `mmu::request_fast_mem(ptr, size)`. These read-only queries accept nonempty ranges in any order, including overlaps. The application manages allocation and synchronization. Check each range before accessing it.
 - After the core 1 handshake the SDK can map the whole 1 MiB DSP and AXI section. Query each region separately. The SDK accepts DSP RAM only with the DSP held in reset, its clock off and all banks assigned in order to the CPUs. The boot tail remains reserved. QTM RAM stays unmapped. A single 4 KiB executable alias at `0xFFFF0000` selects the active program's vectors for standalone execution and the FIRM monitor's vectors for USB debugging.
 - On a retail New 3DS the SDK requests 804 MHz and enables the PL310 L2 cache before enabling the MMU. It leaves the secondary cores parked or powered down. On older hardware it keeps the original clock. Check `d3_3ds_status()` for `D3_CPU_804MHZ` and `D3_L2_ENABLED` separately, alongside the video, audio and ADC flags. Buttons and video work even if the codec times out.

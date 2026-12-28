@@ -7,6 +7,7 @@ D3_APP ?= app
 D3_DEBUG ?= 0
 D3_INDEXED_FONT ?= 0
 D3_MENU ?= 0
+D3_SMALL_PAGES ?= 0
 D3_WIRELESS ?= none
 # Files for the ResourceFS, as NAME=FILE. They stay on the SD card.
 D3_RESOURCES ?=
@@ -30,7 +31,8 @@ D3_INCLUDES := $(D3_SDK)/include/3dos.h $(D3_SDK)/include/3dos_core.h $(D3_SDK)/
 D3_FILES := $(D3_START) $(D3_LIB) $(D3_SCRIPT) $(D3_INCLUDES) $(D3_SDK)/3dos.mk
 D3_PACK := $(D3_SDK)/tools/d3ox.py
 D3_TARGET := $(D3_OUT)/$(D3_APP)
-D3_LINK = $(CROSS)gcc $(D3_FLAGS) $(CPPFLAGS) $(D3_CFLAGS) -nostdlib \
+D3_PAGE_FLAGS = -Wl,--defsym=D3_SMALL_PAGES=$(D3_SMALL_PAGES)
+D3_LINK = $(CROSS)gcc $(D3_FLAGS) $(CPPFLAGS) $(D3_CFLAGS) -nostdlib $(D3_PAGE_FLAGS) \
     -Wl,-z,noexecstack,--gc-sections,--defsym=D3_MENU=$(D3_MENU),-T$(D3_SCRIPT),-Map,$(@:.elf=.map) $(D3_START) \
     $(filter %.c %.o,$(filter-out $(D3_START),$^)) \
     -Wl,--start-group $(D3_LDLIBS) $(D3_LIB) -lc -lgcc -Wl,--end-group -o $@
@@ -45,9 +47,10 @@ usb console:
 
 # A mode change must relink even if both libraries predate
 # the last ELF. Retain the timestamp when the selected mode is unchanged.
+D3_MODE = $(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS) $(D3_INDEXED_FONT) $(D3_SMALL_PAGES)
 $(D3_TARGET).mode: d3-check-options
 	mkdir -p $(@D)
-	@printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS) $(D3_INDEXED_FONT)' | cmp -s - $@ || printf '%s\n' '$(D3_DEBUG) $(D3_MENU) $(D3_ICON) $(D3_WIRELESS) $(D3_INDEXED_FONT)' >$@
+	@printf '%s\n' '$(D3_MODE)' | cmp -s - $@ || printf '%s\n' '$(D3_MODE)' >$@
 
 $(D3_TARGET).elf: $(D3_SOURCES) $(D3_HEADERS) $(D3_FILES) $(D3_TARGET).mode Makefile
 	mkdir -p $(@D)

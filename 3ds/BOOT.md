@@ -155,7 +155,9 @@ The entry must be an ARM instruction. The initial CPU is core 0 in SVC mode with
 
 ### SDK startup and cache ownership
 
-The [linker](sdk/3dos.ld) rounds the end of code and constants up to a 4 KiB boundary for both applications and the menu. Both loaders write the initial data directly to its final address. The alignment gap costs RAM only. The [SDK](sdk/src/mmu.rs) uses 1 MiB sections on either side of `__d3_ro_end`. When the boundary falls inside a section, both cores share one table of 4 KiB pages for that section. A section-aligned boundary needs no split.
+The [linker](sdk/3dos.ld) aligns writable application data to 1 MiB by default. This lets the [SDK](sdk/src/mmu.rs) map the full application slot with 127 section descriptors on each core. Set `D3_SMALL_PAGES=1` to align `__d3_ro_end` to 4 KiB and reduce padding. If this splits a section, both cores share a single table of 4 KiB pages for that section. All other application sections retain their 1 MiB mappings. The 768 KiB menu always uses 4 KiB alignment.
+
+Both loaders write the initial data directly to its final address. The alignment gap costs RAM only. The 3DOX format and the load protocol are identical in both modes.
 
 Core 0 maps the reserved first MiB with 4 KiB pages. The idle menu slot, FIRM code, constants and D3AR page are read-only. The active menu owns its writable data and stack. The mailbox and exception stacks remain writable. Only the menu or an active USB session needs writable FIRM data and the FIRM stack. Core 1 can write active menu data but has read-only access to all FIRM pages. These permissions catch accidental CPU stores. DMA and privileged changes to the MMU are outside their scope.
 

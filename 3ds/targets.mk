@@ -212,11 +212,12 @@ $(OUT)/sdk_memory.elf: 3ds/tests/sdk_memory.rs
 $(addsuffix .elf,$(RUST_EXAMPLES)): $(OUT)/%.elf: $(D3_FILES) $(SDK_FAT_OBJS) $(RULES)
 	RUSTFLAGS="$(SDK_RUSTFLAGS)" \
 	$(CARGO) $(CARGO_OPTS) --manifest-path 3ds/sdk/Cargo.toml --target $(ARM11) --features usb-debug --example $*
-	$(CROSS)gcc $(CFLAGS) -nostdlib $(EXTRA_LINK) -Wl,-z,noexecstack,--gc-sections,-T$(D3_SCRIPT),-Map,$(@:.elf=.map) \
+	$(CROSS)gcc $(CFLAGS) -nostdlib $(EXTRA_LINK) $(D3_PAGE_FLAGS) -Wl,-z,noexecstack,--gc-sections,-T$(D3_SCRIPT),-Map,$(@:.elf=.map) \
 	    $(D3_START) -Wl,--start-group $(CARGO_TARGET_DIR)/$(ARM11)/release/examples/lib$*.a \
 	    $(SDK_FAT_OBJS) -lgcc -Wl,--end-group -o $@
 
 C_TESTS := $(OUT)/stdio $(OUT)/fbbench $(COMPUTE_TESTS) $(OUT)/scratch $(OUT)/cadence $(OUT)/resfs
+$(addsuffix .elf,$(C_TESTS) $(RUST_EXAMPLES) $(OUT)/api): $(D3_TARGET).mode
 $(addsuffix .bin,$(C_TESTS) $(RUST_EXAMPLES)): $(OUT)/%.bin: $(OUT)/%.elf
 	$(CROSS)objcopy -O binary $< $@
 

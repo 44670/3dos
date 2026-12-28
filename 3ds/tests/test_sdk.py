@@ -125,14 +125,17 @@ class SdkTests(unittest.TestCase):
             (0x27F, 0x1140E),
         ]:
             self.assertEqual(word(u, ttbr + 4 * section), (section << 20) | attr)
-        mixed = word(u, ttbr + 4 * 0x201)
-        self.assertEqual(mixed & 1023, 1)
-        table = mixed & ~1023
-        self.assertTrue(ttbr + 16384 <= table <= layout["__d3_private_end"] - 1024)
-        for i in range(256):
-            address = BASE + i * 4096
-            flags = 0x65E if address < layout["__d3_ro_end"] else 0x45E
-            self.assertEqual(word(u, table + 4 * i), address | flags, hex(address))
+        desc = word(u, ttbr + 4 * 0x201)
+        if layout["__d3_small_pages"]:
+            self.assertEqual(desc & 1023, 1)
+            table = desc & ~1023
+            self.assertTrue(ttbr + 16384 <= table <= layout["__d3_private_end"] - 1024)
+            for i in range(256):
+                address = BASE + i * 4096
+                flags = 0x65E if address < layout["__d3_ro_end"] else 0x45E
+                self.assertEqual(word(u, table + 4 * i), address | flags, hex(address))
+        else:
+            self.assertEqual(desc, BASE | 0x1940E)
         self.assertEqual(word(u, ttbr), 0)
         self.assertEqual(word(u, ttbr + 4 * 0x1FF), 0)
         self.assertEqual(word(u, ttbr + 4 * 0x280), 0)
@@ -392,7 +395,7 @@ class SdkTests(unittest.TestCase):
         self.assertEqual(m.status()[0], d3ox.PAUSED)
         self.assertEqual(d3ox.reset(m)[0], 0)
 
-    def test_one_shot_rom_patch_restores_page_permissions(self):
+    def test_one_shot_rom_patch_restores_mapping_permissions(self):
         for name, base in [("hello", BASE), ("menu", MENU_BASE)]:
             with self.subTest(name=name):
                 m = App(name, debug=True)
@@ -400,7 +403,8 @@ class SdkTests(unittest.TestCase):
                 u = m.a11
                 layout = symbols(name)
                 entry = layout["__d3_l1"] + 4 * (base >> 20)
-                entry = word(u, entry) & ~1023
+                if name == "menu" or layout["__d3_small_pages"]:
+                    entry = word(u, entry) & ~1023
                 expected = bytes(u.mem_read(entry, 8))
                 addr = base + 4093
                 blob = bytes(range(127))

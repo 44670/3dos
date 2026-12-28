@@ -4,6 +4,7 @@ ENTRY(_start)
 
 /* Two separate link addresses, with no runtime fixups. */
 __menu = DEFINED(D3_MENU) ? D3_MENU : 0;
+__d3_small_pages = DEFINED(D3_SMALL_PAGES) ? D3_SMALL_PAGES : 0;
 MEMORY {
     FCRAM (rwx) : ORIGIN = __menu ? 0x20000000 : 0x20100000, LENGTH = __menu ? 768K : 127M
 }
@@ -23,9 +24,11 @@ SECTIONS {
         . = ALIGN(4);
         __d3_data_load = .;
     } > FCRAM :code
-    /* The MMU maps just the mixed section with small pages on both cores.
-       Keep the initial values directly after the constants in the file. */
-    __d3_ro_end = ALIGN(__d3_data_load, 4096);
+    /* Keep application mappings in whole sections by default. The menu
+       and applications opting into small pages can use a tighter boundary.
+       Initializers stay next to the constants in the file in both modes. */
+    __d3_ro_end = __d3_small_pages ? ALIGN(__d3_data_load, 4096)
+                                   : ALIGN(__d3_data_load, __menu ? 4096 : 1M);
     .data __d3_ro_end : AT(__d3_data_load) {
         *(.data .data.*)
         . = ALIGN(4);
@@ -58,6 +61,7 @@ SECTIONS {
     __d3_framebuffers = 0x28000000 - 2 * (320 + 800) * 240 * 2;
     __d3_stack = __menu ? ORIGIN(FCRAM) + LENGTH(FCRAM) : __d3_framebuffers;
     ASSERT(__menu == 0 || __menu == 1, "D3_MENU must be 0 or 1")
+    ASSERT(__d3_small_pages == 0 || __d3_small_pages == 1, "D3_SMALL_PAGES must be 0 or 1")
     ASSERT(_start == ORIGIN(FCRAM), "The entry must be the first ARM instruction")
     ASSERT(__d3_static_end <= __d3_stack - 64K, "Reserve at least 64 KiB for the main stack")
     /DISCARD/ : { *(.ARM.exidx* .ARM.extab* .eh_frame* .comment) }

@@ -2,6 +2,7 @@
 """Exercise the v4 file layout separately from the USB block protocol."""
 
 import gc
+import os
 import struct
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import zlib
 from pathlib import Path
 
 import d3ox
-from fixture import BASE, BUILD, Console, fat_card, u32
+from fixture import BASE, BUILD, Console, fat_card, u32, word
 from sdk_fixture import App, symbols
 from test_switch import KEYS, SCRATCH, call, execute, menu
 
@@ -48,13 +49,14 @@ class ImageTests(unittest.TestCase):
                 m.a11.mem_read(seg.address, seg.file_size), seg.contents(KEYS)
             )
 
-    def test_data_arrives_at_the_page_boundary_before_startup(self):
+    def test_data_arrives_at_the_linked_boundary_before_startup(self):
         layout = symbols("hello")
         code, data, zero = d3ox.parse_header(KEYS).segments
         self.assertEqual((code.flags, data.flags, zero.flags), (5, 6, 6))
         self.assertEqual(data.address, layout["__d3_ro_end"])
-        self.assertEqual(data.address, (layout["__d3_data_load"] + 4095) & ~4095)
-        self.assertLess(data.address - code.address - code.file_size, 4096)
+        align = 4096 if layout["__d3_small_pages"] else 1 << 20
+        self.assertEqual(data.address, (layout["__d3_data_load"] + align - 1) & -align)
+        self.assertLess(data.address - code.address - code.file_size, align)
         self.assertEqual(data.offset % 512, 0)
         self.assertLess(data.offset - code.offset - code.file_size, 512)
         self.assertGreater(data.file_size, 0)
@@ -69,6 +71,56 @@ class ImageTests(unittest.TestCase):
             self.assertEqual(
                 m.a11.mem_read(zero.address, zero.memory_size), bytes(zero.memory_size)
             )
+
+    def test_small_pages_are_opt_in_and_relink_in_place(self):
+        env = os.environ.copy()
+        for key in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "D3_SMALL_PAGES"):
+            env.pop(key, None)
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            out = Path(folder).resolve()
+            command = [
+                "make",
+                "-s",
+                "-C",
+                "3ds/examples/keys",
+                "d3app",
+                "D3_DEBUG=0",
+                f"D3_OUT={out}",
+                f"D3_SDK={BUILD}/sdk",
+            ]
+
+            def build(*options):
+                subprocess.run([*command, *options], env=env, check=True)
+                return (out / "hello.3dox").read_bytes()
+
+            normal = build()
+            compact = build("D3_SMALL_PAGES=1")
+            self.assertEqual(build(), normal)
+            invalid = subprocess.run(
+                [*command, "D3_SMALL_PAGES=2"],
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn(b"D3_SMALL_PAGES", invalid.stderr)
+
+        default = d3ox.parse_header(normal)
+        small = d3ox.parse_header(compact)
+        code, data = small.segments[:2]
+        self.assertEqual(default.segments[1].address, BASE + (1 << 20))
+        self.assertEqual(data.address, (BASE + code.file_size + 4095) & ~4095)
+        self.assertEqual(data.offset, default.segments[1].offset)
+        self.assertEqual(len(normal), len(compact))
+        self.assertLess(small.memory_end, default.memory_end)
+        m = App(image=compact, usb=True)
+        m.frame()
+        l1 = m.a11.cpr_read(15, 0, 2, 0, 0, 0, False) & ~0x3FFF
+        mixed = word(m.a11, l1 + 4 * (BASE >> 20))
+        self.assertEqual(mixed & 1023, 1)
+        entry = (mixed & ~1023) + 4 * ((data.address - BASE) >> 12)
+        self.assertEqual(word(m.a11, entry - 4), (data.address - 4096) | 0x65E)
+        self.assertEqual(word(m.a11, entry), data.address | 0x45E)
 
     def test_all_loaders_preserve_noinit_and_clear_each_exact_tail(self):
         parts = [
